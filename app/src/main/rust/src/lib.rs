@@ -7,15 +7,21 @@
 //! `AndroidUvcCamera`, or `DummyCamera`), LX200/ASCOM Alpaca socket handoffs, JPL ephemeris
 //! queries, and targeted `libuvc` ABI workarounds.
 
-use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JString};
+use jni::errors::Error as JniError;
+use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JObjectArray, JString};
 use jni::sys::{
     jboolean, jbyteArray, jdouble, jfloat, jfloatArray, jint, jintArray, jlong, jstring,
 };
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
+use olive_engine::mount::{MountConfig, MountHandle, TcpConnector};
 use olive_imu::ImuDevice;
+use socket2::{Domain, Protocol, Socket, Type};
+use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::fd::AsRawFd;
 use std::sync::{
-    Arc, Mutex, MutexGuard, RwLock,
+    Arc, Mutex, MutexGuard, OnceLock, RwLock,
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
@@ -26,12 +32,19 @@ pub mod android_camera;
 pub mod android_imu;
 pub mod android_uvc_camera;
 
+struct AndroidJniBridge {
+    jvm: JavaVM,
+    olive_engine_class: GlobalRef,
+}
+
+static ANDROID_JNI: OnceLock<AndroidJniBridge> = OnceLock::new();
 static LAST_BUFFER_WARN: Mutex<Option<Instant>> = Mutex::new(None);
 static RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 static TELESCOPE_RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 static ENGINE_STOP_TX: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
 static ENGINE_STATE: Mutex<Option<Arc<RwLock<olive_engine::engine::EngineStateData>>>> =
     Mutex::new(None);
+static MOUNT_HANDLE: Mutex<Option<Arc<MountHandle>>> = Mutex::new(None);
 static CAMERA: Mutex<Option<Arc<dyn olive_engine::CameraTrait>>> = Mutex::new(None);
 static UVC_CAMERA_RECEIVER: Mutex<Option<Arc<android_uvc_camera::AndroidUvcCamera>>> =
     Mutex::new(None);
@@ -173,6 +186,10 @@ fn get_or_init_runtime_handle(
 }
 
 fn prepare_engine_restart() -> tokio::sync::oneshot::Receiver<()> {
+    let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").take();
+    if let Some(handle) = old_mount {
+        handle.shutdown();
+    }
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     if let Some(old_tx) = lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX").replace(tx) {
         let _ = old_tx.send(());
@@ -182,6 +199,174 @@ fn prepare_engine_restart() -> tokio::sync::oneshot::Receiver<()> {
         let _ = handle.join();
     }
     rx
+}
+
+const MOUNT_CONNECT_TIMEOUT: Duration = Duration::from_millis(2500);
+
+fn connect_default_tcp_bounded(host: &str, port: u16) -> IoResult<TcpStream> {
+    let mut last_err = None;
+    for addr in (host, port).to_socket_addrs()?.take(2) {
+        match TcpStream::connect_timeout(&addr, MOUNT_CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        IoError::new(IoErrorKind::AddrNotAvailable, "No socket address resolved")
+    }))
+}
+
+fn clear_jni_exception(env: &mut JNIEnv) -> bool {
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_clear();
+        true
+    } else {
+        false
+    }
+}
+
+fn jni_io_err(env: &mut JNIEnv, ctx: &str, err: JniError) -> IoError {
+    clear_jni_exception(env);
+    IoError::other(format!("{}: {:?}", ctx, err))
+}
+
+/// Resolves `host` via Android's physical (non-VPN) Wi-Fi networks when available.
+/// Returns `Ok(None)` when no physical Wi-Fi network is active (caller should fall back
+/// to default TCP), or `Ok(Some(targets))` where each entry is `(net_handle, ip)`.
+fn resolve_android_wifi_targets(
+    bridge: &AndroidJniBridge,
+    host: &str,
+) -> IoResult<Option<Vec<(i64, IpAddr)>>> {
+    let mut env = bridge
+        .jvm
+        .attach_current_thread()
+        .map_err(|e| IoError::other(format!("JVM attach failed: {:?}", e)))?;
+    let jhost = env
+        .new_string(host)
+        .map_err(|e| jni_io_err(&mut env, "JNI string alloc failed", e))?;
+    let cls = <&JClass>::from(bridge.olive_engine_class.as_obj());
+    let res = env.call_static_method(
+        cls,
+        "resolveWifiTargets",
+        "(Ljava/lang/String;)[Ljava/lang/String;",
+        &[(&jhost).into()],
+    );
+    if clear_jni_exception(&mut env) {
+        return Err(IoError::other("Java exception in resolveWifiTargets"));
+    }
+    let arr_obj = res
+        .and_then(|v| v.l())
+        .map_err(|e| jni_io_err(&mut env, "resolveWifiTargets call failed", e))?;
+    if arr_obj.is_null() {
+        return Ok(None);
+    }
+    let arr = JObjectArray::from(arr_obj);
+    let len = env
+        .get_array_length(&arr)
+        .map_err(|e| jni_io_err(&mut env, "get_array_length failed", e))?;
+    let mut targets = Vec::with_capacity(len.max(0) as usize);
+    for i in 0..len {
+        let elem = env
+            .get_object_array_element(&arr, i)
+            .map_err(|e| jni_io_err(&mut env, "get_object_array_element failed", e))?;
+        if elem.is_null() {
+            continue;
+        }
+        let jstr = JString::from(elem);
+        match env.get_string(&jstr) {
+            Ok(raw) => {
+                let entry: String = raw.into();
+                if let Some((handle_str, ip_str)) = entry.split_once('|')
+                    && let (Ok(net_handle), Ok(ip)) =
+                        (handle_str.parse::<i64>(), ip_str.parse::<IpAddr>())
+                {
+                    targets.push((net_handle, ip));
+                }
+            }
+            Err(_) => {
+                clear_jni_exception(&mut env);
+            }
+        }
+    }
+    Ok(Some(targets))
+}
+
+fn bind_android_fd_to_wifi(bridge: &AndroidJniBridge, net_handle: i64, fd: i32) -> IoResult<bool> {
+    let mut env = bridge
+        .jvm
+        .attach_current_thread()
+        .map_err(|e| IoError::other(format!("JVM attach failed: {:?}", e)))?;
+    let cls = <&JClass>::from(bridge.olive_engine_class.as_obj());
+    let res = env.call_static_method(
+        cls,
+        "bindFdToWifiNetwork",
+        "(JI)Z",
+        &[(net_handle as jlong).into(), (fd as jint).into()],
+    );
+    if clear_jni_exception(&mut env) {
+        return Err(IoError::other("Java exception in bindFdToWifiNetwork"));
+    }
+    res.and_then(|v| v.z())
+        .map_err(|e| jni_io_err(&mut env, "bindFdToWifiNetwork call failed", e))
+}
+
+fn build_android_wifi_connector() -> TcpConnector {
+    Arc::new(|host: &str, port: u16| -> IoResult<TcpStream> {
+        let Some(bridge) = ANDROID_JNI.get() else {
+            return connect_default_tcp_bounded(host, port);
+        };
+        let Some(targets) = resolve_android_wifi_targets(bridge, host)? else {
+            return connect_default_tcp_bounded(host, port);
+        };
+        if targets.is_empty() {
+            return Err(IoError::new(
+                IoErrorKind::AddrNotAvailable,
+                format!("Unable to resolve {} on active Wi-Fi network", host),
+            ));
+        }
+
+        let mut last_err = None;
+        for (net_handle, ip) in targets.into_iter().take(4) {
+            let sock_addr = SocketAddr::new(ip, port);
+            let sock = Socket::new(
+                Domain::for_address(sock_addr),
+                Type::STREAM,
+                Some(Protocol::TCP),
+            )?;
+            match bind_android_fd_to_wifi(bridge, net_handle, sock.as_raw_fd()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    last_err = Some(IoError::new(
+                        IoErrorKind::NetworkUnreachable,
+                        "Wi-Fi network unavailable while binding mount socket",
+                    ));
+                    continue;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    continue;
+                }
+            }
+            match sock.connect_timeout(&sock_addr.into(), MOUNT_CONNECT_TIMEOUT) {
+                Ok(()) => {
+                    sock.set_nonblocking(false)?;
+                    return Ok(TcpStream::from(sock));
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            IoError::new(IoErrorKind::ConnectionRefused, "Wi-Fi mount connect failed")
+        }))
+    })
+}
+
+fn attach_mount_handle(mount_handle: Arc<MountHandle>) {
+    mount_handle.set_tcp_connector(Some(build_android_wifi_connector()));
+    let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").replace(mount_handle);
+    if let Some(old) = old_mount {
+        old.shutdown();
+    }
 }
 
 fn finish_engine_startup(
@@ -226,7 +411,7 @@ fn new_java_string(env: &JNIEnv, value: &str) -> jstring {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_initJni(
     mut env: JNIEnv,
-    _class: JClass,
+    this_obj: JObject,
     files_dir: JString,
 ) {
     android_logger::init_once(
@@ -238,6 +423,27 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_initJni(
     std::panic::set_hook(Box::new(|panic_info| {
         error!("RUST PANIC: {}", panic_info);
     }));
+
+    if ANDROID_JNI.get().is_none() {
+        let bridge_res = (|| -> Result<AndroidJniBridge, JniError> {
+            let jvm = env.get_java_vm()?;
+            let cls = env.get_object_class(&this_obj)?;
+            let olive_engine_class = env.new_global_ref(&cls)?;
+            Ok(AndroidJniBridge {
+                jvm,
+                olive_engine_class,
+            })
+        })();
+        match bridge_res {
+            Ok(bridge) => {
+                let _ = ANDROID_JNI.set(bridge);
+            }
+            Err(e) => {
+                clear_jni_exception(&mut env);
+                warn!("Failed to cache AndroidJniBridge in initJni: {:?}", e);
+            }
+        }
+    }
 
     if let Ok(dir) = env.get_string(&files_dir) {
         if let Ok(dir_str) = dir.to_str() {
@@ -432,6 +638,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
             }
 
             let _ = engine.fused_solver.start_imu();
+            attach_mount_handle(engine.mount_handle());
             *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
                 Some(engine.lx200_controller.clone());
             let is_running_clone = engine.is_running.clone();
@@ -466,6 +673,11 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_stopEngine(_env: JNIEnv, _class: JClass) {
+    let mount_handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").take();
+    if let Some(handle) = mount_handle {
+        handle.shutdown();
+    }
+
     if let Some(tx) = lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX").take() {
         let _ = tx.send(());
     }
@@ -1195,6 +1407,62 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
+    mut env: JNIEnv,
+    _class: JClass,
+    host: JString,
+    port: jint,
+    closed_loop_goto: jboolean,
+) {
+    let host_str = match jstring_to_string(&mut env, &host, "mount_host") {
+        Ok(s) => s.trim().to_string(),
+        Err(e) => {
+            warn!("{}", e);
+            return;
+        }
+    };
+    if host_str.is_empty() || !(1..=65535).contains(&port) {
+        warn!(
+            "Ignoring invalid mount endpoint host={:?} port={}",
+            host_str, port
+        );
+        return;
+    }
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(mount) = handle {
+        mount.configure(Some(MountConfig {
+            host: host_str,
+            port: port as u16,
+            closed_loop_goto: closed_loop_goto != 0,
+        }));
+    } else {
+        warn!("configureMount called but MOUNT_HANDLE is not initialized");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_disconnectMount(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(mount) = handle {
+        mount.configure(None);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_abortMountSlew(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(mount) = handle {
+        mount.abort();
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_getAsteroids(
     mut env: JNIEnv,
     _class: JClass,
@@ -1725,6 +1993,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
             }
 
             let _ = engine.fused_solver.start_imu();
+            attach_mount_handle(engine.mount_handle());
             *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
                 Some(engine.lx200_controller.clone());
             let is_running_clone = engine.is_running.clone();

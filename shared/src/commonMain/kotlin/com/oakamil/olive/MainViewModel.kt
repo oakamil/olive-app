@@ -199,6 +199,15 @@ open class MainViewModel(
 
     val settingsManager = SettingsManager(storage, capabilities.defaultFocus)
 
+    var activeMountEndpoint by mutableStateOf<Pair<String, Int>?>(null)
+        private set
+
+    var activeMountType by mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
+        private set
+
+    var activeMountClosedLoopGoto by mutableStateOf(settingsManager.mountClosedLoopGoto)
+        private set
+
     private val _currentTheme = mutableStateOf(settingsManager.appTheme)
     var currentTheme: String
         get() = _currentTheme.value
@@ -1696,48 +1705,14 @@ open class MainViewModel(
         val json = engine.getEngineStats()
         return try {
             val obj = JSONObject(json)
-            val parsedMirrored =
-                if (obj.isNull("is_mirrored")) null else obj.getBoolean("is_mirrored")
-            if (parsedMirrored != lastLoggedMirrored) {
-                lastLoggedMirrored = parsedMirrored
+            val stats = EngineStats.fromJson(obj)
+            if (stats.isMirrored != lastLoggedMirrored) {
+                lastLoggedMirrored = stats.isMirrored
                 Log.i(
                     "MainViewModel",
-                    "Engine mirroring state updated: is_mirrored=$parsedMirrored"
+                    "Engine mirroring state updated: is_mirrored=${stats.isMirrored}"
                 )
             }
-
-            val calibratedFocus =
-                if (obj.isNull("focus")) null else obj.getDouble("focus").toFloat()
-            val stats = EngineStats(
-                status = obj.optString("status", EngineStatus.IDLE.rawValue),
-                ra = if (obj.isNull("ra")) null else obj.getDouble("ra"),
-                dec = if (obj.isNull("dec")) null else obj.getDouble("dec"),
-                centerRa = if (obj.isNull("center_ra")) null else obj.getDouble("center_ra"),
-                centerDec = if (obj.isNull("center_dec")) null else obj.getDouble("center_dec"),
-                roll = if (obj.isNull("roll")) null else obj.getDouble("roll"),
-                fov = if (obj.isNull("fov")) null else obj.getDouble("fov"),
-                centroidCount = obj.optInt("centroids", 0),
-                exposureMs = obj.optInt("exposure_us", 0).toDouble() / 1000.0,
-                postProcessMs = obj.optDouble("post_process_ms", 0.0),
-                extractMs = obj.optDouble("extract_ms", 0.0),
-                solveMs = obj.optDouble("solve_ms", 0.0),
-                solveRateHz = obj.optDouble("solve_rate_hz", 0.0),
-                offsetRa = if (obj.isNull("offset_ra")) null else obj.getDouble("offset_ra"),
-                offsetDec = if (obj.isNull("offset_dec")) null else obj.getDouble("offset_dec"),
-                offsetAz = if (obj.isNull("offset_az")) null else obj.getDouble("offset_az"),
-                offsetAlt = if (obj.isNull("offset_alt")) null else obj.getDouble("offset_alt"),
-                offsetAngle = if (obj.isNull("offset_angle")) null else obj.getDouble("offset_angle"),
-                hfr = obj.optDouble("hfr", 0.0),
-                targetRa = if (obj.isNull("target_ra")) null else obj.getDouble("target_ra"),
-                targetDec = if (obj.isNull("target_dec")) null else obj.getDouble("target_dec"),
-                isImuEstimate = obj.optBoolean("is_imu_estimate", false),
-                isMirrored = parsedMirrored,
-                solvedCrop = if (obj.isNull("solved_crop")) null else obj.getString("solved_crop"),
-                targetPixelX = if (obj.isNull("target_pixel_x")) null else obj.getDouble("target_pixel_x"),
-                targetPixelY = if (obj.isNull("target_pixel_y")) null else obj.getDouble("target_pixel_y"),
-                distortion = if (obj.isNull("distortion")) null else obj.getDouble("distortion"),
-                focus = calibratedFocus
-            )
             val currentSigma =
                 if (obj.isNull("current_sigma")) null else obj.getDouble("current_sigma").toFloat()
             StatsSnapshot(stats, currentSigma)
@@ -1883,6 +1858,13 @@ open class MainViewModel(
         activeFrameJob?.cancelAndJoin()
     }
 
+    private fun resetMountSessionState() {
+        engineSessionGeneration++
+        mountConfigJob?.cancel()
+        mountConfigJob = null
+        activeMountEndpoint = null
+    }
+
     private fun resetEngineUiState() {
         engineMode = EngineMode.STOPPED
         isAutoEngineSession = false
@@ -1895,10 +1877,12 @@ open class MainViewModel(
         isCameraStuck = false
         lastFrameTimestamp = 0L
         lastCalibratedFocus = null
+        resetMountSessionState()
     }
 
     private fun prepareStartUiState(lat: Double, lon: Double, initialZoom: Float) {
         resetSimulatedTime()
+        resetMountSessionState()
         latestFrame = null
         latestFrameAspect = DEFAULT_CAMERA_ASPECT
         lastFrameTimestamp = 0L
@@ -2375,6 +2359,72 @@ open class MainViewModel(
             Log.i("MainViewModel", "GoTo Target cleared")
         } else {
             Log.w("MainViewModel", "Engine not running, cannot clear GoTo Target")
+        }
+    }
+
+    private val mountCommandDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    @Volatile
+    private var engineSessionGeneration = 0L
+    private var mountConfigJob: Job? = null
+
+    fun connectMount(
+        mount: SupportedMount,
+        host: String,
+        port: Int,
+        closedLoopGoto: Boolean
+    ) {
+        if (!isEngineRunning) return
+        val validHost = validateMountHost(host) ?: return
+        if (port !in MOUNT_PORT_RANGE) return
+        settingsManager.mountType = mount.id
+        settingsManager.mountHost = validHost
+        settingsManager.mountPort = port
+        settingsManager.mountClosedLoopGoto = closedLoopGoto
+        activeMountType = mount
+        activeMountEndpoint = validHost to port
+        activeMountClosedLoopGoto = closedLoopGoto
+        val session = engineSessionGeneration
+        mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.configureMount(validHost, port, closedLoopGoto)
+        }
+    }
+
+    fun updateMountClosedLoopGoto(enabled: Boolean) {
+        val endpoint = activeMountEndpoint ?: return
+        if (!canUpdateMountClosedLoopGoto(
+                isEngineRunning,
+                engineStats,
+                hasActiveEndpoint = true
+            )
+        ) return
+        settingsManager.mountClosedLoopGoto = enabled
+        activeMountClosedLoopGoto = enabled
+        val session = engineSessionGeneration
+        mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.configureMount(endpoint.first, endpoint.second, enabled)
+        }
+    }
+
+    fun disconnectMount() {
+        val shouldNotifyEngine = isEngineRunning || engineStats.mountState.isEnabled
+        activeMountEndpoint = null
+        if (!shouldNotifyEngine) return
+        val session = engineSessionGeneration
+        mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.disconnectMount()
+        }
+    }
+
+    fun abortMountSlew() {
+        if (!isEngineRunning) return
+        val session = engineSessionGeneration
+        viewModelScope.launch(Dispatchers.IO) {
+            if (engineSessionGeneration != session) return@launch
+            engine.abortMountSlew()
         }
     }
 

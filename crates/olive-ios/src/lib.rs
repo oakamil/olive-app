@@ -14,6 +14,7 @@
 use log::{error, info, warn};
 use olive_engine::CameraTrait;
 use olive_engine::engine::EngineStateData;
+use olive_engine::mount::{MountConfig, MountHandle};
 use olive_imu::{ImuDevice, PersistentStorage};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -116,6 +117,7 @@ static TELESCOPE_RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(No
 static ENGINE_STOP_TX: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
 static ENGINE_IS_RUNNING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 static ENGINE_STATE: Mutex<Option<Arc<RwLock<EngineStateData>>>> = Mutex::new(None);
+static MOUNT_HANDLE: Mutex<Option<Arc<MountHandle>>> = Mutex::new(None);
 static CAMERA: Mutex<Option<Arc<dyn CameraTrait>>> = Mutex::new(None);
 static MAIN_ENGINE_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static LAST_BUFFER_WARN: Mutex<Option<Instant>> = Mutex::new(None);
@@ -339,6 +341,10 @@ pub extern "C" fn olive_ios_start_engine(
             }
 
             let _ = engine.fused_solver.start_imu();
+            let old_mount = MOUNT_HANDLE.lock().unwrap().replace(engine.mount_handle());
+            if let Some(old) = old_mount {
+                old.shutdown();
+            }
             let is_running_clone = engine.is_running.clone();
             *ENGINE_IS_RUNNING.lock().unwrap() = Some(is_running_clone.clone());
             let telescope_server_handle = engine.telescope_server_handle.take();
@@ -388,6 +394,11 @@ pub extern "C" fn olive_ios_start_engine(
 /// and joins the coordinator thread synchronously.
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_stop_engine() {
+    let mount_handle = MOUNT_HANDLE.lock().unwrap().take();
+    if let Some(handle) = mount_handle {
+        handle.shutdown();
+    }
+
     if let Some(running) = ENGINE_IS_RUNNING.lock().unwrap().take() {
         running.store(false, Ordering::SeqCst);
     }
@@ -708,6 +719,55 @@ pub extern "C" fn olive_ios_sync_telescope_to_target(ra: f64, dec: f64) {
                 ra, dec
             );
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_configure_mount(
+    host: *const c_char,
+    port: u16,
+    closed_loop_goto: bool,
+) {
+    if host.is_null() || port == 0 {
+        warn!("Ignoring invalid iOS mount config (null host or port=0)");
+        return;
+    }
+    let host_str = match unsafe { CStr::from_ptr(host) }.to_str() {
+        Ok(s) => s.trim().to_string(),
+        Err(_) => {
+            warn!("Ignoring invalid UTF-8 mount host in olive_ios_configure_mount");
+            return;
+        }
+    };
+    if host_str.is_empty() {
+        warn!("Ignoring empty mount host in olive_ios_configure_mount");
+        return;
+    }
+    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    if let Some(mount) = handle {
+        mount.configure(Some(MountConfig {
+            host: host_str,
+            port,
+            closed_loop_goto,
+        }));
+    } else {
+        warn!("olive_ios_configure_mount called but MOUNT_HANDLE is not initialized");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_disconnect_mount() {
+    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    if let Some(mount) = handle {
+        mount.configure(None);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_abort_mount_slew() {
+    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    if let Some(mount) = handle {
+        mount.abort();
     }
 }
 

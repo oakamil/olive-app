@@ -236,6 +236,33 @@ SettingsManager(
         get() = storage.getFloat("sky_map_fov", 60.0f).toDouble().coerceIn(0.5, 180.0)
         set(value) = storage.putFloat("sky_map_fov", value.toFloat())
 
+    var mountType: String
+        get() = storage.getString("mount_type", SupportedMount.IOPTRON_WIFI.id)
+            ?: SupportedMount.IOPTRON_WIFI.id
+        set(value) = storage.putString("mount_type", value)
+
+    var mountHost: String
+        get() = storage.getString("mount_host", SupportedMount.IOPTRON_WIFI.defaultHost)
+            ?.let(::validateMountHost)
+            ?: SupportedMount.IOPTRON_WIFI.defaultHost
+        set(value) {
+            val valid = validateMountHost(value) ?: SupportedMount.IOPTRON_WIFI.defaultHost
+            storage.putString("mount_host", valid)
+        }
+
+    var mountPort: Int
+        get() = storage.getInt("mount_port", SupportedMount.IOPTRON_WIFI.defaultPort)
+            .takeIf { it in MOUNT_PORT_RANGE } ?: SupportedMount.IOPTRON_WIFI.defaultPort
+        set(value) {
+            val valid = value.takeIf { it in MOUNT_PORT_RANGE }
+                ?: SupportedMount.IOPTRON_WIFI.defaultPort
+            storage.putInt("mount_port", valid)
+        }
+
+    var mountClosedLoopGoto: Boolean
+        get() = storage.getBoolean("mount_closed_loop_goto", true)
+        set(value) = storage.putBoolean("mount_closed_loop_goto", value)
+
     /* Native layer callbacks (JNI / FFI); ignores phone IMU calibration keys when an external USB camera is selected */
     @Keep
     fun getString(key: String): String? {

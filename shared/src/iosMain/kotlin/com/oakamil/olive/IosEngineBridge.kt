@@ -4,8 +4,11 @@
 package com.oakamil.olive
 
 import androidx.compose.ui.graphics.asComposeImageBitmap
+import com.oakamil.olive.cinterop.olive_ios_abort_mount_slew
 import com.oakamil.olive.cinterop.olive_ios_clear_align_target_pixel
 import com.oakamil.olive.cinterop.olive_ios_clear_goto_target
+import com.oakamil.olive.cinterop.olive_ios_configure_mount
+import com.oakamil.olive.cinterop.olive_ios_disconnect_mount
 import com.oakamil.olive.cinterop.olive_ios_free_string
 import com.oakamil.olive.cinterop.olive_ios_get_asteroids
 import com.oakamil.olive.cinterop.olive_ios_get_available_cameras
@@ -419,5 +422,18 @@ class IosEngineBridge : EngineBridge {
 
     override fun syncTelescopeToTarget(ra: Double, dec: Double) {
         olive_ios_sync_telescope_to_target(ra, dec)
+    }
+
+    override fun configureMount(host: String, port: Int, closedLoopGoto: Boolean) {
+        if (port !in MOUNT_PORT_RANGE) return
+        olive_ios_configure_mount(host, port.toUShort(), closedLoopGoto)
+    }
+
+    override fun disconnectMount() {
+        olive_ios_disconnect_mount()
+    }
+
+    override fun abortMountSlew() {
+        olive_ios_abort_mount_slew()
     }
 }

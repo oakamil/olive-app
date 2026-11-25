@@ -16,6 +16,88 @@ enum class EngineStatus(val rawValue: String) {
     }
 }
 
+enum class MountUiState(val rawValue: String) {
+    DISABLED("Disabled"),
+    CONNECTING("Connecting"),
+    CONNECTED("Connected"),
+    AT_ZERO("AtZero"),
+    PARKED("Parked"),
+    SLEWING("Slewing"),
+    CENTERING("Centering"),
+    TRACKING("Tracking"),
+    TRACKING_NO_SOLVE("TrackingNoSolve"),
+    RECONNECTING("Reconnecting");
+
+    val isEnabled: Boolean
+        get() = this != DISABLED
+
+    val isSlewActive: Boolean
+        get() = this == SLEWING || this == CENTERING
+
+    val isConnecting: Boolean
+        get() = this == CONNECTING || this == RECONNECTING
+
+    val isWarning: Boolean
+        get() = this == RECONNECTING || this == TRACKING_NO_SOLVE
+
+    companion object {
+        fun fromRaw(raw: String?): MountUiState =
+            entries.find { it.rawValue == raw } ?: DISABLED
+    }
+}
+
+enum class SupportedMount(
+    val id: String,
+    val defaultHost: String,
+    val defaultPort: Int
+) {
+    IOPTRON_WIFI(
+        id = "ioptron_wifi",
+        defaultHost = "10.10.100.254",
+        defaultPort = 8899
+    );
+
+    companion object {
+        fun fromId(id: String?): SupportedMount =
+            entries.find { it.id == id } ?: IOPTRON_WIFI
+    }
+}
+
+val MOUNT_PORT_RANGE: IntRange = 1..65535
+
+fun validateMountHost(host: String): String? {
+    val trimmed = host.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.any { it.isWhitespace() || it.isISOControl() || it == ':' || it == '/' }) return null
+    return trimmed
+}
+
+fun validateMountPort(portText: String): Int? =
+    portText.trim().toIntOrNull()?.takeIf { it in MOUNT_PORT_RANGE }
+
+fun validateMountEndpoint(host: String, portText: String): Pair<String, Int>? {
+    val validHost = validateMountHost(host) ?: return null
+    val validPort = validateMountPort(portText) ?: return null
+    return validHost to validPort
+}
+
+fun canOpenMountControl(
+    isEngineRunning: Boolean,
+    isStarting: Boolean,
+    isStopping: Boolean,
+    stats: EngineStats
+): Boolean = isEngineRunning && !isStarting && !isStopping &&
+        ((stats.ra != null && stats.dec != null) || stats.mountState.isEnabled)
+
+fun canUpdateMountClosedLoopGoto(
+    isEngineRunning: Boolean,
+    stats: EngineStats,
+    hasActiveEndpoint: Boolean
+): Boolean = isEngineRunning && hasActiveEndpoint &&
+        stats.mountState.isEnabled &&
+        !stats.mountState.isConnecting &&
+        !stats.mountState.isSlewActive
+
 /**
  * Telemetry snapshot parsed from the native engine's JSON stats payload.
  * Celestial coordinates, FOV, roll, and GoTo offsets are in degrees (J2000 RA/Dec);
@@ -49,7 +131,10 @@ data class EngineStats(
     val targetPixelX: Double? = null,
     val targetPixelY: Double? = null,
     val distortion: Double? = null,
-    val focus: Float? = null
+    val focus: Float? = null,
+    val mountState: MountUiState = MountUiState.DISABLED,
+    val mountModel: String? = null,
+    val mountNotice: String? = null
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -88,5 +173,43 @@ data class EngineStats(
 
     companion object {
         const val CROP_FAILED = "Failed"
+
+        fun fromJson(obj: JSONObject): EngineStats = EngineStats(
+            status = obj.optString("status", EngineStatus.IDLE.rawValue),
+            ra = if (obj.isNull("ra")) null else obj.getDouble("ra"),
+            dec = if (obj.isNull("dec")) null else obj.getDouble("dec"),
+            centerRa = if (obj.isNull("center_ra")) null else obj.getDouble("center_ra"),
+            centerDec = if (obj.isNull("center_dec")) null else obj.getDouble("center_dec"),
+            roll = if (obj.isNull("roll")) null else obj.getDouble("roll"),
+            fov = if (obj.isNull("fov")) null else obj.getDouble("fov"),
+            centroidCount = obj.optInt("centroids", 0),
+            exposureMs = obj.optInt("exposure_us", 0).toDouble() / 1000.0,
+            postProcessMs = obj.optDouble("post_process_ms", 0.0),
+            extractMs = obj.optDouble("extract_ms", 0.0),
+            solveMs = obj.optDouble("solve_ms", 0.0),
+            solveRateHz = obj.optDouble("solve_rate_hz", 0.0),
+            offsetRa = if (obj.isNull("offset_ra")) null else obj.getDouble("offset_ra"),
+            offsetDec = if (obj.isNull("offset_dec")) null else obj.getDouble("offset_dec"),
+            offsetAz = if (obj.isNull("offset_az")) null else obj.getDouble("offset_az"),
+            offsetAlt = if (obj.isNull("offset_alt")) null else obj.getDouble("offset_alt"),
+            offsetAngle = if (obj.isNull("offset_angle")) null else obj.getDouble("offset_angle"),
+            hfr = obj.optDouble("hfr", 0.0),
+            targetRa = if (obj.isNull("target_ra")) null else obj.getDouble("target_ra"),
+            targetDec = if (obj.isNull("target_dec")) null else obj.getDouble("target_dec"),
+            isImuEstimate = obj.optBoolean("is_imu_estimate", false),
+            isMirrored = if (obj.isNull("is_mirrored")) null else obj.getBoolean("is_mirrored"),
+            solvedCrop = if (obj.isNull("solved_crop")) null else obj.getString("solved_crop"),
+            targetPixelX = if (obj.isNull("target_pixel_x")) null else obj.getDouble("target_pixel_x"),
+            targetPixelY = if (obj.isNull("target_pixel_y")) null else obj.getDouble("target_pixel_y"),
+            distortion = if (obj.isNull("distortion")) null else obj.getDouble("distortion"),
+            focus = if (obj.isNull("focus")) null else obj.getDouble("focus").toFloat(),
+            mountState = MountUiState.fromRaw(
+                if (obj.isNull("mount_state")) null else obj.optString("mount_state")
+            ),
+            mountModel = if (obj.isNull("mount_model")) null
+            else obj.optString("mount_model").takeIf { it.isNotBlank() },
+            mountNotice = if (obj.isNull("mount_notice")) null
+            else obj.optString("mount_notice").takeIf { it.isNotBlank() }
+        )
     }
 }

@@ -484,4 +484,36 @@
     <string name="format_simulated_sky_time">Sky time: %1$s</string>
     <string name="error_sky_time_range">Supported years: %1$d–%2$d</string>
     <string name="error_invalid_date_time">Enter a valid date and time</string>
+
+    <!-- GoTo Mount Control -->
+    <string name="btn_mount">Mount</string>
+    <string name="title_mount_control">Mount Control</string>
+    <string name="label_select_mount">Select Supported Mount</string>
+    <string name="mount_ioptron_wifi">iOptron (Wi-Fi)</string>
+    <string name="mount_ioptron_wifi_desc">HAZ, AZ Mount Pro, CEM, GEM (V2.5 / V3.10)</string>
+    <string name="label_mount_host">Host / IP</string>
+    <string name="label_mount_port">Port</string>
+    <string name="label_closed_loop_goto">Closed-Loop GoTo</string>
+    <string name="label_closed_loop_goto_desc">After slewing, plate-solve, sync, and fine-center on the target.</string>
+    <string name="label_mount_wifi_hint">Connect your device to the mount\'s Wi-Fi network (e.g. iOptron_XXXX) before connecting.</string>
+    <string name="label_mount_goto_hint">Tap GoTo on any catalog or sky map object (or from SkySafari/Stellarium) to slew automatically.</string>
+    <string name="label_mount_address">Address</string>
+    <string name="btn_connect">Connect</string>
+    <string name="btn_disconnect">Disconnect</string>
+    <string name="btn_abort_slew">Abort Slew</string>
+    <string name="btn_reset_defaults">Reset defaults</string>
+    <string name="error_invalid_mount_host">Enter a valid IP address or hostname</string>
+    <string name="error_invalid_mount_port">Enter a port between 1 and 65535</string>
+    <string name="stat_mount">Mount</string>
+    <string name="format_mount_summary">%1$s — %2$s</string>
+    <string name="mount_state_disabled">Disconnected</string>
+    <string name="mount_state_connecting">Connecting…</string>
+    <string name="mount_state_connected">Connected</string>
+    <string name="mount_state_at_zero">At Zero Position</string>
+    <string name="mount_state_parked">Parked</string>
+    <string name="mount_state_slewing">Slewing…</string>
+    <string name="mount_state_centering">Centering…</string>
+    <string name="mount_state_tracking">Tracking</string>
+    <string name="mount_state_tracking_no_solve">Tracking (Open-Loop)</string>
+    <string name="mount_state_reconnecting">Reconnecting…</string>
 </resources>

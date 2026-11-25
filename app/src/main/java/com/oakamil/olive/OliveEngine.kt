@@ -3,6 +3,12 @@
 
 package com.oakamil.olive
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.ParcelFileDescriptor
+import androidx.annotation.Keep
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import java.nio.ByteBuffer
@@ -12,11 +18,70 @@ import java.nio.ByteOrder
  * JNI bridge to the native Rust engine (`libolive_jni.so`, implemented in `app/src/main/rust/src/lib.rs`).
  *
  * Exposes engine/camera lifecycle, Camera2 and UVC controls, direct-ByteBuffer frame transfer,
- * LX200/ASCOM Alpaca telescope protocol handoff, and JPL ephemeris queries.
+ * LX200/ASCOM Alpaca telescope protocol handoff, Wi-Fi mount control, and JPL ephemeris queries.
  */
 object OliveEngine : EngineBridge {
     init {
         System.loadLibrary("olive_jni")
+    }
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun initAppContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    @Suppress("DEPRECATION")
+    private fun activePhysicalWifiNetworks(cm: ConnectivityManager): List<Network> =
+        cm.allNetworks.filter { network ->
+            val caps = cm.getNetworkCapabilities(network) ?: return@filter false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+
+    /**
+     * Resolves [host] on active physical (non-VPN) Wi-Fi networks for Rust `TcpConnector`.
+     * Returns `null` when no physical Wi-Fi network is active (signaling default TCP fallback),
+     * or an array of `"<networkHandle>|<ip>"` entries (empty if DNS failed on Wi-Fi).
+     */
+    @Keep
+    @JvmStatic
+    fun resolveWifiTargets(host: String): Array<String>? {
+        val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return null
+        val wifiNetworks = activePhysicalWifiNetworks(cm)
+        if (wifiNetworks.isEmpty()) return null
+
+        val results = mutableListOf<String>()
+        for (network in wifiNetworks) {
+            val addresses = runCatching { network.getAllByName(host) }.getOrNull() ?: continue
+            val handle = network.networkHandle
+            for (addr in addresses.take(2)) {
+                val ip = addr.hostAddress ?: continue
+                results.add("$handle|$ip")
+            }
+        }
+        return results.toTypedArray()
+    }
+
+    /**
+     * Binds a Rust-owned socket [fd] to the physical Wi-Fi network identified by [netHandle].
+     * Uses `adoptFd` + `detachFd` in `finally` so `fdsan` and `CloseGuard` never close [fd].
+     */
+    @Keep
+    @JvmStatic
+    fun bindFdToWifiNetwork(netHandle: Long, fd: Int): Boolean {
+        val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = activePhysicalWifiNetworks(cm).firstOrNull { it.networkHandle == netHandle }
+            ?: return false
+        val pfd = ParcelFileDescriptor.adoptFd(fd)
+        return try {
+            network.bindSocket(pfd.fileDescriptor)
+            true
+        } finally {
+            pfd.detachFd()
+        }
     }
 
     external fun initJni(filesDir: String)
@@ -148,4 +213,7 @@ object OliveEngine : EngineBridge {
     external override fun clearAlignTargetPixel()
     external override fun syncTelescope()
     external override fun syncTelescopeToTarget(ra: Double, dec: Double)
+    external override fun configureMount(host: String, port: Int, closedLoopGoto: Boolean)
+    external override fun disconnectMount()
+    external override fun abortMountSlew()
 }

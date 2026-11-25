@@ -432,6 +432,7 @@ class MainActivity : ComponentActivity() {
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         hideSystemUI()
 
+        OliveEngine.initAppContext(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {
             copyAssetDatabase()
             OliveEngine.initJni(filesDir.absolutePath)

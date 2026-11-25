@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
@@ -99,10 +100,12 @@ fun MainScreen(
     var showStartEngineDialog by remember { mutableStateOf(false) }
     var showSkyMapSettings by remember { mutableStateOf(false) }
     var showCameraAlign by remember { mutableStateOf(false) }
+    var showMountControl by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel.isEngineRunning, isStopping) {
         if (!viewModel.isEngineRunning || isStopping) {
             showCameraAlign = false
+            showMountControl = false
         }
     }
 
@@ -152,6 +155,7 @@ fun MainScreen(
                     viewModel.showObservingLists = false
                     showSkyMapSettings = false
                     showCameraAlign = false
+                    showMountControl = false
                     showStartEngineDialog = false
                     viewModel.isLowPowerMode = true
                     break
@@ -239,7 +243,30 @@ fun MainScreen(
                 onClick = { showCameraAlign = true }
             )
 
-            // 4. Settings
+            // 4. Mount Control
+            val mountState = viewModel.engineStats.mountState
+            val mountEnabled = canOpenMountControl(
+                isEngineRunning = viewModel.isEngineRunning,
+                isStarting = isStarting,
+                isStopping = isStopping,
+                stats = viewModel.engineStats
+            )
+            val mountAccentColor = when {
+                mountState.isWarning -> extColors.ctaStop
+                mountState.isEnabled -> MaterialTheme.colorScheme.primary
+                else -> null
+            }
+            IconBarItem(
+                modifier = itemModifier,
+                icon = Icons.Outlined.ControlCamera,
+                label = stringResource(id = Res.string.btn_mount),
+                enabled = mountEnabled,
+                iconTint = mountAccentColor ?: MaterialTheme.colorScheme.onSurface,
+                labelColor = mountAccentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = { showMountControl = true }
+            )
+
+            // 5. Settings
             IconBarItem(
                 modifier = itemModifier,
                 icon = Icons.Outlined.Settings,
@@ -247,7 +274,7 @@ fun MainScreen(
                 onClick = { showSkyMapSettings = true }
             )
 
-            // 5. Start / Stop Engine
+            // 6. Start / Stop Engine
             val isEngineActive = viewModel.isEngineRunning
             val ctaColor =
                 if (isEngineActive) extColors.ctaStop else MaterialTheme.colorScheme.primary
@@ -451,6 +478,15 @@ fun MainScreen(
                     onBack = {
                         @Suppress("AssignedValueIsNeverRead")
                         showCameraAlign = false
+                    }
+                )
+            }
+            if (showMountControl && viewModel.isEngineRunning && !isStopping) {
+                MountControlDialog(
+                    viewModel = viewModel,
+                    onDismiss = {
+                        @Suppress("AssignedValueIsNeverRead")
+                        showMountControl = false
                     }
                 )
             }

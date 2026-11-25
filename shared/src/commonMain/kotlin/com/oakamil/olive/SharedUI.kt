@@ -743,7 +743,10 @@ fun ObjectInfoPopup(
                     IconBarItem(
                         modifier = itemModifier,
                         icon = Icons.Default.Stop,
-                        label = stringResource(Res.string.btn_stop),
+                        label = stringResource(
+                            if (stats.mountState.isSlewActive) Res.string.btn_abort_slew
+                            else Res.string.btn_stop
+                        ),
                         iconSize = 24.dp,
                         iconTint = extColors.ctaStop,
                         labelColor = extColors.ctaStop,
@@ -854,6 +857,9 @@ fun ObjectInfoPopup(
                     infoLabel(Res.string.label_alt_az),
                     formatAltAz(it.alt, it.az),
                 )
+            }
+            if (isSelectedTarget && stats.mountState.isEnabled) {
+                MountStatusRows(stats = stats)
             }
             metadata?.notes?.let { notes ->
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1362,7 +1368,7 @@ fun formatObserverCoordinate(latDeg: Double, lonDeg: Double): String {
 }
 
 @Composable
-private fun infoLabel(res: StringResource): String =
+internal fun infoLabel(res: StringResource): String =
     stringResource(Res.string.format_info_label, stringResource(res))
 
 @Composable
@@ -1537,6 +1543,11 @@ fun StatsDisplay(
             value = solvedCropLabel(stats.solvedCrop)
         )
 
+        if (stats.mountState.isEnabled) {
+            Spacer(modifier = Modifier.height(8.dp))
+            MountStatusRows(stats = stats, useColon = false)
+        }
+
         if (detectedIpAddress.isNotEmpty()) {
             Spacer(modifier = Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1563,6 +1574,40 @@ fun StatsDisplay(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun mountStateLabel(state: MountUiState): String = when (state) {
+    MountUiState.DISABLED -> stringResource(Res.string.mount_state_disabled)
+    MountUiState.CONNECTING -> stringResource(Res.string.mount_state_connecting)
+    MountUiState.CONNECTED -> stringResource(Res.string.mount_state_connected)
+    MountUiState.AT_ZERO -> stringResource(Res.string.mount_state_at_zero)
+    MountUiState.PARKED -> stringResource(Res.string.mount_state_parked)
+    MountUiState.SLEWING -> stringResource(Res.string.mount_state_slewing)
+    MountUiState.CENTERING -> stringResource(Res.string.mount_state_centering)
+    MountUiState.TRACKING -> stringResource(Res.string.mount_state_tracking)
+    MountUiState.TRACKING_NO_SOLVE -> stringResource(Res.string.mount_state_tracking_no_solve)
+    MountUiState.RECONNECTING -> stringResource(Res.string.mount_state_reconnecting)
+}
+
+@Composable
+fun MountStatusRows(stats: EngineStats, useColon: Boolean = true) {
+    val extColors = LocalOliveExtendedColors.current
+    val stateText = mountStateLabel(stats.mountState)
+    val summary = stats.mountModel?.let { model ->
+        stringResource(Res.string.format_mount_summary, model, stateText)
+    } ?: stateText
+    LabeledValueRow(
+        label = if (useColon) infoLabel(Res.string.stat_mount) else stringResource(Res.string.stat_mount),
+        value = summary
+    )
+    stats.mountNotice?.let { notice ->
+        Text(
+            text = notice,
+            style = MaterialTheme.typography.bodySmall,
+            color = extColors.ctaStop
+        )
     }
 }
 
