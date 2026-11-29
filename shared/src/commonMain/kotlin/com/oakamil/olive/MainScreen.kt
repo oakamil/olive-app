@@ -102,10 +102,13 @@ fun MainScreen(
     var showSkyMapSettings by remember { mutableStateOf(false) }
     var showCameraAlign by remember { mutableStateOf(false) }
     var showMountControl by remember { mutableStateOf(false) }
+    var showMountDisclaimer by remember { mutableStateOf(false) }
 
-    LaunchedEffect(viewModel.isEngineRunning, isStopping) {
+    LaunchedEffect(viewModel.isEngineRunning, isStopping, viewModel.mountControlEnabled) {
         if (!viewModel.isEngineRunning || isStopping) {
             showCameraAlign = false
+            showMountControl = false
+        } else if (!viewModel.mountControlEnabled) {
             showMountControl = false
         }
     }
@@ -157,6 +160,7 @@ fun MainScreen(
                     showSkyMapSettings = false
                     showCameraAlign = false
                     showMountControl = false
+                    showMountDisclaimer = false
                     showStartEngineDialog = false
                     viewModel.isLowPowerMode = true
                     break
@@ -244,28 +248,30 @@ fun MainScreen(
                 onClick = { showCameraAlign = true }
             )
 
-            // 4. Mount Control
-            val mountState = viewModel.engineStats.mountState
-            val mountEnabled = canOpenMountControl(
-                isEngineRunning = viewModel.isEngineRunning,
-                isStarting = isStarting,
-                isStopping = isStopping,
-                stats = viewModel.engineStats
-            )
-            val mountAccentColor = when {
-                mountState.isWarning -> extColors.ctaStop
-                mountState.isEnabled -> MaterialTheme.colorScheme.primary
-                else -> null
+            // 4. Mount Control (shown only when opted-in via Settings)
+            if (viewModel.mountControlEnabled) {
+                val mountState = viewModel.engineStats.mountState
+                val mountEnabled = canOpenMountControl(
+                    mountControlEnabled = viewModel.mountControlEnabled,
+                    isEngineRunning = viewModel.isEngineRunning,
+                    isStarting = isStarting,
+                    isStopping = isStopping
+                )
+                val mountAccentColor = when {
+                    mountState.isWarning -> extColors.ctaStop
+                    mountState.isEnabled -> MaterialTheme.colorScheme.primary
+                    else -> null
+                }
+                IconBarItem(
+                    modifier = itemModifier,
+                    icon = Icons.Outlined.ControlCamera,
+                    label = stringResource(id = Res.string.btn_mount),
+                    enabled = mountEnabled,
+                    iconTint = mountAccentColor ?: MaterialTheme.colorScheme.onSurface,
+                    labelColor = mountAccentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = { showMountControl = true }
+                )
             }
-            IconBarItem(
-                modifier = itemModifier,
-                icon = Icons.Outlined.ControlCamera,
-                label = stringResource(id = Res.string.btn_mount),
-                enabled = mountEnabled,
-                iconTint = mountAccentColor ?: MaterialTheme.colorScheme.onSurface,
-                labelColor = mountAccentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = { showMountControl = true }
-            )
 
             // 5. Settings
             IconBarItem(
@@ -480,7 +486,7 @@ fun MainScreen(
                     }
                 )
             }
-            if (showMountControl && viewModel.isEngineRunning && !isStopping) {
+            if (showMountControl && viewModel.mountControlEnabled && viewModel.isEngineRunning && !isStopping) {
                 MountControlDialog(
                     viewModel = viewModel,
                     onDismiss = {
@@ -521,12 +527,30 @@ fun MainScreen(
             )
         }
 
-        if (showSkyMapSettings) {
+        if (showSkyMapSettings && !showMountDisclaimer) {
             SkyMapSettingsDialog(
                 viewModel = viewModel,
                 onDismiss = {
                     @Suppress("AssignedValueIsNeverRead")
                     showSkyMapSettings = false
+                },
+                onRequestEnableMountControl = {
+                    showMountDisclaimer = true
+                }
+            )
+        }
+
+        if (showMountDisclaimer) {
+            MountDisclaimerDialog(
+                viewModel = viewModel,
+                onAccept = {
+                    viewModel.mountControlEnabled = true
+                    @Suppress("AssignedValueIsNeverRead")
+                    showMountDisclaimer = false
+                },
+                onDismiss = {
+                    @Suppress("AssignedValueIsNeverRead")
+                    showMountDisclaimer = false
                 }
             )
         }

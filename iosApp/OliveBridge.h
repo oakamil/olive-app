@@ -177,9 +177,11 @@ void olive_ios_set_align_target_pixel(double x, double y);
 void olive_ios_clear_align_target_pixel(void);
 void olive_ios_sync_telescope(void);
 void olive_ios_sync_telescope_to_target(double ra, double dec);
-void olive_ios_configure_mount(const char *host, uint16_t port, bool closed_loop_goto);
+void olive_ios_configure_mount(const char *protocol, const char *host, uint16_t port, bool closed_loop_goto);
 void olive_ios_disconnect_mount(void);
 void olive_ios_abort_mount_slew(void);
+void olive_ios_manual_mount_slew(int8_t axis1_dir, int8_t axis2_dir, uint8_t speed);
+void olive_ios_stop_manual_mount_slew(void);
 
 char *olive_ios_get_planets(const char *bsp_path, int64_t time_ms, double latitude, double longitude);
 char *olive_ios_get_asteroids(const char *bsp_path, int64_t time_ms, double latitude, double longitude, const char *asteroids_json);

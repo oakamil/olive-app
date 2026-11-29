@@ -14,11 +14,13 @@ use jni::sys::{
 };
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
-use olive_engine::mount::{MountConfig, MountHandle, TcpConnector};
+use olive_engine::mount::{
+    MANUAL_SLEW_MAX_SPEED, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
+};
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, RwLock,
@@ -310,59 +312,110 @@ fn bind_android_fd_to_wifi(bridge: &AndroidJniBridge, net_handle: i64, fd: i32) 
         .map_err(|e| jni_io_err(&mut env, "bindFdToWifiNetwork call failed", e))
 }
 
+fn connect_android_wifi_socket<T>(
+    host: &str,
+    port: u16,
+    ty: Type,
+    proto: Protocol,
+    fallback: impl FnOnce(&str, u16) -> IoResult<T>,
+    finish: impl Fn(Socket, SocketAddr) -> IoResult<T>,
+) -> IoResult<T> {
+    let Some(bridge) = ANDROID_JNI.get() else {
+        return fallback(host, port);
+    };
+    let Some(targets) = resolve_android_wifi_targets(bridge, host)? else {
+        return fallback(host, port);
+    };
+    if targets.is_empty() {
+        return Err(IoError::new(
+            IoErrorKind::AddrNotAvailable,
+            format!("Unable to resolve {} on active Wi-Fi network", host),
+        ));
+    }
+
+    let mut last_err = None;
+    for (net_handle, ip) in targets.into_iter().take(4) {
+        let sock_addr = SocketAddr::new(ip, port);
+        let attempt = (|| -> IoResult<T> {
+            let sock = Socket::new(Domain::for_address(sock_addr), ty, Some(proto))?;
+            if !ip.is_loopback() && !bind_android_fd_to_wifi(bridge, net_handle, sock.as_raw_fd())?
+            {
+                return Err(IoError::new(
+                    IoErrorKind::NetworkUnreachable,
+                    "Wi-Fi network unavailable while binding mount socket",
+                ));
+            }
+            finish(sock, sock_addr)
+        })();
+        match attempt {
+            Ok(val) => return Ok(val),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        IoError::new(IoErrorKind::ConnectionRefused, "Wi-Fi mount connect failed")
+    }))
+}
+
 fn build_android_wifi_connector() -> TcpConnector {
     Arc::new(|host: &str, port: u16| -> IoResult<TcpStream> {
-        let Some(bridge) = ANDROID_JNI.get() else {
-            return connect_default_tcp_bounded(host, port);
-        };
-        let Some(targets) = resolve_android_wifi_targets(bridge, host)? else {
-            return connect_default_tcp_bounded(host, port);
-        };
-        if targets.is_empty() {
-            return Err(IoError::new(
-                IoErrorKind::AddrNotAvailable,
-                format!("Unable to resolve {} on active Wi-Fi network", host),
-            ));
-        }
+        connect_android_wifi_socket(
+            host,
+            port,
+            Type::STREAM,
+            Protocol::TCP,
+            connect_default_tcp_bounded,
+            |sock, sock_addr| {
+                sock.connect_timeout(&sock_addr.into(), MOUNT_CONNECT_TIMEOUT)?;
+                sock.set_nonblocking(false)?;
+                Ok(TcpStream::from(sock))
+            },
+        )
+    })
+}
 
-        let mut last_err = None;
-        for (net_handle, ip) in targets.into_iter().take(4) {
-            let sock_addr = SocketAddr::new(ip, port);
-            let sock = Socket::new(
-                Domain::for_address(sock_addr),
-                Type::STREAM,
-                Some(Protocol::TCP),
-            )?;
-            match bind_android_fd_to_wifi(bridge, net_handle, sock.as_raw_fd()) {
-                Ok(true) => {}
-                Ok(false) => {
-                    last_err = Some(IoError::new(
-                        IoErrorKind::NetworkUnreachable,
-                        "Wi-Fi network unavailable while binding mount socket",
-                    ));
-                    continue;
-                }
-                Err(e) => {
-                    last_err = Some(e);
-                    continue;
-                }
-            }
-            match sock.connect_timeout(&sock_addr.into(), MOUNT_CONNECT_TIMEOUT) {
-                Ok(()) => {
-                    sock.set_nonblocking(false)?;
-                    return Ok(TcpStream::from(sock));
-                }
-                Err(e) => last_err = Some(e),
-            }
+fn connect_default_udp(host: &str, port: u16) -> IoResult<UdpSocket> {
+    let mut last_err = None;
+    for remote in (host, port).to_socket_addrs()?.take(2) {
+        let bind_addr = if remote.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
+        match UdpSocket::bind(bind_addr).and_then(|s| s.connect(remote).map(|()| s)) {
+            Ok(sock) => return Ok(sock),
+            Err(e) => last_err = Some(e),
         }
-        Err(last_err.unwrap_or_else(|| {
-            IoError::new(IoErrorKind::ConnectionRefused, "Wi-Fi mount connect failed")
-        }))
+    }
+    Err(last_err
+        .unwrap_or_else(|| IoError::new(IoErrorKind::AddrNotAvailable, "No UDP address resolved")))
+}
+
+fn build_android_wifi_udp_connector() -> UdpConnector {
+    Arc::new(|host: &str, port: u16| -> IoResult<UdpSocket> {
+        connect_android_wifi_socket(
+            host,
+            port,
+            Type::DGRAM,
+            Protocol::UDP,
+            connect_default_udp,
+            |sock, sock_addr| {
+                let bind_addr: SocketAddr = if sock_addr.is_ipv6() {
+                    ([0u16; 8], 0).into()
+                } else {
+                    ([0u8; 4], 0).into()
+                };
+                sock.bind(&bind_addr.into())?;
+                sock.connect(&sock_addr.into())?;
+                Ok(UdpSocket::from(sock))
+            },
+        )
     })
 }
 
 fn attach_mount_handle(mount_handle: Arc<MountHandle>) {
     mount_handle.set_tcp_connector(Some(build_android_wifi_connector()));
+    mount_handle.set_udp_connector(Some(build_android_wifi_udp_connector()));
     let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").replace(mount_handle);
     if let Some(old) = old_mount {
         old.shutdown();
@@ -1410,10 +1463,22 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
     mut env: JNIEnv,
     _class: JClass,
+    protocol: JString,
     host: JString,
     port: jint,
     closed_loop_goto: jboolean,
 ) {
+    let protocol_str = match jstring_to_string(&mut env, &protocol, "mount_protocol") {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("{}", e);
+            return;
+        }
+    };
+    let Some(parsed_protocol) = MountProtocol::parse(&protocol_str) else {
+        warn!("Ignoring unknown mount protocol {:?}", protocol_str);
+        return;
+    };
     let host_str = match jstring_to_string(&mut env, &host, "mount_host") {
         Ok(s) => s.trim().to_string(),
         Err(e) => {
@@ -1431,9 +1496,11 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
     let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.configure(Some(MountConfig {
+            protocol: parsed_protocol,
             host: host_str,
             port: port as u16,
             closed_loop_goto: closed_loop_goto != 0,
+            gem_meridian_flip: true,
         }));
     } else {
         warn!("configureMount called but MOUNT_HANDLE is not initialized");
@@ -1459,6 +1526,35 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_abortMountSlew(
     let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.abort();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_manualMountSlew(
+    _env: JNIEnv,
+    _class: JClass,
+    axis1_dir: jint,
+    axis2_dir: jint,
+    speed: jint,
+) {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(mount) = handle {
+        mount.manual_slew(
+            axis1_dir.clamp(-1, 1) as i8,
+            axis2_dir.clamp(-1, 1) as i8,
+            speed.clamp(0, MANUAL_SLEW_MAX_SPEED as jint) as u8,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_stopManualMountSlew(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(mount) = handle {
+        mount.stop_manual_slew();
     }
 }
 

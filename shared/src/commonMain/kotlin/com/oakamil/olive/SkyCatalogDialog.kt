@@ -626,6 +626,7 @@ fun SkyCatalogDialog(
                         IconBarItem(
                             icon = Default.GpsFixed,
                             label = stringResource(Res.string.label_ra_dec),
+                            enabled = viewModel.canTriggerGoToNow,
                             onClick = { showGotoRaDecPopup = true }
                         )
                     }
@@ -741,6 +742,7 @@ fun SkyCatalogDialog(
                                 obj = obj,
                                 isBelowHorizon = isBelowHorizon,
                                 isEngineRunning = viewModel.isEngineRunning,
+                                canGoTo = viewModel.canTriggerGoToNow,
                                 isObserved = viewModel.isObjectObserved(obj),
                                 telescopeAltAz = telescopeAltAz,
                                 currentRa = currentRa,
@@ -876,6 +878,7 @@ fun SkyCatalogDialog(
 
     if (showGotoRaDecPopup) {
         GotoRaDecPopup(
+            canGoTo = viewModel.canTriggerGoToNow,
             onDismiss = {
                 @Suppress("AssignedValueIsNeverRead")
                 showGotoRaDecPopup = false
@@ -950,7 +953,8 @@ enum class CoordinateField {
 @Composable
 fun GotoRaDecPopup(
     onDismiss: () -> Unit,
-    onGoTo: (Double, Double, Double) -> Unit
+    onGoTo: (Double, Double, Double) -> Unit,
+    canGoTo: Boolean = true
 ) {
     var epochIsJ2000 by remember { mutableStateOf(true) }
 
@@ -1123,6 +1127,7 @@ fun GotoRaDecPopup(
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
+                enabled = canGoTo,
                 onClick = {
                     val h = raH.toDoubleOrNull() ?: 0.0
                     val m = raM.toDoubleOrNull() ?: 0.0

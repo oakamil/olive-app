@@ -47,6 +47,7 @@ object OliveEngine : EngineBridge {
      * or an array of `"<networkHandle>|<ip>"` entries (empty if DNS failed on Wi-Fi).
      */
     @Keep
+    @Suppress("unused")
     @JvmStatic
     fun resolveWifiTargets(host: String): Array<String>? {
         val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return null
@@ -70,6 +71,7 @@ object OliveEngine : EngineBridge {
      * Uses `adoptFd` + `detachFd` in `finally` so `fdsan` and `CloseGuard` never close [fd].
      */
     @Keep
+    @Suppress("unused")
     @JvmStatic
     fun bindFdToWifiNetwork(netHandle: Long, fd: Int): Boolean {
         val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -213,7 +215,15 @@ object OliveEngine : EngineBridge {
     external override fun clearAlignTargetPixel()
     external override fun syncTelescope()
     external override fun syncTelescopeToTarget(ra: Double, dec: Double)
-    external override fun configureMount(host: String, port: Int, closedLoopGoto: Boolean)
+    external override fun configureMount(
+        protocol: String,
+        host: String,
+        port: Int,
+        closedLoopGoto: Boolean
+    )
+
     external override fun disconnectMount()
     external override fun abortMountSlew()
+    external override fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)
+    external override fun stopManualMountSlew()
 }

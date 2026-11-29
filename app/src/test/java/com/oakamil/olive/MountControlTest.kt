@@ -58,11 +58,13 @@ class MountControlTest {
     }
 
     @Test
-    fun mountUiStateParsesAllEngineVariantsAndFallsBackToDisabled() {
+    fun mountUiStateParsesAllTwelveEngineVariantsAndFallsBackToDisabled() {
         val expected = listOf(
             "Disabled" to MountUiState.DISABLED,
             "Connecting" to MountUiState.CONNECTING,
             "Connected" to MountUiState.CONNECTED,
+            "NeedsCalibration" to MountUiState.NEEDS_CALIBRATION,
+            "Calibrating" to MountUiState.CALIBRATING,
             "AtZero" to MountUiState.AT_ZERO,
             "Parked" to MountUiState.PARKED,
             "Slewing" to MountUiState.SLEWING,
@@ -81,24 +83,71 @@ class MountControlTest {
     }
 
     @Test
-    fun mountUiStateFlagsReflectActiveSlewConnectingAndWarningStates() {
+    fun mountUiStateFlagsReflectActiveSlewGoToAndManualSlewEligibility() {
         assertFalse(MountUiState.DISABLED.isEnabled)
         assertTrue(MountUiState.CONNECTING.isEnabled)
         assertTrue(MountUiState.CONNECTING.isConnecting)
         assertTrue(MountUiState.RECONNECTING.isConnecting)
         assertTrue(MountUiState.RECONNECTING.isWarning)
         assertTrue(MountUiState.TRACKING_NO_SOLVE.isWarning)
+        assertTrue(MountUiState.NEEDS_CALIBRATION.isWarning)
         assertFalse(MountUiState.TRACKING.isWarning)
         assertTrue(MountUiState.SLEWING.isSlewActive)
         assertTrue(MountUiState.CENTERING.isSlewActive)
+        assertTrue(MountUiState.CALIBRATING.isSlewActive)
         assertFalse(MountUiState.TRACKING.isSlewActive)
+
+        assertFalse(MountUiState.DISABLED.canAcceptGoTo)
+        assertFalse(MountUiState.CONNECTING.canAcceptGoTo)
+        assertFalse(MountUiState.RECONNECTING.canAcceptGoTo)
+        assertFalse(MountUiState.CALIBRATING.canAcceptGoTo)
+        assertFalse(MountUiState.NEEDS_CALIBRATION.canAcceptGoTo)
+        assertTrue(MountUiState.CONNECTED.canAcceptGoTo)
+        assertTrue(MountUiState.TRACKING.canAcceptGoTo)
+        assertTrue(MountUiState.PARKED.canAcceptGoTo)
+
+        assertFalse(MountUiState.DISABLED.isAvailableForManualSlew)
+        assertFalse(MountUiState.CONNECTING.isAvailableForManualSlew)
+        assertFalse(MountUiState.RECONNECTING.isAvailableForManualSlew)
+        assertFalse(MountUiState.CALIBRATING.isAvailableForManualSlew)
+        assertTrue(MountUiState.NEEDS_CALIBRATION.isAvailableForManualSlew)
+        assertTrue(MountUiState.CONNECTED.isAvailableForManualSlew)
+        assertTrue(MountUiState.TRACKING.isAvailableForManualSlew)
+    }
+
+    @Test
+    fun supportedMountPresetsAndLegacyIdLookupWork() {
+        assertEquals(3, SupportedMount.entries.size)
+        assertEquals("10.10.100.254", SupportedMount.IOPTRON_WIFI.defaultHost)
+        assertEquals(8899, SupportedMount.IOPTRON_WIFI.defaultPort)
+        assertEquals("1.2.3.4", SupportedMount.CELESTRON_NEXSTAR_WIFI.defaultHost)
+        assertEquals(2000, SupportedMount.CELESTRON_NEXSTAR_WIFI.defaultPort)
+        assertEquals("192.168.4.1", SupportedMount.SKYWATCHER_SYNSCAN_WIFI.defaultHost)
+        assertEquals(11880, SupportedMount.SKYWATCHER_SYNSCAN_WIFI.defaultPort)
+
+        assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId("ioptron"))
+        assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId("ioptron_wifi"))
+        assertEquals(SupportedMount.CELESTRON_NEXSTAR_WIFI, SupportedMount.fromId("celestron"))
+        assertEquals(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, SupportedMount.fromId("skywatcher"))
+        assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId("unknown"))
+    }
+
+    @Test
+    fun disclaimerAcceptanceRequiresExactPhrase() {
+        assertTrue(isMountDisclaimerAccepted("I ACCEPT"))
+        assertTrue(isMountDisclaimerAccepted("  I ACCEPT  "))
+        assertFalse(isMountDisclaimerAccepted("i accept"))
+        assertFalse(isMountDisclaimerAccepted("ACCEPT"))
+        assertFalse(isMountDisclaimerAccepted("I ACCEPT THIS"))
+        assertFalse(isMountDisclaimerAccepted(""))
     }
 
     @Test
     fun validateMountEndpointAcceptsValidHostsAndPortsAndRejectsInvalidInputs() {
         assertEquals("10.10.100.254" to 8899, validateMountEndpoint("  10.10.100.254 ", " 8899 "))
         assertEquals("ioptron.local" to 1, validateMountEndpoint("ioptron.local", "1"))
-        assertEquals("192.168.1.42" to 65535, validateMountEndpoint("192.168.1.42", "65535"))
+        assertEquals("1.2.3.4" to 2000, validateMountEndpoint("1.2.3.4", "2000"))
+        assertEquals("192.168.4.1" to 11880, validateMountEndpoint("192.168.4.1", "11880"))
 
         assertNull(validateMountEndpoint("", "8899"))
         assertNull(validateMountEndpoint("   ", "8899"))
@@ -116,100 +165,134 @@ class MountControlTest {
     }
 
     @Test
-    fun canOpenMountControlEnforcesSolveGateAndSafetyUnlock() {
-        val noSolve = EngineStats()
-        val solved = EngineStats(ra = 83.82, dec = -5.39)
-        val solvedWithImu = EngineStats(ra = 83.82, dec = -5.39, isImuEstimate = true)
-        val connectedWithoutSolve = EngineStats(mountState = MountUiState.SLEWING)
-
+    fun canOpenMountControlRequiresOptInAndRunningEngineWithoutSolveGate() {
         assertFalse(
             canOpenMountControl(
+                mountControlEnabled = false,
+                isEngineRunning = true,
+                isStarting = false,
+                isStopping = false
+            )
+        )
+        assertFalse(
+            canOpenMountControl(
+                mountControlEnabled = true,
                 isEngineRunning = false,
                 isStarting = false,
-                isStopping = false,
-                stats = solved
+                isStopping = false
             )
         )
         assertFalse(
             canOpenMountControl(
+                mountControlEnabled = true,
                 isEngineRunning = true,
                 isStarting = true,
-                isStopping = false,
-                stats = solved
+                isStopping = false
             )
         )
         assertFalse(
             canOpenMountControl(
+                mountControlEnabled = true,
                 isEngineRunning = true,
                 isStarting = false,
-                isStopping = true,
-                stats = solved
-            )
-        )
-        assertFalse(
-            canOpenMountControl(
-                isEngineRunning = true,
-                isStarting = false,
-                isStopping = false,
-                stats = noSolve
+                isStopping = true
             )
         )
         assertTrue(
             canOpenMountControl(
+                mountControlEnabled = true,
                 isEngineRunning = true,
                 isStarting = false,
-                isStopping = false,
-                stats = solved
-            )
-        )
-        assertTrue(
-            canOpenMountControl(
-                isEngineRunning = true,
-                isStarting = false,
-                isStopping = false,
-                stats = solvedWithImu
-            )
-        )
-        assertTrue(
-            canOpenMountControl(
-                isEngineRunning = true,
-                isStarting = false,
-                isStopping = false,
-                stats = connectedWithoutSolve
+                isStopping = false
             )
         )
     }
 
     @Test
-    fun settingsManagerPersistsMountDefaultsAndCustomValues() {
+    fun canTriggerGoToEnforcesMountGotoReadyAndPushToPassthrough() {
+        val pushTo = EngineStats(mountState = MountUiState.DISABLED, mountGotoReady = false)
+        val classBNotReady =
+            EngineStats(mountState = MountUiState.NEEDS_CALIBRATION, mountGotoReady = false)
+        val connectedNotReady =
+            EngineStats(mountState = MountUiState.CONNECTED, mountGotoReady = false)
+        val classBReadyConnected =
+            EngineStats(mountState = MountUiState.CONNECTED, mountGotoReady = true)
+        val classBCalibrating =
+            EngineStats(mountState = MountUiState.CALIBRATING, mountGotoReady = true)
+        val reconnecting =
+            EngineStats(mountState = MountUiState.RECONNECTING, mountGotoReady = true)
+        val trackingReady = EngineStats(mountState = MountUiState.TRACKING, mountGotoReady = true)
+
+        assertFalse(canTriggerGoTo(isEngineRunning = false, stats = pushTo))
+        assertTrue(canTriggerGoTo(isEngineRunning = true, stats = pushTo))
+        assertTrue(
+            canTriggerGoTo(
+                isEngineRunning = true,
+                stats = pushTo,
+                mountControlEnabled = false
+            )
+        )
+        assertFalse(
+            canTriggerGoTo(
+                isEngineRunning = true,
+                stats = pushTo,
+                hasPendingConnect = true
+            )
+        )
+        assertFalse(canTriggerGoTo(isEngineRunning = true, stats = classBNotReady))
+        assertFalse(canTriggerGoTo(isEngineRunning = true, stats = connectedNotReady))
+        assertFalse(canTriggerGoTo(isEngineRunning = true, stats = classBCalibrating))
+        assertFalse(canTriggerGoTo(isEngineRunning = true, stats = reconnecting))
+        assertFalse(
+            canTriggerGoTo(
+                isEngineRunning = true,
+                stats = trackingReady,
+                mountControlEnabled = false
+            )
+        )
+        assertTrue(canTriggerGoTo(isEngineRunning = true, stats = classBReadyConnected))
+        assertTrue(canTriggerGoTo(isEngineRunning = true, stats = trackingReady))
+    }
+
+    @Test
+    fun settingsManagerPersistsPerMountEndpointsLegacyFallbackAndFlags() {
         val storage = InMemoryStorage()
+        storage.putString("mount_type", "ioptron_wifi")
+        storage.putString("mount_host", "192.168.1.77")
+        storage.putInt("mount_port", 9900)
         val sm = SettingsManager(storage)
 
+        assertFalse(sm.mountControlEnabled)
         assertEquals(SupportedMount.IOPTRON_WIFI.id, sm.mountType)
-        assertEquals("10.10.100.254", sm.mountHost)
-        assertEquals(8899, sm.mountPort)
+        sm.mountType = "ioptron_wifi"
+        assertEquals("ioptron", storage.getString("mount_type", null))
+        assertEquals("192.168.1.77", sm.getMountHost(SupportedMount.IOPTRON_WIFI))
+        assertEquals(9900, sm.getMountPort(SupportedMount.IOPTRON_WIFI))
+        assertEquals("1.2.3.4", sm.getMountHost(SupportedMount.CELESTRON_NEXSTAR_WIFI))
+        assertEquals(2000, sm.getMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI))
+        assertEquals("192.168.4.1", sm.getMountHost(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
+        assertEquals(11880, sm.getMountPort(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
+        assertEquals(5, sm.mountManualSpeed)
         assertTrue(sm.mountClosedLoopGoto)
 
-        sm.mountHost = "192.168.1.50"
-        sm.mountPort = 9000
-        sm.mountClosedLoopGoto = false
+        sm.mountControlEnabled = true
+        assertTrue(sm.mountControlEnabled)
 
-        assertEquals("192.168.1.50", sm.mountHost)
-        assertEquals(9000, sm.mountPort)
-        assertFalse(sm.mountClosedLoopGoto)
+        sm.setMountHost(SupportedMount.CELESTRON_NEXSTAR_WIFI, "192.168.1.88")
+        sm.setMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI, 2001)
+        assertEquals("192.168.1.88", sm.getMountHost(SupportedMount.CELESTRON_NEXSTAR_WIFI))
+        assertEquals(2001, sm.getMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI))
+        assertEquals("192.168.1.77", sm.getMountHost(SupportedMount.IOPTRON_WIFI))
 
-        storage.putInt("mount_port", 0)
-        assertEquals(8899, sm.mountPort)
+        sm.setMountPort(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, 0)
+        assertEquals(11880, sm.getMountPort(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
+        sm.setMountHost(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, "bad:host")
+        assertEquals("192.168.4.1", sm.getMountHost(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
 
-        sm.mountPort = 0
-        assertEquals(8899, sm.mountPort)
-        sm.mountPort = 70000
-        assertEquals(8899, sm.mountPort)
-
-        sm.mountHost = "bad:host"
-        assertEquals("10.10.100.254", sm.mountHost)
-        storage.putString("mount_host", "   ")
-        assertEquals("10.10.100.254", sm.mountHost)
+        sm.mountManualSpeed = 99
+        assertEquals(9, sm.mountManualSpeed)
+        sm.mountManualSpeed = 0
+        assertEquals(1, sm.mountManualSpeed)
     }
 
     @Test
@@ -221,6 +304,7 @@ class MountControlTest {
         val reconnecting = EngineStats(mountState = MountUiState.RECONNECTING)
         val slewing = EngineStats(mountState = MountUiState.SLEWING)
         val centering = EngineStats(mountState = MountUiState.CENTERING)
+        val calibrating = EngineStats(mountState = MountUiState.CALIBRATING)
 
         assertTrue(
             canUpdateMountClosedLoopGoto(
@@ -285,10 +369,17 @@ class MountControlTest {
                 hasActiveEndpoint = true
             )
         )
+        assertFalse(
+            canUpdateMountClosedLoopGoto(
+                isEngineRunning = true,
+                stats = calibrating,
+                hasActiveEndpoint = true
+            )
+        )
     }
 
     @Test
-    fun engineStatsFromJsonParsesMountTelemetryAndNullFields() {
+    fun engineStatsFromJsonParsesMountTelemetryAndGotoReady() {
         val active = EngineStats.fromJson(
             JSONObject(
                 """
@@ -296,16 +387,34 @@ class MountControlTest {
                   "status": "Solving",
                   "ra": 83.82,
                   "dec": -5.39,
-                  "mount_state": "Centering",
-                  "mount_model": "HAZ31",
-                  "mount_notice": "Refining target (1/3)"
+                  "mount_state": "NeedsCalibration",
+                  "mount_model": "Celestron AUX (MC v7.19)",
+                  "mount_notice": "Initial plate solve required before GoTo",
+                  "mount_goto_ready": false
                 }
                 """.trimIndent()
             )
         )
-        assertEquals(MountUiState.CENTERING, active.mountState)
-        assertEquals("HAZ31", active.mountModel)
-        assertEquals("Refining target (1/3)", active.mountNotice)
+        assertEquals(MountUiState.NEEDS_CALIBRATION, active.mountState)
+        assertEquals("Celestron AUX (MC v7.19)", active.mountModel)
+        assertEquals("Initial plate solve required before GoTo", active.mountNotice)
+        assertFalse(active.mountGotoReady)
+
+        val ready = EngineStats.fromJson(
+            JSONObject(
+                """
+                {
+                  "status": "Solving",
+                  "mount_state": "Calibrating",
+                  "mount_model": "AZ-GTi",
+                  "mount_goto_ready": true
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals(MountUiState.CALIBRATING, ready.mountState)
+        assertEquals("AZ-GTi", ready.mountModel)
+        assertTrue(ready.mountGotoReady)
 
         val nulls = EngineStats.fromJson(
             JSONObject(
@@ -314,7 +423,8 @@ class MountControlTest {
                   "status": "Idle",
                   "mount_state": null,
                   "mount_model": null,
-                  "mount_notice": "   "
+                  "mount_notice": "   ",
+                  "mount_goto_ready": null
                 }
                 """.trimIndent()
             )
@@ -322,10 +432,12 @@ class MountControlTest {
         assertEquals(MountUiState.DISABLED, nulls.mountState)
         assertNull(nulls.mountModel)
         assertNull(nulls.mountNotice)
+        assertFalse(nulls.mountGotoReady)
 
         val omitted = EngineStats.fromJson(JSONObject("{}"))
         assertEquals(MountUiState.DISABLED, omitted.mountState)
         assertNull(omitted.mountModel)
         assertNull(omitted.mountNotice)
+        assertFalse(omitted.mountGotoReady)
     }
 }

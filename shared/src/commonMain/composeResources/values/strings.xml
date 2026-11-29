@@ -488,16 +488,30 @@
     <!-- GoTo Mount Control -->
     <string name="btn_mount">Mount</string>
     <string name="title_mount_control">Mount Control</string>
+    <string name="label_enable_mount_control">Enable Mount Control</string>
+    <string name="title_mount_disclaimer">Mount Control Disclaimer</string>
+    <string name="msg_mount_disclaimer">Motorized mount control is provided as-is with no warranty of any kind. Use is entirely at your own risk. The authors and contributors of Olive Finder cannot be held responsible for any damage to your telescope, mount, camera, or other equipment. Always supervise your mount during slews and keep cables clear.\n\nType I ACCEPT below to enable mount control.</string>
+    <string name="label_mount_disclaimer_input">Type I ACCEPT</string>
+    <string name="btn_enable">Enable</string>
     <string name="label_select_mount">Select Supported Mount</string>
     <string name="mount_ioptron_wifi">iOptron (Wi-Fi)</string>
-    <string name="mount_ioptron_wifi_desc">HAZ, AZ Mount Pro, CEM, GEM (V2.5 / V3.10)</string>
+    <string name="mount_ioptron_wifi_desc">HAZ, AZ Mount Pro, CEM, GEM (TCP 8899)</string>
+    <string name="mount_celestron_wifi">Celestron NexStar (Wi-Fi)</string>
+    <string name="mount_celestron_wifi_desc">Evolution, SkyPortal AUX (TCP 2000)</string>
+    <string name="mount_skywatcher_wifi">Sky-Watcher SynScan (Wi-Fi)</string>
+    <string name="mount_skywatcher_wifi_desc">SynScan Wi-Fi Motor Controller (UDP 11880)</string>
     <string name="label_mount_host">Host / IP</string>
     <string name="label_mount_port">Port</string>
-    <string name="label_closed_loop_goto">Closed-Loop GoTo</string>
+    <string name="label_closed_loop_goto">Precise GoTo</string>
     <string name="label_closed_loop_goto_desc">After slewing, plate-solve, sync, and fine-center on the target.</string>
-    <string name="label_mount_wifi_hint">Connect your device to the mount\'s Wi-Fi network (e.g. iOptron_XXXX) before connecting.</string>
+    <string name="label_mount_wifi_hint">Connect your device to the mount\'s Wi-Fi network before connecting.</string>
+    <string name="msg_mount_local_network_permission_required">Nearby devices / Local network permission is required to connect to a Wi-Fi mount. Allow it when prompted or enable it in App Settings, then try again.</string>
     <string name="label_mount_goto_hint">Tap GoTo on any catalog or sky map object (or from SkySafari/Stellarium) to slew automatically.</string>
+    <string name="label_mount_solve_hint">Point at clear sky (use the manual slew pad on the sky map if needed) to acquire an initial plate solve before GoTo.</string>
     <string name="label_mount_address">Address</string>
+    <string name="label_mount_goto_readiness">GoTo</string>
+    <string name="mount_goto_ready">Ready</string>
+    <string name="mount_goto_waiting_solve">Waiting for plate solve…</string>
     <string name="btn_connect">Connect</string>
     <string name="btn_disconnect">Disconnect</string>
     <string name="btn_abort_slew">Abort Slew</string>
@@ -509,6 +523,8 @@
     <string name="mount_state_disabled">Disconnected</string>
     <string name="mount_state_connecting">Connecting…</string>
     <string name="mount_state_connected">Connected</string>
+    <string name="mount_state_needs_calibration">Needs Calibration</string>
+    <string name="mount_state_calibrating">Calibrating…</string>
     <string name="mount_state_at_zero">At Zero Position</string>
     <string name="mount_state_parked">Parked</string>
     <string name="mount_state_slewing">Slewing…</string>
@@ -516,4 +532,13 @@
     <string name="mount_state_tracking">Tracking</string>
     <string name="mount_state_tracking_no_solve">Tracking (Open-Loop)</string>
     <string name="mount_state_reconnecting">Reconnecting…</string>
+    <string name="cd_mount_manual_slew">Manual Slew Controls</string>
+    <string name="cd_slew_up">Slew Up</string>
+    <string name="cd_slew_down">Slew Down</string>
+    <string name="cd_slew_left">Slew Left</string>
+    <string name="cd_slew_right">Slew Right</string>
+    <string name="cd_slew_stop">Stop Slew</string>
+    <string name="cd_speed_decrease">Decrease Slew Speed</string>
+    <string name="cd_speed_increase">Increase Slew Speed</string>
+    <string name="format_slew_speed">Speed %1$d</string>
 </resources>

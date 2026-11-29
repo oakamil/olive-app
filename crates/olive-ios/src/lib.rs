@@ -14,9 +14,16 @@
 use log::{error, info, warn};
 use olive_engine::CameraTrait;
 use olive_engine::engine::EngineStateData;
-use olive_engine::mount::{MountConfig, MountHandle};
+use olive_engine::mount::{
+    MANUAL_SLEW_MAX_SPEED, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
+};
 use olive_imu::{ImuDevice, PersistentStorage};
+use socket2::{Domain, Protocol, Socket, Type};
 use std::ffi::{CStr, CString};
+use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+#[cfg(target_vendor = "apple")]
+use std::os::fd::AsRawFd;
 use std::os::raw::c_char;
 use std::sync::{
     Arc, Mutex, RwLock,
@@ -157,6 +164,125 @@ fn init_ios_logger() {
             .init();
         info!("Olive iOS logging initialized via oslog");
     });
+}
+
+const IOS_MOUNT_CONNECT_TIMEOUT: Duration = Duration::from_millis(2500);
+
+/// Returns the `en0` Wi-Fi interface index when `en0` is up, running, and holds an address
+/// matching `is_v6` (ensuring Celestron `1.2.3.4` and SynScan `192.168.4.1` stay on Wi-Fi
+/// when cellular data is enabled, while falling back cleanly when Wi-Fi is inactive).
+#[cfg(target_vendor = "apple")]
+fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
+    let target_family = if is_v6 {
+        libc::AF_INET6 as u8
+    } else {
+        libc::AF_INET as u8
+    };
+    let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+    if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
+        return None;
+    }
+    let mut found = false;
+    let mut cur = ifap;
+    while !cur.is_null() {
+        let ifa = unsafe { &*cur };
+        if !ifa.ifa_name.is_null() && !ifa.ifa_addr.is_null() {
+            let name = unsafe { CStr::from_ptr(ifa.ifa_name) };
+            let flags = ifa.ifa_flags as i32;
+            let is_up_running = (flags & libc::IFF_UP) != 0 && (flags & libc::IFF_RUNNING) != 0;
+            let family = unsafe { (*ifa.ifa_addr).sa_family };
+            if name == c"en0" && is_up_running && family == target_family {
+                found = true;
+                break;
+            }
+        }
+        cur = ifa.ifa_next;
+    }
+    unsafe { libc::freeifaddrs(ifap) };
+    if !found {
+        return None;
+    }
+    let idx = unsafe { libc::if_nametoindex(c"en0".as_ptr()) };
+    (idx != 0).then_some(idx)
+}
+
+#[cfg(target_vendor = "apple")]
+fn bind_socket_to_en0_if_active(sock: &Socket, addr: SocketAddr) -> IoResult<()> {
+    if addr.ip().is_loopback() {
+        return Ok(());
+    }
+    let Some(if_idx) = active_wifi_en0_index(addr.is_ipv6()) else {
+        return Ok(());
+    };
+    let (level, opt) = if addr.is_ipv6() {
+        (libc::IPPROTO_IPV6, libc::IPV6_BOUND_IF)
+    } else {
+        (libc::IPPROTO_IP, libc::IP_BOUND_IF)
+    };
+    let rc = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            level,
+            opt,
+            (&if_idx as *const u32).cast::<libc::c_void>(),
+            std::mem::size_of::<u32>() as libc::socklen_t,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(IoError::last_os_error())
+    }
+}
+
+fn connect_ios_socket<T>(
+    host: &str,
+    port: u16,
+    ty: Type,
+    proto: Protocol,
+    finish: impl Fn(Socket, SocketAddr) -> IoResult<T>,
+) -> IoResult<T> {
+    let mut last_err = None;
+    for addr in (host, port).to_socket_addrs()?.take(2) {
+        let attempt = (|| -> IoResult<T> {
+            let sock = Socket::new(Domain::for_address(addr), ty, Some(proto))?;
+            #[cfg(target_vendor = "apple")]
+            bind_socket_to_en0_if_active(&sock, addr)?;
+            finish(sock, addr)
+        })();
+        match attempt {
+            Ok(val) => return Ok(val),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        IoError::new(IoErrorKind::AddrNotAvailable, "No socket address resolved")
+    }))
+}
+
+fn build_ios_wifi_tcp_connector() -> TcpConnector {
+    Arc::new(|host: &str, port: u16| -> IoResult<TcpStream> {
+        connect_ios_socket(host, port, Type::STREAM, Protocol::TCP, |sock, addr| {
+            sock.connect_timeout(&addr.into(), IOS_MOUNT_CONNECT_TIMEOUT)?;
+            sock.set_nonblocking(false)?;
+            Ok(TcpStream::from(sock))
+        })
+    })
+}
+
+fn build_ios_wifi_udp_connector() -> UdpConnector {
+    Arc::new(|host: &str, port: u16| -> IoResult<UdpSocket> {
+        connect_ios_socket(host, port, Type::DGRAM, Protocol::UDP, |sock, addr| {
+            let bind_addr: SocketAddr = if addr.is_ipv6() {
+                ([0u16; 8], 0).into()
+            } else {
+                ([0u8; 4], 0).into()
+            };
+            sock.bind(&bind_addr.into())?;
+            sock.connect(&addr.into())?;
+            Ok(UdpSocket::from(sock))
+        })
+    })
 }
 
 // --- Engine Lifecycle & Control Exports ---
@@ -341,7 +467,10 @@ pub extern "C" fn olive_ios_start_engine(
             }
 
             let _ = engine.fused_solver.start_imu();
-            let old_mount = MOUNT_HANDLE.lock().unwrap().replace(engine.mount_handle());
+            let mount_handle = engine.mount_handle();
+            mount_handle.set_tcp_connector(Some(build_ios_wifi_tcp_connector()));
+            mount_handle.set_udp_connector(Some(build_ios_wifi_udp_connector()));
+            let old_mount = MOUNT_HANDLE.lock().unwrap().replace(mount_handle);
             if let Some(old) = old_mount {
                 old.shutdown();
             }
@@ -724,14 +853,26 @@ pub extern "C" fn olive_ios_sync_telescope_to_target(ra: f64, dec: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_configure_mount(
+    protocol: *const c_char,
     host: *const c_char,
     port: u16,
     closed_loop_goto: bool,
 ) {
-    if host.is_null() || port == 0 {
-        warn!("Ignoring invalid iOS mount config (null host or port=0)");
+    if protocol.is_null() || host.is_null() || port == 0 {
+        warn!("Ignoring invalid iOS mount config (null protocol/host or port=0)");
         return;
     }
+    let protocol_str = match unsafe { CStr::from_ptr(protocol) }.to_str() {
+        Ok(s) => s,
+        Err(_) => {
+            warn!("Ignoring invalid UTF-8 mount protocol in olive_ios_configure_mount");
+            return;
+        }
+    };
+    let Some(parsed_protocol) = MountProtocol::parse(protocol_str) else {
+        warn!("Ignoring unknown iOS mount protocol {:?}", protocol_str);
+        return;
+    };
     let host_str = match unsafe { CStr::from_ptr(host) }.to_str() {
         Ok(s) => s.trim().to_string(),
         Err(_) => {
@@ -746,9 +887,11 @@ pub extern "C" fn olive_ios_configure_mount(
     let handle = MOUNT_HANDLE.lock().unwrap().clone();
     if let Some(mount) = handle {
         mount.configure(Some(MountConfig {
+            protocol: parsed_protocol,
             host: host_str,
             port,
             closed_loop_goto,
+            gem_meridian_flip: true,
         }));
     } else {
         warn!("olive_ios_configure_mount called but MOUNT_HANDLE is not initialized");
@@ -768,6 +911,26 @@ pub extern "C" fn olive_ios_abort_mount_slew() {
     let handle = MOUNT_HANDLE.lock().unwrap().clone();
     if let Some(mount) = handle {
         mount.abort();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_manual_mount_slew(axis1_dir: i8, axis2_dir: i8, speed: u8) {
+    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    if let Some(mount) = handle {
+        mount.manual_slew(
+            axis1_dir.clamp(-1, 1),
+            axis2_dir.clamp(-1, 1),
+            speed.min(MANUAL_SLEW_MAX_SPEED),
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_stop_manual_mount_slew() {
+    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    if let Some(mount) = handle {
+        mount.stop_manual_slew();
     }
 }
 

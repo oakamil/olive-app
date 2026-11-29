@@ -692,7 +692,11 @@ fun ObjectInfoPopup(
     val isRunning = viewModel.isEngineRunning
     val isAbove = altAz == null || altAz.alt >= 0.0
     val isSelectedTarget = isRunning && stats.isTargetMatch(coords.first, coords.second)
-    val canGoTo = isAbove && isRunning && stats.ra != null && stats.dec != null && !isSelectedTarget
+    val isMountActiveOrPending = viewModel.mountControlEnabled &&
+            (stats.mountState.isEnabled || viewModel.activeMountEndpoint != null)
+    val showGoToButton = isAbove && isRunning && !isSelectedTarget &&
+            (isMountActiveOrPending || (stats.ra != null && stats.dec != null))
+    val isGoToEnabled = viewModel.canTriggerGoToNow
     val canAlign = isAbove && isRunning && stats.isCoordInCameraView(coords.first, coords.second)
 
     InfoPopup(
@@ -716,11 +720,12 @@ fun ObjectInfoPopup(
                         onCloseToMap()
                     },
                 )
-                if (canGoTo) {
+                if (showGoToButton) {
                     IconBarItem(
                         modifier = itemModifier,
                         icon = Icons.Default.GpsFixed,
                         label = stringResource(Res.string.btn_goto),
+                        enabled = isGoToEnabled,
                         iconSize = 24.dp,
                         iconTint = MaterialTheme.colorScheme.primary,
                         labelColor = MaterialTheme.colorScheme.primary,
@@ -1582,6 +1587,8 @@ fun mountStateLabel(state: MountUiState): String = when (state) {
     MountUiState.DISABLED -> stringResource(Res.string.mount_state_disabled)
     MountUiState.CONNECTING -> stringResource(Res.string.mount_state_connecting)
     MountUiState.CONNECTED -> stringResource(Res.string.mount_state_connected)
+    MountUiState.NEEDS_CALIBRATION -> stringResource(Res.string.mount_state_needs_calibration)
+    MountUiState.CALIBRATING -> stringResource(Res.string.mount_state_calibrating)
     MountUiState.AT_ZERO -> stringResource(Res.string.mount_state_at_zero)
     MountUiState.PARKED -> stringResource(Res.string.mount_state_parked)
     MountUiState.SLEWING -> stringResource(Res.string.mount_state_slewing)

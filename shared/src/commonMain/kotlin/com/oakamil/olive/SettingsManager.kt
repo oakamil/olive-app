@@ -236,32 +236,59 @@ SettingsManager(
         get() = storage.getFloat("sky_map_fov", 60.0f).toDouble().coerceIn(0.5, 180.0)
         set(value) = storage.putFloat("sky_map_fov", value.toFloat())
 
+    var mountControlEnabled: Boolean
+        get() = storage.getBoolean("mount_control_enabled", false)
+        set(value) = storage.putBoolean("mount_control_enabled", value)
+
     var mountType: String
-        get() = storage.getString("mount_type", SupportedMount.IOPTRON_WIFI.id)
-            ?: SupportedMount.IOPTRON_WIFI.id
-        set(value) = storage.putString("mount_type", value)
+        get() = SupportedMount.fromId(
+            storage.getString("mount_type", SupportedMount.IOPTRON_WIFI.id)
+        ).id
+        set(value) = storage.putString("mount_type", SupportedMount.fromId(value).id)
 
-    var mountHost: String
-        get() = storage.getString("mount_host", SupportedMount.IOPTRON_WIFI.defaultHost)
-            ?.let(::validateMountHost)
-            ?: SupportedMount.IOPTRON_WIFI.defaultHost
-        set(value) {
-            val valid = validateMountHost(value) ?: SupportedMount.IOPTRON_WIFI.defaultHost
-            storage.putString("mount_host", valid)
-        }
+    fun getMountHost(mount: SupportedMount): String {
+        val key = "mount_host_${mount.id}"
+        val raw = storage.getString(key, null)
+            ?: if (mount == SupportedMount.IOPTRON_WIFI) storage.getString(
+                "mount_host",
+                null
+            ) else null
+        return raw?.let(::validateMountHost) ?: mount.defaultHost
+    }
 
-    var mountPort: Int
-        get() = storage.getInt("mount_port", SupportedMount.IOPTRON_WIFI.defaultPort)
-            .takeIf { it in MOUNT_PORT_RANGE } ?: SupportedMount.IOPTRON_WIFI.defaultPort
-        set(value) {
-            val valid = value.takeIf { it in MOUNT_PORT_RANGE }
-                ?: SupportedMount.IOPTRON_WIFI.defaultPort
-            storage.putInt("mount_port", valid)
+    fun setMountHost(mount: SupportedMount, host: String) {
+        val valid = validateMountHost(host) ?: mount.defaultHost
+        storage.putString("mount_host_${mount.id}", valid)
+    }
+
+    fun getMountPort(mount: SupportedMount): Int {
+        val key = "mount_port_${mount.id}"
+        val raw = when {
+            storage.contains(key) -> storage.getInt(key, mount.defaultPort)
+            mount == SupportedMount.IOPTRON_WIFI && storage.contains("mount_port") ->
+                storage.getInt("mount_port", mount.defaultPort)
+
+            else -> mount.defaultPort
         }
+        return raw.takeIf { it in MOUNT_PORT_RANGE } ?: mount.defaultPort
+    }
+
+    fun setMountPort(mount: SupportedMount, port: Int) {
+        val valid = port.takeIf { it in MOUNT_PORT_RANGE } ?: mount.defaultPort
+        storage.putInt("mount_port_${mount.id}", valid)
+    }
 
     var mountClosedLoopGoto: Boolean
         get() = storage.getBoolean("mount_closed_loop_goto", true)
         set(value) = storage.putBoolean("mount_closed_loop_goto", value)
+
+    var mountManualSpeed: Int
+        get() = storage.getInt("mount_manual_speed", MOUNT_DEFAULT_MANUAL_SPEED)
+            .takeIf { it in MOUNT_MANUAL_SPEED_RANGE } ?: MOUNT_DEFAULT_MANUAL_SPEED
+        set(value) = storage.putInt(
+            "mount_manual_speed",
+            value.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+        )
 
     /* Native layer callbacks (JNI / FFI); ignores phone IMU calibration keys when an external USB camera is selected */
     @Keep

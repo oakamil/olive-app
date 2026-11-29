@@ -20,6 +20,8 @@ enum class MountUiState(val rawValue: String) {
     DISABLED("Disabled"),
     CONNECTING("Connecting"),
     CONNECTED("Connected"),
+    NEEDS_CALIBRATION("NeedsCalibration"),
+    CALIBRATING("Calibrating"),
     AT_ZERO("AtZero"),
     PARKED("Parked"),
     SLEWING("Slewing"),
@@ -32,13 +34,22 @@ enum class MountUiState(val rawValue: String) {
         get() = this != DISABLED
 
     val isSlewActive: Boolean
-        get() = this == SLEWING || this == CENTERING
+        get() = this == SLEWING || this == CENTERING || this == CALIBRATING
 
     val isConnecting: Boolean
         get() = this == CONNECTING || this == RECONNECTING
 
     val isWarning: Boolean
-        get() = this == RECONNECTING || this == TRACKING_NO_SOLVE
+        get() = this == RECONNECTING || this == TRACKING_NO_SOLVE || this == NEEDS_CALIBRATION
+
+    val isAvailableForManualSlew: Boolean
+        get() = this != DISABLED &&
+                this != CONNECTING &&
+                this != RECONNECTING &&
+                this != CALIBRATING
+
+    val canAcceptGoTo: Boolean
+        get() = isAvailableForManualSlew && this != NEEDS_CALIBRATION
 
     companion object {
         fun fromRaw(raw: String?): MountUiState =
@@ -52,18 +63,36 @@ enum class SupportedMount(
     val defaultPort: Int
 ) {
     IOPTRON_WIFI(
-        id = "ioptron_wifi",
+        id = "ioptron",
         defaultHost = "10.10.100.254",
         defaultPort = 8899
+    ),
+    CELESTRON_NEXSTAR_WIFI(
+        id = "celestron",
+        defaultHost = "1.2.3.4",
+        defaultPort = 2000
+    ),
+    SKYWATCHER_SYNSCAN_WIFI(
+        id = "skywatcher",
+        defaultHost = "192.168.4.1",
+        defaultPort = 11880
     );
 
     companion object {
-        fun fromId(id: String?): SupportedMount =
-            entries.find { it.id == id } ?: IOPTRON_WIFI
+        fun fromId(id: String?): SupportedMount = when (id) {
+            "ioptron_wifi" -> IOPTRON_WIFI
+            else -> entries.find { it.id == id } ?: IOPTRON_WIFI
+        }
     }
 }
 
 val MOUNT_PORT_RANGE: IntRange = 1..65535
+val MOUNT_MANUAL_SPEED_RANGE: IntRange = 1..9
+const val MOUNT_DEFAULT_MANUAL_SPEED: Int = 5
+const val MOUNT_DISCLAIMER_PHRASE: String = "I ACCEPT"
+
+fun isMountDisclaimerAccepted(input: String): Boolean =
+    input.trim() == MOUNT_DISCLAIMER_PHRASE
 
 fun validateMountHost(host: String): String? {
     val trimmed = host.trim()
@@ -82,12 +111,22 @@ fun validateMountEndpoint(host: String, portText: String): Pair<String, Int>? {
 }
 
 fun canOpenMountControl(
+    mountControlEnabled: Boolean,
     isEngineRunning: Boolean,
     isStarting: Boolean,
-    isStopping: Boolean,
-    stats: EngineStats
-): Boolean = isEngineRunning && !isStarting && !isStopping &&
-        ((stats.ra != null && stats.dec != null) || stats.mountState.isEnabled)
+    isStopping: Boolean
+): Boolean = mountControlEnabled && isEngineRunning && !isStarting && !isStopping
+
+fun canTriggerGoTo(
+    isEngineRunning: Boolean,
+    stats: EngineStats,
+    hasPendingConnect: Boolean = false,
+    mountControlEnabled: Boolean = true
+): Boolean {
+    if (!isEngineRunning) return false
+    if (!stats.mountState.isEnabled) return !hasPendingConnect
+    return mountControlEnabled && stats.mountGotoReady && stats.mountState.canAcceptGoTo
+}
 
 fun canUpdateMountClosedLoopGoto(
     isEngineRunning: Boolean,
@@ -134,7 +173,8 @@ data class EngineStats(
     val focus: Float? = null,
     val mountState: MountUiState = MountUiState.DISABLED,
     val mountModel: String? = null,
-    val mountNotice: String? = null
+    val mountNotice: String? = null,
+    val mountGotoReady: Boolean = false
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -209,7 +249,8 @@ data class EngineStats(
             mountModel = if (obj.isNull("mount_model")) null
             else obj.optString("mount_model").takeIf { it.isNotBlank() },
             mountNotice = if (obj.isNull("mount_notice")) null
-            else obj.optString("mount_notice").takeIf { it.isNotBlank() }
+            else obj.optString("mount_notice").takeIf { it.isNotBlank() },
+            mountGotoReady = obj.optBoolean("mount_goto_ready", false)
         )
     }
 }

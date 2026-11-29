@@ -1276,6 +1276,7 @@ fun ObservingListsDialog(
                                                 obj = obj,
                                                 isBelowHorizon = isBelowHorizon,
                                                 isEngineRunning = viewModel.isEngineRunning,
+                                                canGoTo = viewModel.canTriggerGoToNow,
                                                 isObserved = !isManualSelected || viewModel.isObjectObserved(
                                                     obj
                                                 ),

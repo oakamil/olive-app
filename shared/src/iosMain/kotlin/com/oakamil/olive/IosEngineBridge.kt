@@ -23,6 +23,7 @@ import com.oakamil.olive.cinterop.olive_ios_get_engine_stats
 import com.oakamil.olive.cinterop.olive_ios_get_external_camera_formats
 import com.oakamil.olive.cinterop.olive_ios_get_latest_frame_into
 import com.oakamil.olive.cinterop.olive_ios_get_planets
+import com.oakamil.olive.cinterop.olive_ios_manual_mount_slew
 import com.oakamil.olive.cinterop.olive_ios_set_align_target_pixel
 import com.oakamil.olive.cinterop.olive_ios_set_camera_brightness
 import com.oakamil.olive.cinterop.olive_ios_set_camera_exposure
@@ -38,6 +39,7 @@ import com.oakamil.olive.cinterop.olive_ios_start_engine
 import com.oakamil.olive.cinterop.olive_ios_start_hardware_capture
 import com.oakamil.olive.cinterop.olive_ios_stop_engine
 import com.oakamil.olive.cinterop.olive_ios_stop_hardware_capture
+import com.oakamil.olive.cinterop.olive_ios_stop_manual_mount_slew
 import com.oakamil.olive.cinterop.olive_ios_sync_telescope
 import com.oakamil.olive.cinterop.olive_ios_sync_telescope_to_target
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -424,9 +426,14 @@ class IosEngineBridge : EngineBridge {
         olive_ios_sync_telescope_to_target(ra, dec)
     }
 
-    override fun configureMount(host: String, port: Int, closedLoopGoto: Boolean) {
+    override fun configureMount(
+        protocol: String,
+        host: String,
+        port: Int,
+        closedLoopGoto: Boolean
+    ) {
         if (port !in MOUNT_PORT_RANGE) return
-        olive_ios_configure_mount(host, port.toUShort(), closedLoopGoto)
+        olive_ios_configure_mount(protocol, host, port.toUShort(), closedLoopGoto)
     }
 
     override fun disconnectMount() {
@@ -435,5 +442,17 @@ class IosEngineBridge : EngineBridge {
 
     override fun abortMountSlew() {
         olive_ios_abort_mount_slew()
+    }
+
+    override fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int) {
+        olive_ios_manual_mount_slew(
+            axis1Dir.coerceIn(-1, 1).toByte(),
+            axis2Dir.coerceIn(-1, 1).toByte(),
+            speed.coerceIn(0, MOUNT_MANUAL_SPEED_RANGE.last).toUByte()
+        )
+    }
+
+    override fun stopManualMountSlew() {
+        olive_ios_stop_manual_mount_slew()
     }
 }

@@ -199,6 +199,29 @@ open class MainViewModel(
 
     val settingsManager = SettingsManager(storage, capabilities.defaultFocus)
 
+    private val _mountControlEnabled = mutableStateOf(settingsManager.mountControlEnabled)
+    var mountControlEnabled: Boolean
+        get() = _mountControlEnabled.value
+        set(value) {
+            if (_mountControlEnabled.value == value) return
+            _mountControlEnabled.value = value
+            settingsManager.mountControlEnabled = value
+            if (!value) {
+                abortMountSlew()
+                disconnectMount()
+            }
+        }
+
+    private val _mountManualSpeed = mutableIntStateOf(settingsManager.mountManualSpeed)
+    var mountManualSpeed: Int
+        get() = _mountManualSpeed.intValue
+        set(value) {
+            val clamped = value.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+            if (_mountManualSpeed.intValue == clamped) return
+            _mountManualSpeed.intValue = clamped
+            settingsManager.mountManualSpeed = clamped
+        }
+
     var activeMountEndpoint by mutableStateOf<Pair<String, Int>?>(null)
         private set
 
@@ -207,6 +230,14 @@ open class MainViewModel(
 
     var activeMountClosedLoopGoto by mutableStateOf(settingsManager.mountClosedLoopGoto)
         private set
+
+    val canTriggerGoToNow: Boolean
+        get() = canTriggerGoTo(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasPendingConnect = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
 
     private val _currentTheme = mutableStateOf(settingsManager.appTheme)
     var currentTheme: String
@@ -2345,11 +2376,14 @@ open class MainViewModel(
     // --- GoTo Target, Telescope Sync & Alignment ---
 
     fun setGoToTarget(ra: Double, dec: Double, epoch: Double = 2000.0) {
-        if (isEngineRunning) {
+        if (canTriggerGoToNow) {
             engine.setGoToTarget(ra, dec, epoch)
             Log.i("MainViewModel", "GoTo Target set: RA=$ra, Dec=$dec, Epoch=$epoch")
         } else {
-            Log.w("MainViewModel", "Engine not running, cannot set GoTo Target: RA=$ra, Dec=$dec")
+            Log.w(
+                "MainViewModel",
+                "GoTo Target unavailable (running=$isEngineRunning, mountState=${engineStats.mountState}, gotoReady=${engineStats.mountGotoReady})"
+            )
         }
     }
 
@@ -2374,20 +2408,24 @@ open class MainViewModel(
         port: Int,
         closedLoopGoto: Boolean
     ) {
-        if (!isEngineRunning) return
+        if (!mountControlEnabled || !isEngineRunning) return
         val validHost = validateMountHost(host) ?: return
         if (port !in MOUNT_PORT_RANGE) return
+        val targetEndpoint = validHost to port
+        if (!engineStats.mountState.isEnabled || activeMountType != mount || activeMountEndpoint != targetEndpoint) {
+            clearGoToTarget()
+        }
         settingsManager.mountType = mount.id
-        settingsManager.mountHost = validHost
-        settingsManager.mountPort = port
+        settingsManager.setMountHost(mount, validHost)
+        settingsManager.setMountPort(mount, port)
         settingsManager.mountClosedLoopGoto = closedLoopGoto
         activeMountType = mount
-        activeMountEndpoint = validHost to port
+        activeMountEndpoint = targetEndpoint
         activeMountClosedLoopGoto = closedLoopGoto
         val session = engineSessionGeneration
         mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
-            engine.configureMount(validHost, port, closedLoopGoto)
+            engine.configureMount(mount.id, validHost, port, closedLoopGoto)
         }
     }
 
@@ -2399,17 +2437,19 @@ open class MainViewModel(
                 hasActiveEndpoint = true
             )
         ) return
+        val mount = activeMountType
         settingsManager.mountClosedLoopGoto = enabled
         activeMountClosedLoopGoto = enabled
         val session = engineSessionGeneration
         mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
-            engine.configureMount(endpoint.first, endpoint.second, enabled)
+            engine.configureMount(mount.id, endpoint.first, endpoint.second, enabled)
         }
     }
 
     fun disconnectMount() {
         val shouldNotifyEngine = isEngineRunning || engineStats.mountState.isEnabled
+        stopManualMountSlew()
         activeMountEndpoint = null
         if (!shouldNotifyEngine) return
         val session = engineSessionGeneration
@@ -2420,11 +2460,28 @@ open class MainViewModel(
     }
 
     fun abortMountSlew() {
-        if (!isEngineRunning) return
+        if (!isEngineRunning || !engineStats.mountState.isEnabled) return
         val session = engineSessionGeneration
         viewModelScope.launch(Dispatchers.IO) {
             if (engineSessionGeneration != session) return@launch
             engine.abortMountSlew()
+        }
+    }
+
+    fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int = mountManualSpeed) {
+        if (!mountControlEnabled || !isEngineRunning || !engineStats.mountState.isAvailableForManualSlew) {
+            return
+        }
+        engine.manualMountSlew(
+            axis1Dir.coerceIn(-1, 1),
+            axis2Dir.coerceIn(-1, 1),
+            speed.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+        )
+    }
+
+    fun stopManualMountSlew() {
+        if (isEngineRunning) {
+            engine.stopManualMountSlew()
         }
     }
 

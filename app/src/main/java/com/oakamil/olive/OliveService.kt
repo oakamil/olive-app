@@ -33,7 +33,8 @@ import java.net.InetSocketAddress
  * Lifecycle:
  * - Promotes to a `FOREGROUND_SERVICE_TYPE_CAMERA` foreground service for `NATIVE`/`UVC` modes
  *   (requires `CAMERA` permission); `DEMO` mode runs without foreground promotion.
- * - Holds a partial wake lock and (when Wi-Fi is available) a multicast lock for Alpaca UDP discovery.
+ * - Holds a partial wake lock and (when Wi-Fi is available) a low-latency Wi-Fi lock and multicast lock
+ *   for responsive mount control and Alpaca UDP discovery.
  * - Accepts TCP connections for LX200 (port 4030) and ASCOM Alpaca (port 11111, IPv4 & IPv6) via
  *   `android.system.Os` sockets so accepted Alpaca fds can be detached and handed off to Rust.
  */
@@ -47,6 +48,7 @@ class OliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private val channelId = "OliveServiceChannel"
 
     override fun onCreate() {
@@ -64,6 +66,18 @@ class OliveService : Service() {
                 } catch (e: Exception) {
                     Log.w("OliveService", "Unable to acquire Wi-Fi multicast lock", e)
                     multicastLock = null
+                }
+                try {
+                    wifiLock = wifiManager.createWifiLock(
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                        "OliveMountLowLatencyWifiLock"
+                    ).apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                } catch (e: Exception) {
+                    Log.w("OliveService", "Unable to acquire low-latency Wi-Fi lock", e)
+                    wifiLock = null
                 }
             }
         }
@@ -133,11 +147,19 @@ class OliveService : Service() {
             }
         }.start()
         releaseWakeLock()
+        releaseWifiLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        releaseWifiLocks()
+        releaseWakeLock()
+        stopServers()
+        super.onDestroy()
+    }
+
+    private fun releaseWifiLocks() {
         multicastLock?.let { lock ->
             try {
                 if (lock.isHeld) {
@@ -148,9 +170,16 @@ class OliveService : Service() {
             }
         }
         multicastLock = null
-        releaseWakeLock()
-        stopServers()
-        super.onDestroy()
+        wifiLock?.let { lock ->
+            try {
+                if (lock.isHeld) {
+                    lock.release()
+                }
+            } catch (e: Exception) {
+                Log.w("OliveService", "Error releasing low-latency Wi-Fi lock", e)
+            }
+        }
+        wifiLock = null
     }
 
     override fun onBind(intent: Intent?): IBinder? {

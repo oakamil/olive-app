@@ -90,7 +90,9 @@ interface EngineBridge {
     fun clearAlignTargetPixel()
     fun syncTelescope()
     fun syncTelescopeToTarget(ra: Double, dec: Double)
-    fun configureMount(host: String, port: Int, closedLoopGoto: Boolean)
+    fun configureMount(protocol: String, host: String, port: Int, closedLoopGoto: Boolean)
     fun disconnectMount()
     fun abortMountSlew()
+    fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)
+    fun stopManualMountSlew()
 }
