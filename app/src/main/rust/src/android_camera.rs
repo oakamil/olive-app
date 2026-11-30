@@ -15,7 +15,7 @@ use std::os::raw::c_void;
 use std::ptr;
 use std::sync::{
     Arc, Condvar, Mutex,
-    atomic::{AtomicI32, AtomicI64, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering},
     mpsc,
 };
 use std::thread::{self, JoinHandle};
@@ -110,6 +110,7 @@ unsafe fn metadata_i64<'a>(
 struct CaptureStore {
     image: Mutex<Option<Arc<Image>>>,
     cvar: Condvar,
+    stopped: AtomicBool,
 }
 
 enum CaptureCommand {
@@ -197,6 +198,10 @@ impl CameraTrait for AndroidCamera {
         if self.capture_thread.is_some() {
             return Ok(());
         }
+        {
+            let _lock = self.store.image.lock().unwrap_or_else(|e| e.into_inner());
+            self.store.stopped.store(false, Ordering::Release);
+        }
 
         let (tx, rx) = mpsc::channel();
         let (setup_tx, setup_rx) = mpsc::channel();
@@ -249,6 +254,8 @@ impl CameraTrait for AndroidCamera {
 
     fn stop_capture(&self) {
         self.send_command(CaptureCommand::StopCaptureThread);
+        let _lock = self.store.image.lock().unwrap_or_else(|e| e.into_inner());
+        self.store.stopped.store(true, Ordering::Release);
         self.store.cvar.notify_all();
     }
 
@@ -350,6 +357,9 @@ impl CameraTrait for AndroidCamera {
     ) -> Option<Arc<Image>> {
         let mut lock = self.store.image.lock().unwrap_or_else(|e| e.into_inner());
         loop {
+            if self.store.stopped.load(Ordering::Acquire) {
+                return None;
+            }
             if let Some(img) = &*lock {
                 if last_timestamp.is_none() || Some(img.timestamp) != last_timestamp {
                     return Some(img.clone());
@@ -362,6 +372,9 @@ impl CameraTrait for AndroidCamera {
                     .wait_timeout(lock, duration)
                     .unwrap_or_else(|e| e.into_inner());
                 lock = new_lock;
+                if self.store.stopped.load(Ordering::Acquire) {
+                    return None;
+                }
                 if result.timed_out() {
                     // Check one last time before returning None
                     if let Some(img) = &*lock {
@@ -623,6 +636,7 @@ impl AndroidCamera {
         let store = Arc::new(CaptureStore {
             image: Mutex::new(None),
             cvar: Condvar::new(),
+            stopped: AtomicBool::new(false),
         });
 
         let current_exposure = Arc::new(AtomicI32::new(INITIAL_EXPOSURE_US));

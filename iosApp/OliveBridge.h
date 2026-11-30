@@ -182,6 +182,9 @@ void olive_ios_disconnect_mount(void);
 void olive_ios_abort_mount_slew(void);
 void olive_ios_manual_mount_slew(int8_t axis1_dir, int8_t axis2_dir, uint8_t speed);
 void olive_ios_stop_manual_mount_slew(void);
+uint64_t olive_ios_begin_suspend_mount(void);
+bool olive_ios_wait_mount_suspended(uint64_t epoch, uint64_t timeout_ms);
+void olive_ios_resume_mount(void);
 
 char *olive_ios_get_planets(const char *bsp_path, int64_t time_ms, double latitude, double longitude);
 char *olive_ios_get_asteroids(const char *bsp_path, int64_t time_ms, double latitude, double longitude, const char *asteroids_json);

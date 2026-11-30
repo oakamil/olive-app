@@ -407,10 +407,13 @@ impl CameraTrait for AndroidUvcCamera {
         self.exposure_us.store(exposure_us, Ordering::Relaxed);
     }
     fn start_capture(&mut self) -> Result<(), String> {
+        let _guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_running.store(true, Ordering::Release);
         Ok(())
     }
     fn stop_capture(&self) {
-        self.is_running.store(false, Ordering::Relaxed);
+        let _guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_running.store(false, Ordering::Release);
         self.image_cvar.notify_all();
     }
     fn adjust_sensitivity(&self, _factor: f64) -> bool {

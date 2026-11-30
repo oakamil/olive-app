@@ -15,7 +15,9 @@ use jni::sys::{
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
 use olive_engine::mount::{
-    MANUAL_SLEW_MAX_SPEED, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
+    MANUAL_SLEW_MAX_SPEED, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE, MountCancel, MountConfig,
+    MountHandle, MountProtocol, TcpConnector, UdpConnector, connect_socket_cancellable,
+    connect_tcp_default,
 };
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
@@ -39,11 +41,13 @@ struct AndroidJniBridge {
     olive_engine_class: GlobalRef,
 }
 
+static ENGINE_LIFECYCLE_LOCK: Mutex<()> = Mutex::new(());
 static ANDROID_JNI: OnceLock<AndroidJniBridge> = OnceLock::new();
 static LAST_BUFFER_WARN: Mutex<Option<Instant>> = Mutex::new(None);
 static RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 static TELESCOPE_RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 static ENGINE_STOP_TX: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
+static ENGINE_IS_RUNNING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 static ENGINE_STATE: Mutex<Option<Arc<RwLock<olive_engine::engine::EngineStateData>>>> =
     Mutex::new(None);
 static MOUNT_HANDLE: Mutex<Option<Arc<MountHandle>>> = Mutex::new(None);
@@ -187,35 +191,50 @@ fn get_or_init_runtime_handle(
         .ok_or_else(|| format!("{} Tokio runtime missing after initialization", name))
 }
 
-fn prepare_engine_restart() -> tokio::sync::oneshot::Receiver<()> {
-    let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").take();
-    if let Some(handle) = old_mount {
+fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
+    let deadline = Instant::now() + MOUNT_SHUTDOWN_GRACE;
+    let mount_handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").take();
+    if let Some(ref handle) = mount_handle {
         handle.shutdown();
     }
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    if let Some(old_tx) = lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX").replace(tx) {
-        let _ = old_tx.send(());
+
+    if let Some(running) = lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING").take() {
+        running.store(false, Ordering::SeqCst);
     }
-    let old_thread = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take();
-    if let Some(handle) = old_thread {
+
+    if let Some(tx) = lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX").take() {
+        let _ = tx.send(());
+    }
+
+    // Clear globals immediately so UI and external handlers don't see stale state
+    let active_camera = lock_or_recover(&CAMERA, "CAMERA").take();
+    if let Some(cam) = active_camera {
+        cam.stop_capture();
+    }
+    *lock_or_recover(&UVC_CAMERA_RECEIVER, "UVC_CAMERA_RECEIVER") = None;
+    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
+    *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") = None;
+    *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = None;
+    *lock_or_recover(&ALPACA_V6_FD_TX, "ALPACA_V6_FD_TX") = None;
+
+    // Join engine thread so hardware release completes before USB teardown.
+    if let Some(handle) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
         let _ = handle.join();
     }
-    rx
-}
 
-const MOUNT_CONNECT_TIMEOUT: Duration = Duration::from_millis(2500);
-
-fn connect_default_tcp_bounded(host: &str, port: u16) -> IoResult<TcpStream> {
-    let mut last_err = None;
-    for addr in (host, port).to_socket_addrs()?.take(2) {
-        match TcpStream::connect_timeout(&addr, MOUNT_CONNECT_TIMEOUT) {
-            Ok(stream) => return Ok(stream),
-            Err(e) => last_err = Some(e),
+    if let Some(handle) = mount_handle {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if !handle.wait_until_exited(rem) {
+            warn!("Mount controller did not finish exiting within shutdown grace");
         }
     }
-    Err(last_err.unwrap_or_else(|| {
-        IoError::new(IoErrorKind::AddrNotAvailable, "No socket address resolved")
-    }))
+}
+
+fn prepare_engine_restart(lifecycle: &MutexGuard<'_, ()>) -> tokio::sync::oneshot::Receiver<()> {
+    stop_engine_locked(lifecycle);
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    *lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX") = Some(tx);
+    rx
 }
 
 fn clear_jni_exception(env: &mut JNIEnv) -> bool {
@@ -317,9 +336,16 @@ fn connect_android_wifi_socket<T>(
     port: u16,
     ty: Type,
     proto: Protocol,
+    cancel: &MountCancel,
     fallback: impl FnOnce(&str, u16) -> IoResult<T>,
     finish: impl Fn(Socket, SocketAddr) -> IoResult<T>,
 ) -> IoResult<T> {
+    if cancel.is_cancelled() {
+        return Err(IoError::new(
+            IoErrorKind::Interrupted,
+            "Mount connect cancelled",
+        ));
+    }
     let Some(bridge) = ANDROID_JNI.get() else {
         return fallback(host, port);
     };
@@ -335,6 +361,12 @@ fn connect_android_wifi_socket<T>(
 
     let mut last_err = None;
     for (net_handle, ip) in targets.into_iter().take(4) {
+        if cancel.is_cancelled() {
+            return Err(IoError::new(
+                IoErrorKind::Interrupted,
+                "Mount connect cancelled",
+            ));
+        }
         let sock_addr = SocketAddr::new(ip, port);
         let attempt = (|| -> IoResult<T> {
             let sock = Socket::new(Domain::for_address(sock_addr), ty, Some(proto))?;
@@ -349,7 +381,12 @@ fn connect_android_wifi_socket<T>(
         })();
         match attempt {
             Ok(val) => return Ok(val),
-            Err(e) => last_err = Some(e),
+            Err(e) => {
+                if cancel.is_cancelled() {
+                    return Err(e);
+                }
+                last_err = Some(e);
+            }
         }
     }
     Err(last_err.unwrap_or_else(|| {
@@ -358,20 +395,22 @@ fn connect_android_wifi_socket<T>(
 }
 
 fn build_android_wifi_connector() -> TcpConnector {
-    Arc::new(|host: &str, port: u16| -> IoResult<TcpStream> {
-        connect_android_wifi_socket(
-            host,
-            port,
-            Type::STREAM,
-            Protocol::TCP,
-            connect_default_tcp_bounded,
-            |sock, sock_addr| {
-                sock.connect_timeout(&sock_addr.into(), MOUNT_CONNECT_TIMEOUT)?;
-                sock.set_nonblocking(false)?;
-                Ok(TcpStream::from(sock))
-            },
-        )
-    })
+    Arc::new(
+        |host: &str, port: u16, cancel: &MountCancel| -> IoResult<TcpStream> {
+            connect_android_wifi_socket(
+                host,
+                port,
+                Type::STREAM,
+                Protocol::TCP,
+                cancel,
+                |h, p| connect_tcp_default(h, p, cancel),
+                |sock, sock_addr| {
+                    connect_socket_cancellable(&sock, sock_addr, MOUNT_CONNECT_TIMEOUT, cancel)?;
+                    Ok(TcpStream::from(sock))
+                },
+            )
+        },
+    )
 }
 
 fn connect_default_udp(host: &str, port: u16) -> IoResult<UdpSocket> {
@@ -393,11 +432,13 @@ fn connect_default_udp(host: &str, port: u16) -> IoResult<UdpSocket> {
 
 fn build_android_wifi_udp_connector() -> UdpConnector {
     Arc::new(|host: &str, port: u16| -> IoResult<UdpSocket> {
+        let no_cancel = MountCancel::never();
         connect_android_wifi_socket(
             host,
             port,
             Type::DGRAM,
             Protocol::UDP,
+            &no_cancel,
             connect_default_udp,
             |sock, sock_addr| {
                 let bind_addr: SocketAddr = if sock_addr.is_ipv6() {
@@ -424,6 +465,7 @@ fn attach_mount_handle(mount_handle: Arc<MountHandle>) {
 
 fn finish_engine_startup(
     env: &mut JNIEnv,
+    lifecycle: &MutexGuard<'_, ()>,
     ready_rx: mpsc::Receiver<Result<(), String>>,
     new_thread: JoinHandle<()>,
 ) {
@@ -433,10 +475,12 @@ fn finish_engine_startup(
         }
         Ok(Err(msg)) => {
             let _ = new_thread.join();
+            stop_engine_locked(lifecycle);
             throw_runtime_exception(env, &msg);
         }
         Err(e) => {
             let _ = new_thread.join();
+            stop_engine_locked(lifecycle);
             throw_runtime_exception(
                 env,
                 &format!("Engine startup channel closed unexpectedly: {}", e),
@@ -556,7 +600,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
         }
     };
 
-    let rx = prepare_engine_restart();
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    let rx = prepare_engine_restart(&lifecycle);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
 
     let new_thread = thread::spawn(move || {
@@ -695,8 +740,11 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
             *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
                 Some(engine.lx200_controller.clone());
             let is_running_clone = engine.is_running.clone();
-            // Take ownership of telescope server handle for shutdown
+            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
+                Some(is_running_clone.clone());
+            // Take ownership of telescope/Alpaca server handles for shutdown
             let telescope_handle = engine.telescope_server_handle.take();
+            let alpaca_handle = engine.alpaca_server_handle.take();
 
             // Run engine in a separate thread since it might block
             let engine_thread = thread::spawn(move || {
@@ -716,41 +764,22 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
                 handle.abort();
                 let _ = handle.await;
             }
+            if let Some(handle) = alpaca_handle {
+                handle.abort();
+                let _ = handle.await;
+            }
 
             let _ = engine_thread.join();
         });
     });
 
-    finish_engine_startup(&mut env, ready_rx, new_thread);
+    finish_engine_startup(&mut env, &lifecycle, ready_rx, new_thread);
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_stopEngine(_env: JNIEnv, _class: JClass) {
-    let mount_handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").take();
-    if let Some(handle) = mount_handle {
-        handle.shutdown();
-    }
-
-    if let Some(tx) = lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX").take() {
-        let _ = tx.send(());
-    }
-
-    if let Some(cam) = lock_or_recover(&CAMERA, "CAMERA").as_ref() {
-        cam.stop_capture();
-    }
-
-    // Clear globals immediately so UI and external handlers don't see stale state
-    *lock_or_recover(&CAMERA, "CAMERA") = None;
-    *lock_or_recover(&UVC_CAMERA_RECEIVER, "UVC_CAMERA_RECEIVER") = None;
-    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
-    *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") = None;
-    *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = None;
-    *lock_or_recover(&ALPACA_V6_FD_TX, "ALPACA_V6_FD_TX") = None;
-
-    // Join engine thread so hardware release completes before USB teardown.
-    if let Some(handle) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
-        let _ = handle.join();
-    }
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    stop_engine_locked(&lifecycle);
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_setNativeCameraExposure(
@@ -1978,7 +2007,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
         }
     };
 
-    let rx = prepare_engine_restart();
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    let rx = prepare_engine_restart(&lifecycle);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
 
     let new_thread = thread::spawn(move || {
@@ -2093,7 +2123,10 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
             *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
                 Some(engine.lx200_controller.clone());
             let is_running_clone = engine.is_running.clone();
+            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
+                Some(is_running_clone.clone());
             let telescope_handle = engine.telescope_server_handle.take();
+            let alpaca_handle = engine.alpaca_server_handle.take();
 
             let engine_thread = thread::spawn(move || {
                 let handles = engine.start();
@@ -2112,12 +2145,16 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
                 handle.abort();
                 let _ = handle.await;
             }
+            if let Some(handle) = alpaca_handle {
+                handle.abort();
+                let _ = handle.await;
+            }
 
             let _ = engine_thread.join();
         });
     });
 
-    finish_engine_startup(&mut env, ready_rx, new_thread);
+    finish_engine_startup(&mut env, &lifecycle, ready_rx, new_thread);
 }
 
 #[unsafe(no_mangle)]

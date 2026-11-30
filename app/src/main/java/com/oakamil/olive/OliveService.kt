@@ -14,7 +14,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.system.Os
@@ -50,6 +52,9 @@ class OliveService : Service() {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private val channelId = "OliveServiceChannel"
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var latestStartId: Int = 0
+    private var taskRemovalInProgress: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -87,6 +92,8 @@ class OliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        taskRemovalInProgress = false
         val mode = intent?.getStringExtra(EXTRA_ENGINE_MODE) ?: "NATIVE"
         val promoteForeground =
             intent?.getBooleanExtra(EXTRA_PROMOTE_FOREGROUND, mode != "DEMO") ?: (mode != "DEMO")
@@ -139,17 +146,44 @@ class OliveService : Service() {
             "Foreground service onTimeout received (fgsType=$fgsType, startId=$startId). Stopping engine and service gracefully."
         )
         sendBroadcast(Intent(ACTION_ENGINE_TIMED_OUT).setPackage(packageName))
-        Thread {
+        Thread({
             try {
                 OliveEngine.stopEngine()
             } catch (e: Exception) {
                 Log.w("OliveService", "Error stopping native engine on FGS timeout", e)
             }
-        }.start()
+        }, "OliveTimeoutShutdown").start()
         releaseWakeLock()
         releaseWifiLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
+    }
+
+    // Swiping Olive out of Recents shuts down the native engine, mount socket, and foreground service cleanly.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (taskRemovalInProgress) return
+        taskRemovalInProgress = true
+        val capturedStartId = latestStartId
+        Log.i("OliveService", "Task removed from Recents; shutting down engine and service.")
+        Thread({
+            try {
+                OliveEngine.stopEngine()
+            } catch (e: Exception) {
+                Log.w("OliveService", "Error stopping native engine on task removal", e)
+            } finally {
+                mainHandler.post {
+                    if (latestStartId == capturedStartId) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        if (capturedStartId != 0) {
+                            stopSelf(capturedStartId)
+                        } else {
+                            stopSelf()
+                        }
+                    }
+                }
+            }
+        }, "OliveTaskRemovedShutdown").start()
     }
 
     override fun onDestroy() {

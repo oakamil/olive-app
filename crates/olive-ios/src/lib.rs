@@ -15,7 +15,8 @@ use log::{error, info, warn};
 use olive_engine::CameraTrait;
 use olive_engine::engine::EngineStateData;
 use olive_engine::mount::{
-    MANUAL_SLEW_MAX_SPEED, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
+    MANUAL_SLEW_MAX_SPEED, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE, MountCancel, MountConfig,
+    MountHandle, MountProtocol, TcpConnector, UdpConnector, connect_socket_cancellable,
 };
 use olive_imu::{ImuDevice, PersistentStorage};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -26,7 +27,7 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::raw::c_char;
 use std::sync::{
-    Arc, Mutex, RwLock,
+    Arc, Mutex, MutexGuard, RwLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::JoinHandle;
@@ -119,6 +120,7 @@ impl olive_imu::PersistentStorage for IosStorage {
     }
 }
 
+static ENGINE_LIFECYCLE_LOCK: Mutex<()> = Mutex::new(());
 static RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 static TELESCOPE_RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
 static ENGINE_STOP_TX: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
@@ -128,6 +130,31 @@ static MOUNT_HANDLE: Mutex<Option<Arc<MountHandle>>> = Mutex::new(None);
 static CAMERA: Mutex<Option<Arc<dyn CameraTrait>>> = Mutex::new(None);
 static MAIN_ENGINE_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static LAST_BUFFER_WARN: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> {
+    mutex.lock().unwrap_or_else(|e| {
+        error!("Mutex {} poisoned; recovering inner state", name);
+        e.into_inner()
+    })
+}
+
+fn get_or_init_runtime_handle(
+    runtime_mutex: &Mutex<Option<tokio::runtime::Runtime>>,
+    name: &str,
+) -> Result<tokio::runtime::Handle, String> {
+    let mut runtime_lock = lock_or_recover(runtime_mutex, name);
+    if runtime_lock.is_none() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("Failed to build {} Tokio runtime: {}", name, e))?;
+        *runtime_lock = Some(rt);
+    }
+    runtime_lock
+        .as_ref()
+        .map(|rt| rt.handle().clone())
+        .ok_or_else(|| format!("{} Tokio runtime missing after initialization", name))
+}
 
 // --- FFI Helpers ---
 
@@ -165,8 +192,6 @@ fn init_ios_logger() {
         info!("Olive iOS logging initialized via oslog");
     });
 }
-
-const IOS_MOUNT_CONNECT_TIMEOUT: Duration = Duration::from_millis(2500);
 
 /// Returns the `en0` Wi-Fi interface index when `en0` is up, running, and holds an address
 /// matching `is_v6` (ensuring Celestron `1.2.3.4` and SynScan `192.168.4.1` stay on Wi-Fi
@@ -240,10 +265,23 @@ fn connect_ios_socket<T>(
     port: u16,
     ty: Type,
     proto: Protocol,
+    cancel: &MountCancel,
     finish: impl Fn(Socket, SocketAddr) -> IoResult<T>,
 ) -> IoResult<T> {
+    if cancel.is_cancelled() {
+        return Err(IoError::new(
+            IoErrorKind::Interrupted,
+            "Mount connect cancelled",
+        ));
+    }
     let mut last_err = None;
     for addr in (host, port).to_socket_addrs()?.take(2) {
+        if cancel.is_cancelled() {
+            return Err(IoError::new(
+                IoErrorKind::Interrupted,
+                "Mount connect cancelled",
+            ));
+        }
         let attempt = (|| -> IoResult<T> {
             let sock = Socket::new(Domain::for_address(addr), ty, Some(proto))?;
             #[cfg(target_vendor = "apple")]
@@ -252,7 +290,12 @@ fn connect_ios_socket<T>(
         })();
         match attempt {
             Ok(val) => return Ok(val),
-            Err(e) => last_err = Some(e),
+            Err(e) => {
+                if cancel.is_cancelled() {
+                    return Err(e);
+                }
+                last_err = Some(e);
+            }
         }
     }
     Err(last_err.unwrap_or_else(|| {
@@ -261,28 +304,79 @@ fn connect_ios_socket<T>(
 }
 
 fn build_ios_wifi_tcp_connector() -> TcpConnector {
-    Arc::new(|host: &str, port: u16| -> IoResult<TcpStream> {
-        connect_ios_socket(host, port, Type::STREAM, Protocol::TCP, |sock, addr| {
-            sock.connect_timeout(&addr.into(), IOS_MOUNT_CONNECT_TIMEOUT)?;
-            sock.set_nonblocking(false)?;
-            Ok(TcpStream::from(sock))
-        })
-    })
+    Arc::new(
+        |host: &str, port: u16, cancel: &MountCancel| -> IoResult<TcpStream> {
+            connect_ios_socket(
+                host,
+                port,
+                Type::STREAM,
+                Protocol::TCP,
+                cancel,
+                |sock, addr| {
+                    connect_socket_cancellable(&sock, addr, MOUNT_CONNECT_TIMEOUT, cancel)?;
+                    Ok(TcpStream::from(sock))
+                },
+            )
+        },
+    )
 }
 
 fn build_ios_wifi_udp_connector() -> UdpConnector {
     Arc::new(|host: &str, port: u16| -> IoResult<UdpSocket> {
-        connect_ios_socket(host, port, Type::DGRAM, Protocol::UDP, |sock, addr| {
-            let bind_addr: SocketAddr = if addr.is_ipv6() {
-                ([0u16; 8], 0).into()
-            } else {
-                ([0u8; 4], 0).into()
-            };
-            sock.bind(&bind_addr.into())?;
-            sock.connect(&addr.into())?;
-            Ok(UdpSocket::from(sock))
-        })
+        let no_cancel = MountCancel::never();
+        connect_ios_socket(
+            host,
+            port,
+            Type::DGRAM,
+            Protocol::UDP,
+            &no_cancel,
+            |sock, addr| {
+                let bind_addr: SocketAddr = if addr.is_ipv6() {
+                    ([0u16; 8], 0).into()
+                } else {
+                    ([0u8; 4], 0).into()
+                };
+                sock.bind(&bind_addr.into())?;
+                sock.connect(&addr.into())?;
+                Ok(UdpSocket::from(sock))
+            },
+        )
     })
+}
+
+fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
+    let deadline = Instant::now() + MOUNT_SHUTDOWN_GRACE;
+    let mount_handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").take();
+    if let Some(ref handle) = mount_handle {
+        handle.shutdown();
+    }
+
+    if let Some(running) = lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING").take() {
+        running.store(false, Ordering::SeqCst);
+    }
+
+    if let Some(tx) = lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX").take() {
+        let _ = tx.send(());
+    }
+
+    let active_camera = lock_or_recover(&CAMERA, "CAMERA").take();
+    if let Some(cam) = active_camera {
+        cam.stop_capture();
+    }
+    apple_camera::set_active_apple_camera(None);
+
+    if let Some(thread) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
+        let _ = thread.join();
+    }
+
+    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
+
+    if let Some(handle) = mount_handle {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if !handle.wait_until_exited(rem) {
+            warn!("Mount controller did not finish exiting within shutdown grace");
+        }
+    }
 }
 
 // --- Engine Lifecycle & Control Exports ---
@@ -303,9 +397,49 @@ pub extern "C" fn olive_ios_start_engine(
     initial_zoom: f32,
 ) -> bool {
     init_ios_logger();
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
     let camera_id_str = unsafe { c_str_to_str(camera_id) };
     let is_demo = camera_id_str == "demo";
     let is_external = camera_id_str == "external";
+
+    let bundle_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+
+    let db_candidate = bundle_dir.join("default_database.npz");
+    let database_path = if db_candidate.exists() {
+        db_candidate.to_string_lossy().to_string()
+    } else if std::path::Path::new("default_database.npz").exists() {
+        "default_database.npz".to_string()
+    } else if std::path::Path::new("app/src/main/assets/default_database.npz").exists() {
+        "app/src/main/assets/default_database.npz".to_string()
+    } else {
+        db_candidate.to_string_lossy().to_string()
+    };
+    if !std::path::Path::new(&database_path).exists() {
+        error!("FATAL: Database path does not exist: {}", &database_path);
+        return false;
+    }
+
+    let telescope_handle = match get_or_init_runtime_handle(&TELESCOPE_RUNTIME, "TELESCOPE_RUNTIME")
+    {
+        Ok(h) => h,
+        Err(e) => {
+            error!("{}", e);
+            return false;
+        }
+    };
+    let rt_handle = match get_or_init_runtime_handle(&RUNTIME, "RUNTIME") {
+        Ok(h) => h,
+        Err(e) => {
+            error!("{}", e);
+            return false;
+        }
+    };
+
+    // Tear down any prior engine and mount socket cleanly before starting a new instance.
+    stop_engine_locked(&lifecycle);
 
     let fov = if initial_fov_deg > 0.0 {
         Some(initial_fov_deg)
@@ -332,23 +466,8 @@ pub extern "C" fn olive_ios_start_engine(
         apple_camera::set_active_apple_camera(Some(cam.clone()));
         cam
     };
-    *CAMERA.lock().unwrap() = Some(camera.clone());
+    *lock_or_recover(&CAMERA, "CAMERA") = Some(camera.clone());
 
-    let bundle_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
-
-    let db_candidate = bundle_dir.join("default_database.npz");
-    let database_path = if db_candidate.exists() {
-        db_candidate.to_string_lossy().to_string()
-    } else if std::path::Path::new("default_database.npz").exists() {
-        "default_database.npz".to_string()
-    } else if std::path::Path::new("app/src/main/assets/default_database.npz").exists() {
-        "app/src/main/assets/default_database.npz".to_string()
-    } else {
-        db_candidate.to_string_lossy().to_string()
-    };
     info!(
         "Starting Olive engine with database_path: {}",
         database_path
@@ -379,7 +498,7 @@ pub extern "C" fn olive_ios_start_engine(
     }
 
     let engine_state = Arc::new(RwLock::new(initial_state));
-    *ENGINE_STATE.lock().unwrap() = Some(engine_state.clone());
+    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = Some(engine_state.clone());
 
     let imu_type = if motion_sensor_mode != 0 {
         let mut imu_dev = AppleImu::new();
@@ -392,41 +511,16 @@ pub extern "C" fn olive_ios_start_engine(
         None
     };
 
-    let mut telescope_runtime_lock = TELESCOPE_RUNTIME.lock().unwrap();
-    if telescope_runtime_lock.is_none() {
-        *telescope_runtime_lock = Some(
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .unwrap(),
-        );
-    }
-    let telescope_rt = telescope_runtime_lock.as_ref().unwrap();
-
     let storage: Option<Arc<dyn PersistentStorage>> = Some(Arc::new(IosStorage { is_external }));
 
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    *ENGINE_STOP_TX.lock().unwrap() = Some(tx);
+    *lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX") = Some(tx);
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
-
-    let rt_handle = {
-        let mut runtime_lock = RUNTIME.lock().unwrap();
-        if runtime_lock.is_none() {
-            *runtime_lock = Some(
-                tokio::runtime::Builder::new_multi_thread()
-                    .enable_all()
-                    .build()
-                    .unwrap(),
-            );
-        }
-        runtime_lock.as_ref().unwrap().handle().clone()
-    };
 
     let camera_clone = camera.clone();
     let client_conn_clone = client_connected.clone();
     let engine_state_clone = engine_state.clone();
-    let telescope_handle = telescope_rt.handle().clone();
 
     let new_thread = std::thread::spawn(move || {
         rt_handle.block_on(async move {
@@ -438,14 +532,6 @@ pub extern "C" fn olive_ios_start_engine(
                 olive_engine::control_server::start_server(server_cam, server_conn, server_st)
                     .await;
             });
-
-            if !std::path::Path::new(&config.database_path).exists() {
-                error!(
-                    "FATAL: Database path does not exist: {}",
-                    &config.database_path
-                );
-                return;
-            }
 
             info!("Initializing Olive Engine instance...");
             let mut engine = olive_engine::engine::Engine::new(
@@ -470,13 +556,15 @@ pub extern "C" fn olive_ios_start_engine(
             let mount_handle = engine.mount_handle();
             mount_handle.set_tcp_connector(Some(build_ios_wifi_tcp_connector()));
             mount_handle.set_udp_connector(Some(build_ios_wifi_udp_connector()));
-            let old_mount = MOUNT_HANDLE.lock().unwrap().replace(mount_handle);
+            let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").replace(mount_handle);
             if let Some(old) = old_mount {
                 old.shutdown();
             }
             let is_running_clone = engine.is_running.clone();
-            *ENGINE_IS_RUNNING.lock().unwrap() = Some(is_running_clone.clone());
+            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
+                Some(is_running_clone.clone());
             let telescope_server_handle = engine.telescope_server_handle.take();
+            let alpaca_server_handle = engine.alpaca_server_handle.take();
 
             let engine_thread = std::thread::spawn(move || {
                 info!("Olive Engine solver loop starting...");
@@ -498,6 +586,10 @@ pub extern "C" fn olive_ios_start_engine(
                 handle.abort();
                 let _ = handle.await;
             }
+            if let Some(handle) = alpaca_server_handle {
+                handle.abort();
+                let _ = handle.await;
+            }
 
             let _ = engine_thread.join();
         });
@@ -505,7 +597,7 @@ pub extern "C" fn olive_ios_start_engine(
 
     match ready_rx.recv() {
         Ok(_) => {
-            *MAIN_ENGINE_THREAD.lock().unwrap() = Some(new_thread);
+            *lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD") = Some(new_thread);
             info!("olive_ios_start_engine: Engine successfully started.");
             true
         }
@@ -514,39 +606,19 @@ pub extern "C" fn olive_ios_start_engine(
                 "olive_ios_start_engine: Engine failed to start (thread exited or panicked): {:?}",
                 e
             );
+            let _ = new_thread.join();
+            stop_engine_locked(&lifecycle);
             false
         }
     }
 }
 
 /// Signals the engine and control/telescope servers to stop, detaches the active camera,
-/// and joins the coordinator thread synchronously.
+/// and joins the coordinator and mount teardown synchronously.
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_stop_engine() {
-    let mount_handle = MOUNT_HANDLE.lock().unwrap().take();
-    if let Some(handle) = mount_handle {
-        handle.shutdown();
-    }
-
-    if let Some(running) = ENGINE_IS_RUNNING.lock().unwrap().take() {
-        running.store(false, Ordering::SeqCst);
-    }
-
-    if let Some(tx) = ENGINE_STOP_TX.lock().unwrap().take() {
-        let _ = tx.send(());
-    }
-
-    if let Some(cam) = CAMERA.lock().unwrap().as_ref() {
-        cam.stop_capture();
-    }
-    apple_camera::set_active_apple_camera(None);
-
-    if let Some(thread) = MAIN_ENGINE_THREAD.lock().unwrap().take() {
-        let _ = thread.join();
-    }
-
-    *ENGINE_STATE.lock().unwrap() = None;
-    *CAMERA.lock().unwrap() = None;
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    stop_engine_locked(&lifecycle);
 }
 
 /// Returns the current `EngineStateData` serialized as JSON.
@@ -884,7 +956,7 @@ pub extern "C" fn olive_ios_configure_mount(
         warn!("Ignoring empty mount host in olive_ios_configure_mount");
         return;
     }
-    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.configure(Some(MountConfig {
             protocol: parsed_protocol,
@@ -900,7 +972,7 @@ pub extern "C" fn olive_ios_configure_mount(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_disconnect_mount() {
-    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.configure(None);
     }
@@ -908,7 +980,7 @@ pub extern "C" fn olive_ios_disconnect_mount() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_abort_mount_slew() {
-    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.abort();
     }
@@ -916,7 +988,7 @@ pub extern "C" fn olive_ios_abort_mount_slew() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_manual_mount_slew(axis1_dir: i8, axis2_dir: i8, speed: u8) {
-    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.manual_slew(
             axis1_dir.clamp(-1, 1),
@@ -928,9 +1000,35 @@ pub extern "C" fn olive_ios_manual_mount_slew(axis1_dir: i8, axis2_dir: i8, spee
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_stop_manual_mount_slew() {
-    let handle = MOUNT_HANDLE.lock().unwrap().clone();
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(mount) = handle {
         mount.stop_manual_slew();
+    }
+}
+
+/// Synchronously signals mount suspension on iOS background entry.
+/// Returns a non-zero epoch when enabled (pass to [`olive_ios_wait_mount_suspended`]), or `0` if disabled.
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_begin_suspend_mount() -> u64 {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    handle.map_or(0, |mount| mount.begin_suspend())
+}
+
+/// Blocks up to `timeout_ms` until the mount thread has halted active motion/host tracking and closed its socket.
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_wait_mount_suspended(epoch: u64, timeout_ms: u64) -> bool {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    handle.map_or(true, |mount| {
+        mount.wait_until_suspended(epoch, Duration::from_millis(timeout_ms))
+    })
+}
+
+/// Synchronously resumes mount connectivity when iOS returns to foreground.
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_resume_mount() {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(mount) = handle {
+        mount.resume_connection();
     }
 }
 
