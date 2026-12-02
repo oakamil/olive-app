@@ -850,11 +850,13 @@ pub extern "C" fn olive_ios_get_latest_frame_into(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_set_goto_target(ra: f64, dec: f64, epoch: f64) {
-    if let Some(state_arc) = ENGINE_STATE.lock().unwrap().as_ref() {
+    if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
         if let Ok(mut state) = state_arc.write() {
             state.requested_target_ra = Some(ra);
             state.requested_target_dec = Some(dec);
             state.requested_target_epoch = Some(epoch);
+            state.requested_target_clear = false;
+            state.mount_clear_dispatched = false;
             info!(
                 "Target slew requested via iOS C-ABI: RA={}, Dec={}, Epoch={}",
                 ra, dec, epoch
@@ -865,7 +867,8 @@ pub extern "C" fn olive_ios_set_goto_target(ra: f64, dec: f64, epoch: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_clear_goto_target() {
-    if let Some(state_arc) = ENGINE_STATE.lock().unwrap().as_ref() {
+    let mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
         if let Ok(mut state) = state_arc.write() {
             state.requested_target_ra = None;
             state.requested_target_dec = None;
@@ -873,8 +876,16 @@ pub extern "C" fn olive_ios_clear_goto_target() {
             state.target_ra = None;
             state.target_dec = None;
             state.requested_target_clear = true;
+            // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
+            // seq strictly follows any GoTo that t2 dispatched before this clear.
+            if let Some(ref handle) = mount {
+                handle.clear_target();
+            }
+            state.mount_clear_dispatched = mount.is_some();
             info!("Target slew cleared via iOS C-ABI");
         }
+    } else if let Some(ref handle) = mount {
+        handle.clear_target();
     }
 }
 
@@ -928,7 +939,7 @@ pub extern "C" fn olive_ios_configure_mount(
     protocol: *const c_char,
     host: *const c_char,
     port: u16,
-    closed_loop_goto: bool,
+    keep_target_centered: bool,
 ) {
     if protocol.is_null() || host.is_null() || port == 0 {
         warn!("Ignoring invalid iOS mount config (null protocol/host or port=0)");
@@ -962,7 +973,7 @@ pub extern "C" fn olive_ios_configure_mount(
             protocol: parsed_protocol,
             host: host_str,
             port,
-            closed_loop_goto,
+            keep_target_centered,
             gem_meridian_flip: true,
         }));
     } else {
@@ -970,40 +981,52 @@ pub extern "C" fn olive_ios_configure_mount(
     }
 }
 
+fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(ref mount) = handle {
+        f(mount);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_disconnect_mount() {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.configure(None);
-    }
+    with_mount_handle(|m| m.configure(None));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_abort_mount_slew() {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.abort();
-    }
+    with_mount_handle(|m| m.abort());
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_manual_mount_slew(axis1_dir: i8, axis2_dir: i8, speed: u8) {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.manual_slew(
+    with_mount_handle(|m| {
+        m.manual_slew(
             axis1_dir.clamp(-1, 1),
             axis2_dir.clamp(-1, 1),
             speed.min(MANUAL_SLEW_MAX_SPEED),
         );
-    }
+    });
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_stop_manual_mount_slew() {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.stop_manual_slew();
-    }
+    with_mount_handle(|m| m.stop_manual_slew());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_set_mount_zero_position() {
+    with_mount_handle(|m| m.set_zero_position());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_goto_mount_zero_position() {
+    with_mount_handle(|m| m.goto_zero_position());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_search_mount_zero_position() {
+    with_mount_handle(|m| m.search_zero_position());
 }
 
 /// Synchronously signals mount suspension on iOS background entry.

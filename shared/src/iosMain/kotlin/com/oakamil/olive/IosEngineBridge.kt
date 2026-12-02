@@ -23,7 +23,9 @@ import com.oakamil.olive.cinterop.olive_ios_get_engine_stats
 import com.oakamil.olive.cinterop.olive_ios_get_external_camera_formats
 import com.oakamil.olive.cinterop.olive_ios_get_latest_frame_into
 import com.oakamil.olive.cinterop.olive_ios_get_planets
+import com.oakamil.olive.cinterop.olive_ios_goto_mount_zero_position
 import com.oakamil.olive.cinterop.olive_ios_manual_mount_slew
+import com.oakamil.olive.cinterop.olive_ios_search_mount_zero_position
 import com.oakamil.olive.cinterop.olive_ios_set_align_target_pixel
 import com.oakamil.olive.cinterop.olive_ios_set_camera_brightness
 import com.oakamil.olive.cinterop.olive_ios_set_camera_exposure
@@ -35,6 +37,7 @@ import com.oakamil.olive.cinterop.olive_ios_set_engine_sigma
 import com.oakamil.olive.cinterop.olive_ios_set_engine_strict_match
 import com.oakamil.olive.cinterop.olive_ios_set_goto_target
 import com.oakamil.olive.cinterop.olive_ios_set_hfr_enabled
+import com.oakamil.olive.cinterop.olive_ios_set_mount_zero_position
 import com.oakamil.olive.cinterop.olive_ios_start_engine
 import com.oakamil.olive.cinterop.olive_ios_start_hardware_capture
 import com.oakamil.olive.cinterop.olive_ios_stop_engine
@@ -430,10 +433,10 @@ class IosEngineBridge : EngineBridge {
         protocol: String,
         host: String,
         port: Int,
-        closedLoopGoto: Boolean
+        keepTargetCentered: Boolean
     ) {
         if (port !in MOUNT_PORT_RANGE) return
-        olive_ios_configure_mount(protocol, host, port.toUShort(), closedLoopGoto)
+        olive_ios_configure_mount(protocol, host, port.toUShort(), keepTargetCentered)
     }
 
     override fun disconnectMount() {
@@ -454,5 +457,17 @@ class IosEngineBridge : EngineBridge {
 
     override fun stopManualMountSlew() {
         olive_ios_stop_manual_mount_slew()
+    }
+
+    override fun setMountZeroPosition() {
+        olive_ios_set_mount_zero_position()
+    }
+
+    override fun gotoMountZeroPosition() {
+        olive_ios_goto_mount_zero_position()
+    }
+
+    override fun searchMountZeroPosition() {
+        olive_ios_search_mount_zero_position()
     }
 }

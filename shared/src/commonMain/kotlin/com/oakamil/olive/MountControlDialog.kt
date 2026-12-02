@@ -80,6 +80,10 @@ import kotlinx.coroutines.delay
 private enum class MountInputField { HOST, PORT }
 
 private const val MANUAL_SLEW_HEARTBEAT_MS = 250L
+private const val DIALOG_BUTTON_CORNER_DP = 8
+private const val SUBTLE_BORDER_WIDTH_DP = 1
+private const val DISABLED_ROW_TEXT_ALPHA = 0.5f
+private const val DISABLED_BUTTON_TEXT_ALPHA = 0.38f
 
 @Composable
 private fun supportedMountName(mount: SupportedMount): String = when (mount) {
@@ -297,11 +301,12 @@ fun MountControlDialog(
     var portValue by remember {
         mutableStateOf(textFieldValueAtEnd(settingsManager.getMountPort(selectedMount).toString()))
     }
-    var closedLoopDraft by remember {
-        mutableStateOf(viewModel.activeMountClosedLoopGoto)
+    var keepCenteredDraft by remember {
+        mutableStateOf(viewModel.activeMountKeepTargetCentered)
     }
     var activeField by remember { mutableStateOf<MountInputField?>(null) }
     var localNetworkPermissionDenied by remember { mutableStateOf(false) }
+    var showSetZeroConfirm by remember { mutableStateOf(false) }
 
     val loadSavedMountEndpoint: (SupportedMount) -> Unit = { mount ->
         localNetworkPermissionDenied = false
@@ -331,9 +336,16 @@ fun MountControlDialog(
             hideKeyboard()
         }
     }
-    LaunchedEffect(isMountActive, viewModel.activeMountClosedLoopGoto) {
+    LaunchedEffect(isMountActive, viewModel.activeMountKeepTargetCentered) {
         if (isMountActive) {
-            closedLoopDraft = viewModel.activeMountClosedLoopGoto
+            keepCenteredDraft = viewModel.activeMountKeepTargetCentered
+        }
+    }
+
+    val canSetZero = viewModel.canSetZeroNow
+    LaunchedEffect(canSetZero) {
+        if (!canSetZero) {
+            showSetZeroConfirm = false
         }
     }
 
@@ -473,10 +485,10 @@ fun MountControlDialog(
                     )
                 }
 
-                ClosedLoopGotoRow(
-                    checked = closedLoopDraft,
+                KeepTargetCenteredRow(
+                    checked = keepCenteredDraft,
                     enabled = true,
-                    onCheckedChange = { closedLoopDraft = it }
+                    onCheckedChange = { keepCenteredDraft = it }
                 )
 
                 val setupNotice = if (localNetworkPermissionDenied) {
@@ -568,11 +580,24 @@ fun MountControlDialog(
                     MountNoticeBanner(notice = notice)
                 }
 
-                ClosedLoopGotoRow(
-                    checked = viewModel.activeMountClosedLoopGoto,
-                    enabled = !mountState.isConnecting && !mountState.isSlewActive,
-                    onCheckedChange = { viewModel.updateMountClosedLoopGoto(it) }
+                KeepTargetCenteredRow(
+                    checked = viewModel.activeMountKeepTargetCentered,
+                    enabled = viewModel.canModifyMountNow,
+                    onCheckedChange = { viewModel.updateMountKeepTargetCentered(it) }
                 )
+
+                if (stats.mountCanZeroPosition || stats.mountCanSearchZero) {
+                    ZeroPositionSection(
+                        showSearchZero = stats.mountCanSearchZero,
+                        showZeroActions = stats.mountCanZeroPosition,
+                        canSearchZero = viewModel.canSearchZeroNow,
+                        canGotoZero = viewModel.canGotoZeroNow,
+                        canSetZero = canSetZero,
+                        onSearchZero = { viewModel.searchMountZeroPosition() },
+                        onGotoZero = { viewModel.gotoMountZeroPosition() },
+                        onSetZero = { showSetZeroConfirm = true }
+                    )
+                }
 
                 Text(
                     text = stringResource(
@@ -597,7 +622,7 @@ fun MountControlDialog(
                             val host = validHost ?: return@Button
                             val port = validPort ?: return@Button
                             val mount = selectedMount
-                            val closedLoop = closedLoopDraft
+                            val keepCentered = keepCenteredDraft
                             hideKeyboard()
                             requestLocalNetworkPermission { granted ->
                                 if (granted) {
@@ -606,7 +631,7 @@ fun MountControlDialog(
                                         mount = mount,
                                         host = host,
                                         port = port,
-                                        closedLoopGoto = closedLoop
+                                        keepTargetCentered = keepCentered
                                     )
                                 } else {
                                     localNetworkPermissionDenied = true
@@ -615,7 +640,7 @@ fun MountControlDialog(
                         },
                         enabled = endpointValid && viewModel.isEngineRunning,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
                     ) {
                         Text(
                             text = stringResource(Res.string.btn_connect),
@@ -631,7 +656,7 @@ fun MountControlDialog(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Stop,
@@ -645,21 +670,27 @@ fun MountControlDialog(
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = { viewModel.disconnectMount() },
-                        border = BorderStroke(1.dp, extColors.subtleBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.btn_disconnect),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    MountDialogOutlinedButton(
+                        text = stringResource(Res.string.btn_disconnect),
+                        onClick = { viewModel.disconnectMount() }
+                    )
                 }
             }
         }
     )
+
+    if (showSetZeroConfirm && canSetZero) {
+        OliveAlertDialog(
+            title = stringResource(Res.string.title_confirm_set_zero),
+            text = stringResource(Res.string.msg_confirm_set_zero),
+            confirmButtonText = stringResource(Res.string.btn_confirm_set_zero),
+            onConfirm = {
+                showSetZeroConfirm = false
+                viewModel.setMountZeroPosition()
+            },
+            onDismiss = { showSetZeroConfirm = false }
+        )
+    }
 }
 
 @Composable
@@ -925,7 +956,7 @@ private fun ManualSlewDirectionButton(
 }
 
 @Composable
-private fun ClosedLoopGotoRow(
+private fun KeepTargetCenteredRow(
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit
@@ -942,17 +973,17 @@ private fun ClosedLoopGotoRow(
                 .padding(end = 12.dp)
         ) {
             Text(
-                text = stringResource(Res.string.label_closed_loop_goto),
+                text = stringResource(Res.string.label_keep_target_centered),
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ROW_TEXT_ALPHA)
                 }
             )
             Text(
-                text = stringResource(Res.string.label_closed_loop_goto_desc),
+                text = stringResource(Res.string.label_keep_target_centered_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = extColors.secondaryText
             )
@@ -962,6 +993,85 @@ private fun ClosedLoopGotoRow(
             enabled = enabled,
             onCheckedChange = onCheckedChange
         )
+    }
+}
+
+@Composable
+private fun MountDialogOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val extColors = LocalOliveExtendedColors.current
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        border = BorderStroke(SUBTLE_BORDER_WIDTH_DP.dp, extColors.subtleBorder),
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
+    ) {
+        Text(
+            text = text,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_BUTTON_TEXT_ALPHA)
+            }
+        )
+    }
+}
+
+@Composable
+private fun ZeroPositionSection(
+    showSearchZero: Boolean,
+    showZeroActions: Boolean,
+    canSearchZero: Boolean,
+    canGotoZero: Boolean,
+    canSetZero: Boolean,
+    onSearchZero: () -> Unit,
+    onGotoZero: () -> Unit,
+    onSetZero: () -> Unit
+) {
+    val extColors = LocalOliveExtendedColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HorizontalDivider(color = extColors.subtleBorder)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = stringResource(Res.string.label_zero_position),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(Res.string.label_zero_position_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = extColors.secondaryText
+            )
+        }
+        if (showSearchZero) {
+            MountDialogOutlinedButton(
+                text = stringResource(Res.string.btn_search_zero_position),
+                enabled = canSearchZero,
+                onClick = onSearchZero
+            )
+        }
+        if (showZeroActions) {
+            MountDialogOutlinedButton(
+                text = stringResource(Res.string.btn_goto_zero_position),
+                enabled = canGotoZero,
+                onClick = onGotoZero
+            )
+            MountDialogOutlinedButton(
+                text = stringResource(Res.string.btn_set_zero_position),
+                enabled = canSetZero,
+                onClick = onSetZero,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
     }
 }
 

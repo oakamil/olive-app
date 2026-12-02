@@ -128,14 +128,43 @@ fun canTriggerGoTo(
     return mountControlEnabled && stats.mountGotoReady && stats.mountState.canAcceptGoTo
 }
 
-fun canUpdateMountClosedLoopGoto(
+fun canModifyConnectedMount(
     isEngineRunning: Boolean,
     stats: EngineStats,
-    hasActiveEndpoint: Boolean
-): Boolean = isEngineRunning && hasActiveEndpoint &&
+    hasActiveEndpoint: Boolean,
+    mountControlEnabled: Boolean = true
+): Boolean = mountControlEnabled && isEngineRunning && hasActiveEndpoint &&
         stats.mountState.isEnabled &&
         !stats.mountState.isConnecting &&
         !stats.mountState.isSlewActive
+
+fun canGotoMountZeroPosition(
+    isEngineRunning: Boolean,
+    stats: EngineStats,
+    hasActiveEndpoint: Boolean,
+    mountControlEnabled: Boolean = true
+): Boolean = stats.mountCanZeroPosition &&
+        canModifyConnectedMount(isEngineRunning, stats, hasActiveEndpoint, mountControlEnabled)
+
+fun canSearchMountZeroPosition(
+    isEngineRunning: Boolean,
+    stats: EngineStats,
+    hasActiveEndpoint: Boolean,
+    mountControlEnabled: Boolean = true
+): Boolean = stats.mountCanSearchZero &&
+        canModifyConnectedMount(isEngineRunning, stats, hasActiveEndpoint, mountControlEnabled)
+
+fun canSetMountZeroPosition(
+    isEngineRunning: Boolean,
+    stats: EngineStats,
+    hasActiveEndpoint: Boolean,
+    mountControlEnabled: Boolean = true
+): Boolean = canGotoMountZeroPosition(
+    isEngineRunning = isEngineRunning,
+    stats = stats,
+    hasActiveEndpoint = hasActiveEndpoint,
+    mountControlEnabled = mountControlEnabled
+) && stats.mountState != MountUiState.PARKED
 
 /**
  * Telemetry snapshot parsed from the native engine's JSON stats payload.
@@ -174,7 +203,9 @@ data class EngineStats(
     val mountState: MountUiState = MountUiState.DISABLED,
     val mountModel: String? = null,
     val mountNotice: String? = null,
-    val mountGotoReady: Boolean = false
+    val mountGotoReady: Boolean = false,
+    val mountCanZeroPosition: Boolean = false,
+    val mountCanSearchZero: Boolean = false
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -250,7 +281,9 @@ data class EngineStats(
             else obj.optString("mount_model").takeIf { it.isNotBlank() },
             mountNotice = if (obj.isNull("mount_notice")) null
             else obj.optString("mount_notice").takeIf { it.isNotBlank() },
-            mountGotoReady = obj.optBoolean("mount_goto_ready", false)
+            mountGotoReady = obj.optBoolean("mount_goto_ready", false),
+            mountCanZeroPosition = obj.optBoolean("mount_can_zero_position", false),
+            mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false)
         )
     }
 }

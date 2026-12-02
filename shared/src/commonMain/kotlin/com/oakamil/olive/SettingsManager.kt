@@ -278,9 +278,9 @@ SettingsManager(
         storage.putInt("mount_port_${mount.id}", valid)
     }
 
-    var mountClosedLoopGoto: Boolean
-        get() = storage.getBoolean("mount_closed_loop_goto", true)
-        set(value) = storage.putBoolean("mount_closed_loop_goto", value)
+    var mountKeepTargetCentered: Boolean
+        get() = storage.getBoolean("mount_keep_target_centered", true)
+        set(value) = storage.putBoolean("mount_keep_target_centered", value)
 
     var mountManualSpeed: Int
         get() = storage.getInt("mount_manual_speed", MOUNT_DEFAULT_MANUAL_SPEED)

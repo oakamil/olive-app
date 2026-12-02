@@ -219,11 +219,14 @@ object OliveEngine : EngineBridge {
         protocol: String,
         host: String,
         port: Int,
-        closedLoopGoto: Boolean
+        keepTargetCentered: Boolean
     )
 
     external override fun disconnectMount()
     external override fun abortMountSlew()
     external override fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)
     external override fun stopManualMountSlew()
+    external override fun setMountZeroPosition()
+    external override fun gotoMountZeroPosition()
+    external override fun searchMountZeroPosition()
 }

@@ -1388,6 +1388,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_setGoToTarget(
             state.requested_target_ra = Some(ra as f64);
             state.requested_target_dec = Some(dec as f64);
             state.requested_target_epoch = Some(epoch as f64);
+            state.requested_target_clear = false;
+            state.mount_clear_dispatched = false;
             info!(
                 "Target slew requested via JNI (EngineState): RA={}, Dec={}, Epoch={}",
                 ra, dec, epoch
@@ -1403,6 +1405,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_clearGoToTarget(
     _env: JNIEnv,
     _class: JClass,
 ) {
+    let mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
     if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
         if let Ok(mut state) = state_arc.write() {
             state.requested_target_ra = None;
@@ -1411,9 +1414,18 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_clearGoToTarget(
             state.target_ra = None;
             state.target_dec = None;
             state.requested_target_clear = true;
+            // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
+            // seq strictly follows any GoTo that t2 dispatched before this clear.
+            if let Some(ref handle) = mount {
+                handle.clear_target();
+            }
+            state.mount_clear_dispatched = mount.is_some();
             info!("Target slew cleared via JNI");
         }
     } else {
+        if let Some(ref handle) = mount {
+            handle.clear_target();
+        }
         warn!("clearGoToTarget called but ENGINE_STATE is not initialized");
     }
 }
@@ -1495,7 +1507,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
     protocol: JString,
     host: JString,
     port: jint,
-    closed_loop_goto: jboolean,
+    keep_target_centered: jboolean,
 ) {
     let protocol_str = match jstring_to_string(&mut env, &protocol, "mount_protocol") {
         Ok(s) => s,
@@ -1528,11 +1540,18 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
             protocol: parsed_protocol,
             host: host_str,
             port: port as u16,
-            closed_loop_goto: closed_loop_goto != 0,
+            keep_target_centered: keep_target_centered != 0,
             gem_meridian_flip: true,
         }));
     } else {
         warn!("configureMount called but MOUNT_HANDLE is not initialized");
+    }
+}
+
+fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
+    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
+    if let Some(ref mount) = handle {
+        f(mount);
     }
 }
 
@@ -1541,10 +1560,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_disconnectMount(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.configure(None);
-    }
+    with_mount_handle(|m| m.configure(None));
 }
 
 #[unsafe(no_mangle)]
@@ -1552,10 +1568,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_abortMountSlew(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.abort();
-    }
+    with_mount_handle(|m| m.abort());
 }
 
 #[unsafe(no_mangle)]
@@ -1566,14 +1579,13 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_manualMountSlew(
     axis2_dir: jint,
     speed: jint,
 ) {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.manual_slew(
+    with_mount_handle(|m| {
+        m.manual_slew(
             axis1_dir.clamp(-1, 1) as i8,
             axis2_dir.clamp(-1, 1) as i8,
             speed.clamp(0, MANUAL_SLEW_MAX_SPEED as jint) as u8,
         );
-    }
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -1581,10 +1593,31 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_stopManualMountSlew(
     _env: JNIEnv,
     _class: JClass,
 ) {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.stop_manual_slew();
-    }
+    with_mount_handle(|m| m.stop_manual_slew());
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_setMountZeroPosition(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    with_mount_handle(|m| m.set_zero_position());
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_gotoMountZeroPosition(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    with_mount_handle(|m| m.goto_zero_position());
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_searchMountZeroPosition(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    with_mount_handle(|m| m.search_zero_position());
 }
 
 #[unsafe(no_mangle)]

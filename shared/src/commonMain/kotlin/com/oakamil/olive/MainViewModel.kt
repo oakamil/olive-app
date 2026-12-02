@@ -228,7 +228,7 @@ open class MainViewModel(
     var activeMountType by mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
         private set
 
-    var activeMountClosedLoopGoto by mutableStateOf(settingsManager.mountClosedLoopGoto)
+    var activeMountKeepTargetCentered by mutableStateOf(settingsManager.mountKeepTargetCentered)
         private set
 
     val canTriggerGoToNow: Boolean
@@ -236,6 +236,38 @@ open class MainViewModel(
             isEngineRunning = isEngineRunning,
             stats = engineStats,
             hasPendingConnect = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canModifyMountNow: Boolean
+        get() = canModifyConnectedMount(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canGotoZeroNow: Boolean
+        get() = canGotoMountZeroPosition(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canSearchZeroNow: Boolean
+        get() = canSearchMountZeroPosition(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canSetZeroNow: Boolean
+        get() = canSetMountZeroPosition(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
             mountControlEnabled = mountControlEnabled
         )
 
@@ -2406,7 +2438,7 @@ open class MainViewModel(
         mount: SupportedMount,
         host: String,
         port: Int,
-        closedLoopGoto: Boolean
+        keepTargetCentered: Boolean
     ) {
         if (!mountControlEnabled || !isEngineRunning) return
         val validHost = validateMountHost(host) ?: return
@@ -2418,28 +2450,23 @@ open class MainViewModel(
         settingsManager.mountType = mount.id
         settingsManager.setMountHost(mount, validHost)
         settingsManager.setMountPort(mount, port)
-        settingsManager.mountClosedLoopGoto = closedLoopGoto
+        settingsManager.mountKeepTargetCentered = keepTargetCentered
         activeMountType = mount
         activeMountEndpoint = targetEndpoint
-        activeMountClosedLoopGoto = closedLoopGoto
+        activeMountKeepTargetCentered = keepTargetCentered
         val session = engineSessionGeneration
         mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
-            engine.configureMount(mount.id, validHost, port, closedLoopGoto)
+            engine.configureMount(mount.id, validHost, port, keepTargetCentered)
         }
     }
 
-    fun updateMountClosedLoopGoto(enabled: Boolean) {
+    fun updateMountKeepTargetCentered(enabled: Boolean) {
         val endpoint = activeMountEndpoint ?: return
-        if (!canUpdateMountClosedLoopGoto(
-                isEngineRunning,
-                engineStats,
-                hasActiveEndpoint = true
-            )
-        ) return
+        if (!canModifyMountNow) return
         val mount = activeMountType
-        settingsManager.mountClosedLoopGoto = enabled
-        activeMountClosedLoopGoto = enabled
+        settingsManager.mountKeepTargetCentered = enabled
+        activeMountKeepTargetCentered = enabled
         val session = engineSessionGeneration
         mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
@@ -2462,10 +2489,37 @@ open class MainViewModel(
     fun abortMountSlew() {
         if (!isEngineRunning || !engineStats.mountState.isEnabled) return
         val session = engineSessionGeneration
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
             engine.abortMountSlew()
         }
+    }
+
+    private inline fun dispatchZeroPositionCommand(
+        allowed: Boolean,
+        crossinline command: () -> Unit
+    ) {
+        if (!allowed) return
+        // Always clear any pending/active celestial target unconditionally so a queued GoTo
+        // not yet reflected in engineStats cannot override this zero-position command.
+        clearGoToTarget()
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            command()
+        }
+    }
+
+    fun setMountZeroPosition() {
+        dispatchZeroPositionCommand(canSetZeroNow) { engine.setMountZeroPosition() }
+    }
+
+    fun gotoMountZeroPosition() {
+        dispatchZeroPositionCommand(canGotoZeroNow) { engine.gotoMountZeroPosition() }
+    }
+
+    fun searchMountZeroPosition() {
+        dispatchZeroPositionCommand(canSearchZeroNow) { engine.searchMountZeroPosition() }
     }
 
     fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int = mountManualSpeed) {
