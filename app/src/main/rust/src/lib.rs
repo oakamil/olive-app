@@ -15,14 +15,15 @@ use jni::sys::{
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
 use olive_engine::mount::{
-    MANUAL_SLEW_MAX_SPEED, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE, MountCancel, MountConfig,
-    MountHandle, MountProtocol, TcpConnector, UdpConnector, connect_socket_cancellable,
-    connect_tcp_default,
+    MANUAL_SLEW_MAX_SPEED, MAX_RESOLVE_ADDRS, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE,
+    MountCancel, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
+    bind_and_connect_udp, cancelled_err, connect_socket_cancellable, connect_tcp_default,
+    connect_udp_default,
 };
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, RwLock,
@@ -251,9 +252,9 @@ fn jni_io_err(env: &mut JNIEnv, ctx: &str, err: JniError) -> IoError {
     IoError::other(format!("{}: {:?}", ctx, err))
 }
 
-/// Resolves `host` via Android's physical (non-VPN) Wi-Fi networks when available.
-/// Returns `Ok(None)` when no physical Wi-Fi network is active (caller should fall back
-/// to default TCP), or `Ok(Some(targets))` where each entry is `(net_handle, ip)`.
+/// Resolves `host` via Android's physical (non-VPN) Wi-Fi / Ethernet networks.
+/// Returns `Ok(None)` when no physical LAN network is active, or `Ok(Some(targets))`
+/// where each entry is `(net_handle, ip)`.
 fn resolve_android_wifi_targets(
     bridge: &AndroidJniBridge,
     host: &str,
@@ -331,6 +332,8 @@ fn bind_android_fd_to_wifi(bridge: &AndroidJniBridge, net_handle: i64, fd: i32) 
         .map_err(|e| jni_io_err(&mut env, "bindFdToWifiNetwork call failed", e))
 }
 
+const MAX_ANDROID_LAN_TARGETS: usize = MAX_RESOLVE_ADDRS * 2;
+
 fn connect_android_wifi_socket<T>(
     host: &str,
     port: u16,
@@ -341,16 +344,21 @@ fn connect_android_wifi_socket<T>(
     finish: impl Fn(Socket, SocketAddr) -> IoResult<T>,
 ) -> IoResult<T> {
     if cancel.is_cancelled() {
-        return Err(IoError::new(
-            IoErrorKind::Interrupted,
-            "Mount connect cancelled",
-        ));
+        return Err(cancelled_err());
+    }
+    if host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    {
+        return fallback(host, port);
     }
     let Some(bridge) = ANDROID_JNI.get() else {
         return fallback(host, port);
     };
     let Some(targets) = resolve_android_wifi_targets(bridge, host)? else {
-        return fallback(host, port);
+        return Err(IoError::new(
+            IoErrorKind::NetworkUnreachable,
+            "Wi-Fi network unavailable for mount connection",
+        ));
     };
     if targets.is_empty() {
         return Err(IoError::new(
@@ -360,12 +368,9 @@ fn connect_android_wifi_socket<T>(
     }
 
     let mut last_err = None;
-    for (net_handle, ip) in targets.into_iter().take(4) {
+    for (net_handle, ip) in targets.into_iter().take(MAX_ANDROID_LAN_TARGETS) {
         if cancel.is_cancelled() {
-            return Err(IoError::new(
-                IoErrorKind::Interrupted,
-                "Mount connect cancelled",
-            ));
+            return Err(cancelled_err());
         }
         let sock_addr = SocketAddr::new(ip, port);
         let attempt = (|| -> IoResult<T> {
@@ -413,23 +418,6 @@ fn build_android_wifi_connector() -> TcpConnector {
     )
 }
 
-fn connect_default_udp(host: &str, port: u16) -> IoResult<UdpSocket> {
-    let mut last_err = None;
-    for remote in (host, port).to_socket_addrs()?.take(2) {
-        let bind_addr = if remote.is_ipv6() {
-            "[::]:0"
-        } else {
-            "0.0.0.0:0"
-        };
-        match UdpSocket::bind(bind_addr).and_then(|s| s.connect(remote).map(|()| s)) {
-            Ok(sock) => return Ok(sock),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    Err(last_err
-        .unwrap_or_else(|| IoError::new(IoErrorKind::AddrNotAvailable, "No UDP address resolved")))
-}
-
 fn build_android_wifi_udp_connector() -> UdpConnector {
     Arc::new(|host: &str, port: u16| -> IoResult<UdpSocket> {
         let no_cancel = MountCancel::never();
@@ -439,17 +427,8 @@ fn build_android_wifi_udp_connector() -> UdpConnector {
             Type::DGRAM,
             Protocol::UDP,
             &no_cancel,
-            connect_default_udp,
-            |sock, sock_addr| {
-                let bind_addr: SocketAddr = if sock_addr.is_ipv6() {
-                    ([0u16; 8], 0).into()
-                } else {
-                    ([0u8; 4], 0).into()
-                };
-                sock.bind(&bind_addr.into())?;
-                sock.connect(&sock_addr.into())?;
-                Ok(UdpSocket::from(sock))
-            },
+            connect_udp_default,
+            bind_and_connect_udp,
         )
     })
 }

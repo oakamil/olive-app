@@ -25,6 +25,8 @@ object OliveEngine : EngineBridge {
         System.loadLibrary("olive_jni")
     }
 
+    private const val MAX_ADDRS_PER_NETWORK = 2
+
     @Volatile
     private var appContext: Context? = null
 
@@ -33,32 +35,33 @@ object OliveEngine : EngineBridge {
     }
 
     @Suppress("DEPRECATION")
-    private fun activePhysicalWifiNetworks(cm: ConnectivityManager): List<Network> =
+    private fun activePhysicalLanNetworks(cm: ConnectivityManager): List<Network> =
         cm.allNetworks.filter { network ->
             val caps = cm.getNetworkCapabilities(network) ?: return@filter false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
                     !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         }
 
     /**
-     * Resolves [host] on active physical (non-VPN) Wi-Fi networks for Rust `TcpConnector`.
-     * Returns `null` when no physical Wi-Fi network is active (signaling default TCP fallback),
-     * or an array of `"<networkHandle>|<ip>"` entries (empty if DNS failed on Wi-Fi).
+     * Resolves [host] on active physical (non-VPN) Wi-Fi / Ethernet networks.
+     * Returns `null` when no physical LAN network is active, or `"<networkHandle>|<ip>"` entries
+     * (empty if DNS failed on the active LAN network).
      */
     @Keep
     @Suppress("unused")
     @JvmStatic
     fun resolveWifiTargets(host: String): Array<String>? {
         val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return null
-        val wifiNetworks = activePhysicalWifiNetworks(cm)
-        if (wifiNetworks.isEmpty()) return null
+        val lanNetworks = activePhysicalLanNetworks(cm)
+        if (lanNetworks.isEmpty()) return null
 
         val results = mutableListOf<String>()
-        for (network in wifiNetworks) {
+        for (network in lanNetworks) {
             val addresses = runCatching { network.getAllByName(host) }.getOrNull() ?: continue
             val handle = network.networkHandle
-            for (addr in addresses.take(2)) {
+            for (addr in addresses.take(MAX_ADDRS_PER_NETWORK)) {
                 val ip = addr.hostAddress ?: continue
                 results.add("$handle|$ip")
             }
@@ -67,7 +70,7 @@ object OliveEngine : EngineBridge {
     }
 
     /**
-     * Binds a Rust-owned socket [fd] to the physical Wi-Fi network identified by [netHandle].
+     * Binds a Rust-owned socket [fd] to the physical Wi-Fi / Ethernet network identified by [netHandle].
      * Uses `adoptFd` + `detachFd` in `finally` so `fdsan` and `CloseGuard` never close [fd].
      */
     @Keep
@@ -75,7 +78,7 @@ object OliveEngine : EngineBridge {
     @JvmStatic
     fun bindFdToWifiNetwork(netHandle: Long, fd: Int): Boolean {
         val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
-        val network = activePhysicalWifiNetworks(cm).firstOrNull { it.networkHandle == netHandle }
+        val network = activePhysicalLanNetworks(cm).firstOrNull { it.networkHandle == netHandle }
             ?: return false
         val pfd = ParcelFileDescriptor.adoptFd(fd)
         return try {

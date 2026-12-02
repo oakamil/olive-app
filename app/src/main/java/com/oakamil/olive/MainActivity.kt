@@ -773,11 +773,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         windowController.restoreScreenBrightness()
-        if (isStarting || viewModel.isEngineRunning || viewModel.uvcWrapper != null) {
-            val clearGoTo = viewModel.cancelAndResetForDestroy()
+        if (isStarting || isStopping || viewModel.isEngineRunning || viewModel.uvcWrapper != null) {
+            viewModel.cancelAndResetForDestroy()
             // Block until native camera/UVC teardown finishes before stopping OliveService.
             runBlocking(Dispatchers.IO) {
-                viewModel.stopEngineNativeSync(clearGoTo = clearGoTo)
+                viewModel.stopEngineNativeSync()
             }
         }
         stopBackgroundService()

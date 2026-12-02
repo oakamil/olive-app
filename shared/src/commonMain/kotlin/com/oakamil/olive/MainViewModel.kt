@@ -2689,19 +2689,11 @@ open class MainViewModel(
 
     private suspend fun stopEngineInternalLocked() {
         stopPollingAndJoin()
-        val wasRunning = withContext(Dispatchers.Main) {
-            val running = isEngineRunning
+        withContext(Dispatchers.Main) {
             resetEngineUiState()
-            running
         }
-        withContext(Dispatchers.IO) {
-            if (wasRunning) {
-                engine.clearGoToTarget()
-                Log.i("MainViewModel", "GoTo Target cleared")
-            }
-            engine.stopEngine()
-            uvcWrapper?.release()
-            uvcWrapper = null
+        withContext(NonCancellable + Dispatchers.IO) {
+            stopEngineNativeSync()
         }
     }
 
@@ -2719,21 +2711,15 @@ open class MainViewModel(
     }
 
     // Main-thread pre-teardown for non-suspending Android lifecycle hooks such as onDestroy().
-    fun cancelAndResetForDestroy(): Boolean {
+    fun cancelAndResetForDestroy() {
         engineStartJob?.cancel()
         engineStartJob = null
         stopPolling()
-        val wasRunning = isEngineRunning
         resetEngineUiState()
-        return wasRunning
     }
 
     // Blocking IO teardown paired with cancelAndResetForDestroy() inside MainActivity.onDestroy().
-    fun stopEngineNativeSync(clearGoTo: Boolean) {
-        if (clearGoTo) {
-            engine.clearGoToTarget()
-            Log.i("MainViewModel", "GoTo Target cleared")
-        }
+    fun stopEngineNativeSync() {
         engine.stopEngine()
         uvcWrapper?.release()
         uvcWrapper = null

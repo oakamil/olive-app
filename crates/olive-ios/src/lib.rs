@@ -15,17 +15,22 @@ use log::{error, info, warn};
 use olive_engine::CameraTrait;
 use olive_engine::engine::EngineStateData;
 use olive_engine::mount::{
-    MANUAL_SLEW_MAX_SPEED, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE, MountCancel, MountConfig,
-    MountHandle, MountProtocol, TcpConnector, UdpConnector, connect_socket_cancellable,
+    MANUAL_SLEW_MAX_SPEED, MAX_RESOLVE_ADDRS, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE,
+    MountCancel, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
+    bind_and_connect_udp, cancelled_err, connect_socket_cancellable,
 };
 use olive_imu::{ImuDevice, PersistentStorage};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::ffi::{CStr, CString};
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
+#[cfg(target_vendor = "apple")]
+use std::mem::size_of;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 #[cfg(target_vendor = "apple")]
 use std::os::fd::AsRawFd;
 use std::os::raw::c_char;
+#[cfg(target_vendor = "apple")]
+use std::ptr::null_mut;
 use std::sync::{
     Arc, Mutex, MutexGuard, RwLock,
     atomic::{AtomicBool, Ordering},
@@ -195,7 +200,7 @@ fn init_ios_logger() {
 
 /// Returns the `en0` Wi-Fi interface index when `en0` is up, running, and holds an address
 /// matching `is_v6` (ensuring Celestron `1.2.3.4` and SynScan `192.168.4.1` stay on Wi-Fi
-/// when cellular data is enabled, while falling back cleanly when Wi-Fi is inactive).
+/// rather than routing over cellular when mobile data is enabled).
 #[cfg(target_vendor = "apple")]
 fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
     let target_family = if is_v6 {
@@ -203,7 +208,7 @@ fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
     } else {
         libc::AF_INET as u8
     };
-    let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+    let mut ifap: *mut libc::ifaddrs = null_mut();
     if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
         return None;
     }
@@ -237,6 +242,12 @@ fn bind_socket_to_en0_if_active(sock: &Socket, addr: SocketAddr) -> IoResult<()>
         return Ok(());
     }
     let Some(if_idx) = active_wifi_en0_index(addr.is_ipv6()) else {
+        #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+        return Err(IoError::new(
+            IoErrorKind::NetworkUnreachable,
+            "Wi-Fi network unavailable for mount connection",
+        ));
+        #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
         return Ok(());
     };
     let (level, opt) = if addr.is_ipv6() {
@@ -250,7 +261,7 @@ fn bind_socket_to_en0_if_active(sock: &Socket, addr: SocketAddr) -> IoResult<()>
             level,
             opt,
             (&if_idx as *const u32).cast::<libc::c_void>(),
-            std::mem::size_of::<u32>() as libc::socklen_t,
+            size_of::<u32>() as libc::socklen_t,
         )
     };
     if rc == 0 {
@@ -269,18 +280,12 @@ fn connect_ios_socket<T>(
     finish: impl Fn(Socket, SocketAddr) -> IoResult<T>,
 ) -> IoResult<T> {
     if cancel.is_cancelled() {
-        return Err(IoError::new(
-            IoErrorKind::Interrupted,
-            "Mount connect cancelled",
-        ));
+        return Err(cancelled_err());
     }
     let mut last_err = None;
-    for addr in (host, port).to_socket_addrs()?.take(2) {
+    for addr in (host, port).to_socket_addrs()?.take(MAX_RESOLVE_ADDRS) {
         if cancel.is_cancelled() {
-            return Err(IoError::new(
-                IoErrorKind::Interrupted,
-                "Mount connect cancelled",
-            ));
+            return Err(cancelled_err());
         }
         let attempt = (|| -> IoResult<T> {
             let sock = Socket::new(Domain::for_address(addr), ty, Some(proto))?;
@@ -330,16 +335,7 @@ fn build_ios_wifi_udp_connector() -> UdpConnector {
             Type::DGRAM,
             Protocol::UDP,
             &no_cancel,
-            |sock, addr| {
-                let bind_addr: SocketAddr = if addr.is_ipv6() {
-                    ([0u16; 8], 0).into()
-                } else {
-                    ([0u8; 4], 0).into()
-                };
-                sock.bind(&bind_addr.into())?;
-                sock.connect(&addr.into())?;
-                Ok(UdpSocket::from(sock))
-            },
+            bind_and_connect_udp,
         )
     })
 }
