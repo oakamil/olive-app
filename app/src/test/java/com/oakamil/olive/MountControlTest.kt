@@ -306,91 +306,71 @@ class MountControlTest {
 
     @Test
     fun canModifyConnectedMountAndZeroPositionHelpersEnforceStateAndCapabilities() {
-        val tracking = EngineStats(
+        // Level/compass Alt-Az (HAZ31): Go to Zero only.
+        val haz31 = EngineStats(
             mountState = MountUiState.TRACKING,
-            mountCanZeroPosition = true,
-            mountCanSearchZero = true
+            mountCanGotoZero = true,
+            mountCanSearchZero = false,
+            mountCanSetZero = false
         )
-        val connected = EngineStats(
-            mountState = MountUiState.CONNECTED,
-            mountCanZeroPosition = true,
-            mountCanSearchZero = false
-        )
-        val parked = EngineStats(
-            mountState = MountUiState.PARKED,
-            mountCanZeroPosition = true,
-            mountCanSearchZero = true
-        )
-        val atZero = EngineStats(
+        // Mechanical home-switch EQ/dual (CEM40 / HAE43): Search Zero + Go to Zero.
+        val homeSensor = EngineStats(
             mountState = MountUiState.AT_ZERO,
-            mountCanZeroPosition = true,
-            mountCanSearchZero = true
+            mountCanGotoZero = true,
+            mountCanSearchZero = true,
+            mountCanSetZero = false
+        )
+        // Sensorless iOptron (HAE29): Go to Zero + Set Zero.
+        val manualSet = EngineStats(
+            mountState = MountUiState.CONNECTED,
+            mountCanGotoZero = true,
+            mountCanSearchZero = false,
+            mountCanSetZero = true
+        )
+        val parkedManualSet = EngineStats(
+            mountState = MountUiState.PARKED,
+            mountCanGotoZero = true,
+            mountCanSearchZero = false,
+            mountCanSetZero = true
+        )
+        val parkedHomeSensor = EngineStats(
+            mountState = MountUiState.PARKED,
+            mountCanGotoZero = true,
+            mountCanSearchZero = true,
+            mountCanSetZero = false
         )
         val trackingNoSolve = EngineStats(
             mountState = MountUiState.TRACKING_NO_SOLVE,
-            mountCanZeroPosition = true,
-            mountCanSearchZero = true
+            mountCanGotoZero = true,
+            mountCanSearchZero = false,
+            mountCanSetZero = true
         )
         val needsCal = EngineStats(
             mountState = MountUiState.NEEDS_CALIBRATION,
-            mountCanZeroPosition = false,
-            mountCanSearchZero = false
+            mountCanGotoZero = false,
+            mountCanSearchZero = false,
+            mountCanSetZero = false
         )
         val classB = EngineStats(
             mountState = MountUiState.TRACKING,
-            mountCanZeroPosition = false,
-            mountCanSearchZero = false
+            mountCanGotoZero = false,
+            mountCanSearchZero = false,
+            mountCanSetZero = false
         )
-        val disabled = EngineStats(mountState = MountUiState.DISABLED, mountCanZeroPosition = true)
-        val connecting =
-            EngineStats(mountState = MountUiState.CONNECTING, mountCanZeroPosition = true)
-        val reconnecting =
-            EngineStats(mountState = MountUiState.RECONNECTING, mountCanZeroPosition = true)
-        val slewing = EngineStats(mountState = MountUiState.SLEWING, mountCanZeroPosition = true)
-        val centering =
-            EngineStats(mountState = MountUiState.CENTERING, mountCanZeroPosition = true)
-        val calibrating =
-            EngineStats(mountState = MountUiState.CALIBRATING, mountCanZeroPosition = true)
 
-        assertTrue(
-            canModifyConnectedMount(
-                isEngineRunning = true,
-                stats = tracking,
-                hasActiveEndpoint = true
+        for (modifiable in listOf(haz31, manualSet, homeSensor, trackingNoSolve, needsCal)) {
+            assertTrue(
+                canModifyConnectedMount(
+                    isEngineRunning = true,
+                    stats = modifiable,
+                    hasActiveEndpoint = true
+                )
             )
-        )
-        assertTrue(
-            canModifyConnectedMount(
-                isEngineRunning = true,
-                stats = connected,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canModifyConnectedMount(
-                isEngineRunning = true,
-                stats = atZero,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canModifyConnectedMount(
-                isEngineRunning = true,
-                stats = trackingNoSolve,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canModifyConnectedMount(
-                isEngineRunning = true,
-                stats = needsCal,
-                hasActiveEndpoint = true
-            )
-        )
+        }
         assertFalse(
             canModifyConnectedMount(
                 isEngineRunning = true,
-                stats = tracking,
+                stats = haz31,
                 hasActiveEndpoint = true,
                 mountControlEnabled = false
             )
@@ -398,100 +378,151 @@ class MountControlTest {
         assertFalse(
             canModifyConnectedMount(
                 isEngineRunning = false,
-                stats = tracking,
+                stats = haz31,
                 hasActiveEndpoint = true
             )
         )
         assertFalse(
             canModifyConnectedMount(
                 isEngineRunning = true,
-                stats = tracking,
+                stats = haz31,
                 hasActiveEndpoint = false
             )
         )
-        assertFalse(
-            canModifyConnectedMount(
+        val nonModifiableStates = listOf(
+            MountUiState.DISABLED,
+            MountUiState.CONNECTING,
+            MountUiState.RECONNECTING,
+            MountUiState.SLEWING,
+            MountUiState.CENTERING,
+            MountUiState.CALIBRATING
+        )
+        for (state in nonModifiableStates) {
+            val st = manualSet.copy(mountState = state, mountCanSearchZero = true)
+            assertFalse(
+                canModifyConnectedMount(
+                    isEngineRunning = true,
+                    stats = st,
+                    hasActiveEndpoint = true
+                )
+            )
+            assertFalse(
+                canGotoMountZeroPosition(
+                    isEngineRunning = true,
+                    stats = st,
+                    hasActiveEndpoint = true
+                )
+            )
+            assertFalse(
+                canSearchMountZeroPosition(
+                    isEngineRunning = true,
+                    stats = st,
+                    hasActiveEndpoint = true
+                )
+            )
+            assertFalse(
+                canSetMountZeroPosition(
+                    isEngineRunning = true,
+                    stats = st,
+                    hasActiveEndpoint = true
+                )
+            )
+        }
+
+        // 1) HAZ31 (GotoOnly): Go to Zero enabled; Search Zero & Set Zero hidden/blocked.
+        assertTrue(
+            canGotoMountZeroPosition(
                 isEngineRunning = true,
-                stats = disabled,
+                stats = haz31,
                 hasActiveEndpoint = true
             )
         )
         assertFalse(
-            canModifyConnectedMount(
+            canSearchMountZeroPosition(
                 isEngineRunning = true,
-                stats = connecting,
+                stats = haz31,
                 hasActiveEndpoint = true
             )
         )
         assertFalse(
-            canModifyConnectedMount(
+            canSetMountZeroPosition(
                 isEngineRunning = true,
-                stats = reconnecting,
+                stats = haz31,
                 hasActiveEndpoint = true
             )
         )
         assertFalse(
-            canModifyConnectedMount(
+            canGotoMountZeroPosition(
                 isEngineRunning = true,
-                stats = slewing,
+                stats = haz31,
+                hasActiveEndpoint = true,
+                mountControlEnabled = false
+            )
+        )
+
+        // 2) Home-sensor mount (CEM40 / HAE43): Go to Zero & Search Zero enabled; Set Zero hidden/blocked.
+        assertTrue(
+            canGotoMountZeroPosition(
+                isEngineRunning = true,
+                stats = homeSensor,
+                hasActiveEndpoint = true
+            )
+        )
+        assertTrue(
+            canSearchMountZeroPosition(
+                isEngineRunning = true,
+                stats = homeSensor,
                 hasActiveEndpoint = true
             )
         )
         assertFalse(
-            canModifyConnectedMount(
+            canSetMountZeroPosition(
                 isEngineRunning = true,
-                stats = centering,
+                stats = homeSensor,
+                hasActiveEndpoint = true
+            )
+        )
+        assertTrue(
+            canGotoMountZeroPosition(
+                isEngineRunning = true,
+                stats = parkedHomeSensor,
+                hasActiveEndpoint = true
+            )
+        )
+        assertTrue(
+            canSearchMountZeroPosition(
+                isEngineRunning = true,
+                stats = parkedHomeSensor,
                 hasActiveEndpoint = true
             )
         )
         assertFalse(
-            canModifyConnectedMount(
+            canSetMountZeroPosition(
                 isEngineRunning = true,
-                stats = calibrating,
+                stats = parkedHomeSensor,
                 hasActiveEndpoint = true
             )
         )
 
-        // Sensor-equipped iOptron (HAZ31): all three Zero Position actions enabled while Tracking/AtZero/TrackingNoSolve.
+        // 3) Sensorless iOptron (HAE29): Go to Zero & Set Zero enabled (except Parked blocks Set Zero); Search Zero blocked.
         assertTrue(
             canGotoMountZeroPosition(
                 isEngineRunning = true,
-                stats = tracking,
+                stats = manualSet,
                 hasActiveEndpoint = true
             )
         )
-        assertTrue(
+        assertFalse(
             canSearchMountZeroPosition(
                 isEngineRunning = true,
-                stats = tracking,
+                stats = manualSet,
                 hasActiveEndpoint = true
             )
         )
         assertTrue(
             canSetMountZeroPosition(
                 isEngineRunning = true,
-                stats = tracking,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canGotoMountZeroPosition(
-                isEngineRunning = true,
-                stats = atZero,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canSearchMountZeroPosition(
-                isEngineRunning = true,
-                stats = atZero,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canSetMountZeroPosition(
-                isEngineRunning = true,
-                stats = atZero,
+                stats = manualSet,
                 hasActiveEndpoint = true
             )
         )
@@ -502,6 +533,22 @@ class MountControlTest {
                 hasActiveEndpoint = true
             )
         )
+        assertTrue(
+            canGotoMountZeroPosition(
+                isEngineRunning = true,
+                stats = parkedManualSet,
+                hasActiveEndpoint = true
+            )
+        )
+        assertFalse(
+            canSetMountZeroPosition(
+                isEngineRunning = true,
+                stats = parkedManualSet,
+                hasActiveEndpoint = true
+            )
+        )
+
+        // 4) Class B (Sky-Watcher / Celestron AUX): all Zero Position actions blocked.
         assertFalse(
             canGotoMountZeroPosition(
                 isEngineRunning = true,
@@ -512,62 +559,6 @@ class MountControlTest {
         assertFalse(
             canGotoMountZeroPosition(
                 isEngineRunning = true,
-                stats = tracking,
-                hasActiveEndpoint = true,
-                mountControlEnabled = false
-            )
-        )
-
-        // Sensorless iOptron (HAE29): Go to Zero and Set Zero enabled; Search Zero hidden/blocked.
-        assertTrue(
-            canGotoMountZeroPosition(
-                isEngineRunning = true,
-                stats = connected,
-                hasActiveEndpoint = true
-            )
-        )
-        assertFalse(
-            canSearchMountZeroPosition(
-                isEngineRunning = true,
-                stats = connected,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canSetMountZeroPosition(
-                isEngineRunning = true,
-                stats = connected,
-                hasActiveEndpoint = true
-            )
-        )
-
-        // Parked iOptron: Go to Zero and Search Zero allowed (auto-unpark), Set Zero blocked.
-        assertTrue(
-            canGotoMountZeroPosition(
-                isEngineRunning = true,
-                stats = parked,
-                hasActiveEndpoint = true
-            )
-        )
-        assertTrue(
-            canSearchMountZeroPosition(
-                isEngineRunning = true,
-                stats = parked,
-                hasActiveEndpoint = true
-            )
-        )
-        assertFalse(
-            canSetMountZeroPosition(
-                isEngineRunning = true,
-                stats = parked,
-                hasActiveEndpoint = true
-            )
-        )
-
-        // Class B (Sky-Watcher / Celestron AUX): all Zero Position actions blocked.
-        assertFalse(
-            canGotoMountZeroPosition(
-                isEngineRunning = true,
                 stats = classB,
                 hasActiveEndpoint = true
             )
@@ -583,22 +574,6 @@ class MountControlTest {
             canSetMountZeroPosition(
                 isEngineRunning = true,
                 stats = classB,
-                hasActiveEndpoint = true
-            )
-        )
-
-        // Slewing / connecting blocks all Zero Position actions.
-        assertFalse(
-            canGotoMountZeroPosition(
-                isEngineRunning = true,
-                stats = slewing,
-                hasActiveEndpoint = true
-            )
-        )
-        assertFalse(
-            canSetMountZeroPosition(
-                isEngineRunning = true,
-                stats = connecting,
                 hasActiveEndpoint = true
             )
         )
@@ -634,8 +609,9 @@ class MountControlTest {
                   "mount_state": "Calibrating",
                   "mount_model": "AZ-GTi",
                   "mount_goto_ready": true,
-                  "mount_can_zero_position": false,
-                  "mount_can_search_zero": false
+                  "mount_can_goto_zero": false,
+                  "mount_can_search_zero": false,
+                  "mount_can_set_zero": false
                 }
                 """.trimIndent()
             )
@@ -643,10 +619,11 @@ class MountControlTest {
         assertEquals(MountUiState.CALIBRATING, ready.mountState)
         assertEquals("AZ-GTi", ready.mountModel)
         assertTrue(ready.mountGotoReady)
-        assertFalse(ready.mountCanZeroPosition)
+        assertFalse(ready.mountCanGotoZero)
         assertFalse(ready.mountCanSearchZero)
+        assertFalse(ready.mountCanSetZero)
 
-        val ioptron = EngineStats.fromJson(
+        val haz31 = EngineStats.fromJson(
             JSONObject(
                 """
                 {
@@ -654,17 +631,57 @@ class MountControlTest {
                   "mount_state": "AtZero",
                   "mount_model": "HAZ31",
                   "mount_goto_ready": true,
-                  "mount_can_zero_position": true,
-                  "mount_can_search_zero": true
+                  "mount_can_goto_zero": true,
+                  "mount_can_search_zero": false,
+                  "mount_can_set_zero": false
                 }
                 """.trimIndent()
             )
         )
-        assertEquals(MountUiState.AT_ZERO, ioptron.mountState)
-        assertEquals("HAZ31", ioptron.mountModel)
-        assertTrue(ioptron.mountGotoReady)
-        assertTrue(ioptron.mountCanZeroPosition)
-        assertTrue(ioptron.mountCanSearchZero)
+        assertEquals(MountUiState.AT_ZERO, haz31.mountState)
+        assertEquals("HAZ31", haz31.mountModel)
+        assertTrue(haz31.mountGotoReady)
+        assertTrue(haz31.mountCanGotoZero)
+        assertFalse(haz31.mountCanSearchZero)
+        assertFalse(haz31.mountCanSetZero)
+
+        val hae43 = EngineStats.fromJson(
+            JSONObject(
+                """
+                {
+                  "status": "Solving",
+                  "mount_state": "Tracking",
+                  "mount_model": "HAE43",
+                  "mount_goto_ready": true,
+                  "mount_can_goto_zero": true,
+                  "mount_can_search_zero": true,
+                  "mount_can_set_zero": false
+                }
+                """.trimIndent()
+            )
+        )
+        assertTrue(hae43.mountCanGotoZero)
+        assertTrue(hae43.mountCanSearchZero)
+        assertFalse(hae43.mountCanSetZero)
+
+        val hae29 = EngineStats.fromJson(
+            JSONObject(
+                """
+                {
+                  "status": "Solving",
+                  "mount_state": "Connected",
+                  "mount_model": "HAE29",
+                  "mount_goto_ready": true,
+                  "mount_can_goto_zero": true,
+                  "mount_can_search_zero": false,
+                  "mount_can_set_zero": true
+                }
+                """.trimIndent()
+            )
+        )
+        assertTrue(hae29.mountCanGotoZero)
+        assertFalse(hae29.mountCanSearchZero)
+        assertTrue(hae29.mountCanSetZero)
 
         val nulls = EngineStats.fromJson(
             JSONObject(
@@ -683,15 +700,17 @@ class MountControlTest {
         assertNull(nulls.mountModel)
         assertNull(nulls.mountNotice)
         assertFalse(nulls.mountGotoReady)
-        assertFalse(nulls.mountCanZeroPosition)
+        assertFalse(nulls.mountCanGotoZero)
         assertFalse(nulls.mountCanSearchZero)
+        assertFalse(nulls.mountCanSetZero)
 
         val omitted = EngineStats.fromJson(JSONObject("{}"))
         assertEquals(MountUiState.DISABLED, omitted.mountState)
         assertNull(omitted.mountModel)
         assertNull(omitted.mountNotice)
         assertFalse(omitted.mountGotoReady)
-        assertFalse(omitted.mountCanZeroPosition)
+        assertFalse(omitted.mountCanGotoZero)
         assertFalse(omitted.mountCanSearchZero)
+        assertFalse(omitted.mountCanSetZero)
     }
 }

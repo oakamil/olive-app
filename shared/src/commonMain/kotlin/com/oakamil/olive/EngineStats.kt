@@ -143,7 +143,7 @@ fun canGotoMountZeroPosition(
     stats: EngineStats,
     hasActiveEndpoint: Boolean,
     mountControlEnabled: Boolean = true
-): Boolean = stats.mountCanZeroPosition &&
+): Boolean = stats.mountCanGotoZero &&
         canModifyConnectedMount(isEngineRunning, stats, hasActiveEndpoint, mountControlEnabled)
 
 fun canSearchMountZeroPosition(
@@ -159,12 +159,9 @@ fun canSetMountZeroPosition(
     stats: EngineStats,
     hasActiveEndpoint: Boolean,
     mountControlEnabled: Boolean = true
-): Boolean = canGotoMountZeroPosition(
-    isEngineRunning = isEngineRunning,
-    stats = stats,
-    hasActiveEndpoint = hasActiveEndpoint,
-    mountControlEnabled = mountControlEnabled
-) && stats.mountState != MountUiState.PARKED
+): Boolean = stats.mountCanSetZero &&
+        stats.mountState != MountUiState.PARKED &&
+        canModifyConnectedMount(isEngineRunning, stats, hasActiveEndpoint, mountControlEnabled)
 
 /**
  * Telemetry snapshot parsed from the native engine's JSON stats payload.
@@ -204,8 +201,9 @@ data class EngineStats(
     val mountModel: String? = null,
     val mountNotice: String? = null,
     val mountGotoReady: Boolean = false,
-    val mountCanZeroPosition: Boolean = false,
-    val mountCanSearchZero: Boolean = false
+    val mountCanGotoZero: Boolean = false,
+    val mountCanSearchZero: Boolean = false,
+    val mountCanSetZero: Boolean = false
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -282,8 +280,9 @@ data class EngineStats(
             mountNotice = if (obj.isNull("mount_notice")) null
             else obj.optString("mount_notice").takeIf { it.isNotBlank() },
             mountGotoReady = obj.optBoolean("mount_goto_ready", false),
-            mountCanZeroPosition = obj.optBoolean("mount_can_zero_position", false),
-            mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false)
+            mountCanGotoZero = obj.optBoolean("mount_can_goto_zero", false),
+            mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false),
+            mountCanSetZero = obj.optBoolean("mount_can_set_zero", false)
         )
     }
 }

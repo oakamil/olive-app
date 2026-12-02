@@ -586,10 +586,11 @@ fun MountControlDialog(
                     onCheckedChange = { viewModel.updateMountKeepTargetCentered(it) }
                 )
 
-                if (stats.mountCanZeroPosition || stats.mountCanSearchZero) {
+                if (stats.mountCanGotoZero || stats.mountCanSearchZero || stats.mountCanSetZero) {
                     ZeroPositionSection(
                         showSearchZero = stats.mountCanSearchZero,
-                        showZeroActions = stats.mountCanZeroPosition,
+                        showGotoZero = stats.mountCanGotoZero,
+                        showSetZero = stats.mountCanSetZero,
                         canSearchZero = viewModel.canSearchZeroNow,
                         canGotoZero = viewModel.canGotoZeroNow,
                         canSetZero = canSetZero,
@@ -1025,7 +1026,8 @@ private fun MountDialogOutlinedButton(
 @Composable
 private fun ZeroPositionSection(
     showSearchZero: Boolean,
-    showZeroActions: Boolean,
+    showGotoZero: Boolean,
+    showSetZero: Boolean,
     canSearchZero: Boolean,
     canGotoZero: Boolean,
     canSetZero: Boolean,
@@ -1034,6 +1036,11 @@ private fun ZeroPositionSection(
     onSetZero: () -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
+    val subtitleRes = when {
+        showSearchZero -> Res.string.label_zero_position_desc_search
+        showSetZero -> Res.string.label_zero_position_desc_set
+        else -> Res.string.label_zero_position_desc_goto_only
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1047,7 +1054,7 @@ private fun ZeroPositionSection(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = stringResource(Res.string.label_zero_position_desc),
+                text = stringResource(subtitleRes),
                 style = MaterialTheme.typography.bodySmall,
                 color = extColors.secondaryText
             )
@@ -1059,17 +1066,19 @@ private fun ZeroPositionSection(
                 onClick = onSearchZero
             )
         }
-        if (showZeroActions) {
+        if (showGotoZero) {
             MountDialogOutlinedButton(
                 text = stringResource(Res.string.btn_goto_zero_position),
                 enabled = canGotoZero,
                 onClick = onGotoZero
             )
+        }
+        if (showSetZero) {
             MountDialogOutlinedButton(
                 text = stringResource(Res.string.btn_set_zero_position),
                 enabled = canSetZero,
                 onClick = onSetZero,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = if (showGotoZero || showSearchZero) Modifier.padding(top = 4.dp) else Modifier
             )
         }
     }

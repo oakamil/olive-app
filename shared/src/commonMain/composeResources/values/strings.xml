@@ -505,7 +505,9 @@
     <string name="label_keep_target_centered">Keep Target Centered</string>
     <string name="label_keep_target_centered_desc">Automatically re-center the GoTo target if it drifts while tracking.</string>
     <string name="label_zero_position">Zero Position</string>
-    <string name="label_zero_position_desc">Return to zero, search using mount sensors, or save the current orientation as zero.</string>
+    <string name="label_zero_position_desc_goto_only">Slew the mount back to its Zero Position.</string>
+    <string name="label_zero_position_desc_search">Find mechanical Zero Position using mount sensors or return to zero.</string>
+    <string name="label_zero_position_desc_set">Return to zero or save the current orientation as Zero Position.</string>
     <string name="btn_search_zero_position">Search Zero Position</string>
     <string name="btn_goto_zero_position">Go to Zero Position</string>
     <string name="btn_set_zero_position">Set Current Position as Zero</string>

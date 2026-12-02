@@ -8,7 +8,8 @@ REPO_ROOT="${CI_PRIMARY_REPOSITORY_PATH:-$(cd "$(dirname "$0")/../.." && pwd)}"
 PARENT_DIR="$(cd "$REPO_ROOT/.." && pwd)"
 
 if [ ! -d "$PARENT_DIR/olive-engine" ]; then
-    git clone --depth 1 https://github.com/oakamil/olive-engine.git "$PARENT_DIR/olive-engine"
+    # TODO: Revert after merging into main
+    git clone --depth 1 --branch goto https://github.com/oakamil/olive-engine.git "$PARENT_DIR/olive-engine"
 fi
 
 if [ ! -d "$PARENT_DIR/olive-solve" ]; then
