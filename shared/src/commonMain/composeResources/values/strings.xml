@@ -40,6 +40,7 @@
     <string name="hint_tap_image_to_align">Tap on the image to align</string>
     <string name="hint_confirm_align">Tap Align to confirm</string>
     <string name="status_imu">IMU</string>
+    <string name="status_mount">Mount</string>
 
     <!-- Buttons -->
     <string name="btn_camera_mode">Camera Mode</string>
@@ -276,6 +277,7 @@
     <string name="label_low_power_timeout">Low-Power Timeout</string>
     <string name="cd_next">Next</string>
     <string name="cd_imu_estimate">IMU Estimate</string>
+    <string name="cd_mount_estimate">Mount Estimate</string>
     <string name="cd_plate_solving">Plate Solving</string>
 
     <!-- Location Section -->

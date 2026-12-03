@@ -1843,10 +1843,12 @@ fun SkyMapView(
                         ) {
                             val currentStats = viewModel.engineStats
                             val isGoodSolve = currentStats.hasValidSolve
-                            val statusIcon =
-                                if (currentStats.isCalibrating) Icons.Outlined.Loop
-                                else if (isGoodSolve) Icons.Outlined.Check
-                                else Icons.Outlined.ErrorOutline
+                            val statusIcon = when {
+                                currentStats.isCalibrating -> Icons.Outlined.Loop
+                                isGoodSolve -> Icons.Outlined.Check
+                                currentStats.isImuEstimate -> currentStats.estimateIcon
+                                else -> Icons.Outlined.ErrorOutline
+                            }
                             Icon(
                                 imageVector = statusIcon,
                                 contentDescription = stringResource(Res.string.cd_solve_status),

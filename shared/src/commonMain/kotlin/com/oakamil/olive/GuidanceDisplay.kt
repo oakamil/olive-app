@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -391,7 +390,7 @@ fun GuidanceDisplay(
             }
         }
 
-        if (isImuEnabled && (stats.ra != null || stats.isImuEstimate)) {
+        if ((stats.mountState.isEnabled || isImuEnabled) && (stats.ra != null || stats.isImuEstimate)) {
             val colors = MaterialTheme.colorScheme
             Box(
                 modifier = Modifier
@@ -399,21 +398,21 @@ fun GuidanceDisplay(
                     .padding(top = 2.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
-                if (stats.isImuEstimate) {
-                    Icon(
-                        imageVector = Icons.Outlined.Sensors,
-                        contentDescription = stringResource(Res.string.cd_imu_estimate),
-                        tint = colors.secondary,
-                        modifier = Modifier.size(12.dp)
-                    )
+                val (badgeIcon, badgeDesc) = if (stats.isImuEstimate) {
+                    stats.estimateIcon to if (stats.mountState.isEnabled) {
+                        Res.string.cd_mount_estimate
+                    } else {
+                        Res.string.cd_imu_estimate
+                    }
                 } else {
-                    Icon(
-                        imageVector = Icons.Outlined.PhotoCamera,
-                        contentDescription = stringResource(Res.string.cd_plate_solving),
-                        tint = colors.secondary,
-                        modifier = Modifier.size(12.dp)
-                    )
+                    Icons.Outlined.PhotoCamera to Res.string.cd_plate_solving
                 }
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = stringResource(badgeDesc),
+                    tint = colors.secondary,
+                    modifier = Modifier.size(12.dp)
+                )
             }
         }
     }

@@ -46,6 +46,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.SettingsInputAntenna
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -103,6 +105,9 @@ import kotlin.math.roundToInt
 
 /** Callback invoked on pointer activity inside modal dialogs to reset `MainScreen`'s low-power idle timer. */
 val LocalOnUserInteraction = compositionLocalOf { {} }
+
+val EngineStats.estimateIcon: ImageVector
+    get() = if (mountState.isEnabled) Icons.Outlined.SettingsInputAntenna else Icons.Outlined.Sensors
 
 fun Modifier.notifyUserInteraction(onUserInteraction: () -> Unit): Modifier =
     pointerInput(onUserInteraction) {
