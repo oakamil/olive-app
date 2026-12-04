@@ -77,7 +77,7 @@ import kotlinx.datetime.toLocalDateTime
  *   recomposition per touch), updated via `PointerEventPass.Initial` and [LocalOnUserInteraction]
  *   across modal dialog windows. Entering low-power mode dismisses open dialogs and caps refresh
  *   rate to 30 Hz.
- * - [ActionButtons] blocks sibling pointer hit-testing to the sky map behind it without consuming
+ * - `ActionButtons` blocks sibling pointer hit-testing to the sky map behind it without consuming
  *   child pointer events, so button taps and landscape rail scrolling tolerate finger movement.
  */
 @Composable

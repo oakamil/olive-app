@@ -284,6 +284,24 @@ class CatalogDatabaseHelper(
         return true
     }
 
+    override fun getDistinctCommonNames(): List<String> {
+        val names = mutableListOf<String>()
+        synchronized(dbLock) {
+            openDatabaseLocked()
+            val database = db ?: return emptyList()
+            try {
+                database.rawQuery(CatalogDatabase.DISTINCT_COMMON_NAMES_SQL, null).use { c ->
+                    while (c.moveToNext()) {
+                        c.getString(0)?.takeIf { it.isNotEmpty() }?.let { names.add(it) }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error fetching distinct common names", e)
+            }
+        }
+        return names
+    }
+
     override fun searchObjects(
         searchQuery: String,
         catalogFilter: String?,
@@ -300,7 +318,8 @@ class CatalogDatabaseHelper(
         maxDistanceDegrees: Double?,
         limit: Int,
         offset: Int,
-        currentTimeMs: Long
+        currentTimeMs: Long,
+        extraTerms: List<String>
     ): List<CatalogObject> {
         val (sql, args) = CatalogDatabase.buildSearchQuerySql(
             searchQuery = searchQuery,
@@ -319,6 +338,7 @@ class CatalogDatabaseHelper(
             limit = limit,
             offset = offset,
             currentTimeMs = currentTimeMs,
+            extraTerms = extraTerms,
         )
 
         return try {

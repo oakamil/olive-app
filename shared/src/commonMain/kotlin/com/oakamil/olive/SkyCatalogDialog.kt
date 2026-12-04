@@ -57,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -96,14 +95,10 @@ fun SkyCatalogDialog(
     onCenter: (Double, Double) -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
-    val focusManager = LocalFocusManager.current
     var showKeyboard by remember { mutableStateOf(false) }
     var searchQuery by viewModel::catalogSearchQuery
     var queryValue by rememberSyncedTextFieldValue(searchQuery)
-    val hideKeyboard = {
-        showKeyboard = false
-        focusManager.clearFocus()
-    }
+    val hideKeyboard = { showKeyboard = false }
     var selectedCategory by viewModel::catalogSelectedCategory
     var sortBy by viewModel::catalogSortBy
     var magLimit by viewModel::catalogMagLimit
@@ -119,6 +114,24 @@ fun SkyCatalogDialog(
     var searchResults by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
     var selectedCatalogObj by remember { mutableStateOf<CatalogObject?>(null) }
     var showGotoRaDecPopup by remember { mutableStateOf(false) }
+    val voiceController = rememberVoiceDictationController()
+    val toggleVoiceSearch = rememberSearchVoiceToggle(
+        voiceController = voiceController,
+        onHideKeyboard = hideKeyboard,
+        biasPhrasesProvider = {
+            VoiceSearchNormalizer.buildCatalogBiasPhrases(
+                objects = if (searchQuery.isBlank()) searchResults else emptyList()
+            )
+        },
+        onQueryReplaced = { updated ->
+            queryValue = updated
+            searchQuery = updated.text
+        }
+    )
+
+    LaunchedEffect(selectedCategory, selectedCatalogObj, showGotoRaDecPopup, showSettingsMenu) {
+        voiceController.stopListening()
+    }
 
 
     val categoryToShortCode = mapOf(
@@ -191,6 +204,8 @@ fun SkyCatalogDialog(
         withContext(Dispatchers.IO) {
             val timeMs = viewModel.effectiveSkyTimeMs()
             val isAllTypes = activeTypeFilters.size >= catalogTypeOptions.size
+            val extraTerms = viewModel.expandCatalogSearchTerms(query)
+            val extraTermStrings = extraTerms.map { it.term }
 
             val sqlResults =
                 if (category == "Solar System" || category == "Asteroids" || category == "Comets") {
@@ -214,9 +229,14 @@ fun SkyCatalogDialog(
                         targetDec = currentDec,
                         limit = CATALOG_PAGE_SIZE,
                         offset = offset,
-                        currentTimeMs = timeMs
+                        currentTimeMs = timeMs,
+                        extraTerms = extraTermStrings
                     )
                 }
+
+            val rankByRelevance = offset == 0 &&
+                    sqlResults.size < CATALOG_PAGE_SIZE &&
+                    VoiceSearchNormalizer.shouldRankByRelevance(query, extraTerms)
 
             if (offset == 0 && (category == "Solar System" || category == "Asteroids" || category == "Comets" || category == "All Objects" || category == "Nearest Objects")) {
                 val checkVisibility =
@@ -227,141 +247,99 @@ fun SkyCatalogDialog(
                     null
                 }
 
-                val allPlanets =
+                fun filterDynamicObjects(
+                    items: List<CatalogObject>,
+                    defaultType: String
+                ): List<CatalogObject> = items.filter { p ->
+                    if (horizontalFrame != null && !horizontalFrame.isAboveHorizon(p.ra, p.dec)) {
+                        return@filter false
+                    }
+                    if (!isAllTypes && defaultType !in activeTypeFilters && p.objectType !in activeTypeFilters) {
+                        return@filter false
+                    }
+                    if (query.isNotBlank() && VoiceSearchNormalizer.relevanceTier(
+                            p,
+                            query,
+                            extraTerms
+                        ) >= 3
+                    ) {
+                        return@filter false
+                    }
+                    if (limitMag != null && (p.magnitude == null || p.magnitude > limitMag)) {
+                        return@filter false
+                    }
+                    if (category == "Nearest Objects" && currentRa != null && currentDec != null &&
+                        AstrometryUtils.angularDistance(currentRa, currentDec, p.ra, p.dec) > 10.0
+                    ) {
+                        return@filter false
+                    }
+                    true
+                }
+
+                val filteredPlanets =
                     if (category == "Solar System" || category == "All Objects" || category == "Nearest Objects") {
-                        viewModel.getPlanets(lat, lon, timeMs)
+                        filterDynamicObjects(viewModel.getPlanets(lat, lon, timeMs), "Planet")
                     } else emptyList()
-                val filteredPlanets = allPlanets.filter { p ->
-                    var passes = true
-                    if (horizontalFrame != null && !horizontalFrame.isAboveHorizon(p.ra, p.dec)) {
-                        passes = false
-                    }
-                    if (!isAllTypes && "Planet" !in activeTypeFilters && p.objectType !in activeTypeFilters) {
-                        passes = false
-                    }
-                    if (query.isNotBlank() && !p.displayName.contains(query, ignoreCase = true)) {
-                        passes = false
-                    }
-                    if (limitMag != null && (p.magnitude == null || p.magnitude > limitMag)) {
-                        passes = false
-                    }
-                    if (category == "Nearest Objects" && currentRa != null && currentDec != null) {
-                        if (AstrometryUtils.angularDistance(
-                                currentRa,
-                                currentDec,
-                                p.ra,
-                                p.dec
-                            ) > 10.0
-                        ) {
-                            passes = false
-                        }
-                    }
-                    passes
-                }
 
-                val allAsteroids =
+                val filteredAsteroids =
                     if (category == "Asteroids" || category == "All Objects" || category == "Nearest Objects") {
-                        viewModel.getAsteroids(lat, lon, timeMs)
+                        filterDynamicObjects(viewModel.getAsteroids(lat, lon, timeMs), "Asteroid")
                     } else emptyList()
-                val filteredAsteroids = allAsteroids.filter { p ->
-                    var passes = true
-                    if (horizontalFrame != null && !horizontalFrame.isAboveHorizon(p.ra, p.dec)) {
-                        passes = false
-                    }
-                    if (!isAllTypes && "Asteroid" !in activeTypeFilters && p.objectType !in activeTypeFilters) {
-                        passes = false
-                    }
-                    if (query.isNotBlank() && !p.displayName.contains(query, ignoreCase = true)) {
-                        passes = false
-                    }
-                    if (limitMag != null && (p.magnitude == null || p.magnitude > limitMag)) {
-                        passes = false
-                    }
-                    if (category == "Nearest Objects" && currentRa != null && currentDec != null) {
-                        if (AstrometryUtils.angularDistance(
-                                currentRa,
-                                currentDec,
-                                p.ra,
-                                p.dec
-                            ) > 10.0
-                        ) {
-                            passes = false
-                        }
-                    }
-                    passes
-                }
 
-                val allComets =
+                val filteredComets =
                     if (category == "Comets" || category == "All Objects" || category == "Nearest Objects") {
-                        viewModel.getComets(lat, lon, timeMs)
+                        filterDynamicObjects(viewModel.getComets(lat, lon, timeMs), "Comet")
                     } else emptyList()
-                val filteredComets = allComets.filter { p ->
-                    var passes = true
-                    if (horizontalFrame != null && !horizontalFrame.isAboveHorizon(p.ra, p.dec)) {
-                        passes = false
-                    }
-                    if (!isAllTypes && "Comet" !in activeTypeFilters && p.objectType !in activeTypeFilters) {
-                        passes = false
-                    }
-                    if (query.isNotBlank() && !p.displayName.contains(query, ignoreCase = true)) {
-                        passes = false
-                    }
-                    if (limitMag != null && (p.magnitude == null || p.magnitude > limitMag)) {
-                        passes = false
-                    }
-                    if (category == "Nearest Objects" && currentRa != null && currentDec != null) {
-                        if (AstrometryUtils.angularDistance(
-                                currentRa,
-                                currentDec,
-                                p.ra,
-                                p.dec
-                            ) > 10.0
-                        ) {
-                            passes = false
-                        }
-                    }
-                    passes
-                }
 
                 val combinedList =
                     (filteredPlanets + filteredAsteroids + filteredComets + sqlResults).toMutableList()
-                when (sort) {
-                    "distance" -> {
-                        if (currentRa != null && currentDec != null) {
-                            combinedList.sortBy {
-                                AstrometryUtils.angularDistance(
-                                    currentRa,
-                                    currentDec,
-                                    it.ra,
-                                    it.dec
-                                )
-                            }
+                val baseComparator: Comparator<CatalogObject>? = when (sort) {
+                    "distance" -> if (currentRa != null && currentDec != null) {
+                        compareBy {
+                            AstrometryUtils.angularDistance(currentRa, currentDec, it.ra, it.dec)
                         }
+                    } else {
+                        null
                     }
 
-                    "name" -> {
-                        combinedList.sortWith(compareBy<CatalogObject> { it.commonName.isNullOrEmpty() }.thenBy { it.commonName }
-                            .thenBy { it.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE })
-                    }
+                    "name" -> compareBy<CatalogObject> { it.commonName.isNullOrEmpty() }
+                        .thenBy { it.commonName }
+                        .thenBy { it.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
 
-                    "catalog ID" -> {
-                        combinedList.sortWith(compareBy<CatalogObject> {
-                            getCatalogPriority(
-                                it
-                            )
-                        }
-                            .thenBy { if (it.objectType == "Planet" || it.objectType == "Moon") it.id else 0 }
-                            .thenBy { it.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
-                            .thenBy { it.catalogEntry })
-                    }
+                    "catalog ID" -> compareBy<CatalogObject> { getCatalogPriority(it) }
+                        .thenBy { if (it.objectType == "Planet" || it.objectType == "Moon") it.id else 0 }
+                        .thenBy { it.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
+                        .thenBy { it.catalogEntry }
 
-                    "brightness" -> {
-                        combinedList.sortWith(compareBy<CatalogObject> { it.magnitude == null }.thenBy { it.magnitude })
-                    }
+                    "brightness" -> compareBy<CatalogObject> { it.magnitude == null }
+                        .thenBy { it.magnitude }
+
+                    else -> null
+                }
+                val effectiveComparator = when {
+                    rankByRelevance && baseComparator != null ->
+                        compareBy<CatalogObject> {
+                            VoiceSearchNormalizer.relevanceTier(it, query, extraTerms)
+                        }.then(baseComparator)
+
+                    rankByRelevance ->
+                        compareBy { VoiceSearchNormalizer.relevanceTier(it, query, extraTerms) }
+
+                    else -> baseComparator
+                }
+                if (effectiveComparator != null) {
+                    combinedList.sortWith(effectiveComparator)
                 }
                 CatalogPageResult(items = combinedList, sqlCount = sqlResults.size)
             } else {
-                CatalogPageResult(items = sqlResults, sqlCount = sqlResults.size)
+                val rankedSql = if (rankByRelevance) {
+                    sqlResults.sortedBy {
+                        VoiceSearchNormalizer.relevanceTier(it, query, extraTerms)
+                    }
+                } else {
+                    sqlResults
+                }
+                CatalogPageResult(items = rankedSql, sqlCount = sqlResults.size)
             }
         }
     }
@@ -617,7 +595,9 @@ fun SkyCatalogDialog(
                         },
                         placeholder = stringResource(Res.string.placeholder_search),
                         onFocus = { showKeyboard = true },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        voiceController = voiceController,
+                        onVoiceToggle = toggleVoiceSearch
                     )
 
                     if (viewModel.isEngineRunning) {
@@ -839,6 +819,8 @@ fun SkyCatalogDialog(
             Text(desc)
         }
     }
+
+    VoicePermissionDeniedDialog(voiceController)
 
     val currentCatalogObj = selectedCatalogObj
     if (currentCatalogObj != null) {

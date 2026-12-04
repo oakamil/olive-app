@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,8 @@ import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -211,36 +214,127 @@ fun rememberSyncedTextFieldValue(text: String): MutableState<TextFieldValue> {
 }
 
 @Composable
+fun rememberSearchVoiceToggle(
+    voiceController: VoiceDictationController,
+    onHideKeyboard: () -> Unit,
+    biasPhrasesProvider: () -> List<String>,
+    onQueryReplaced: (TextFieldValue) -> Unit
+): () -> Unit {
+    val currentHideKeyboard by rememberUpdatedState(onHideKeyboard)
+    val currentBiasProvider by rememberUpdatedState(biasPhrasesProvider)
+    val currentOnQueryReplaced by rememberUpdatedState(onQueryReplaced)
+    return remember(voiceController) {
+        {
+            if (voiceController.isListening) {
+                voiceController.toggleListening { _, _ -> }
+            } else {
+                currentHideKeyboard()
+                val options = VoiceDictationOptions(
+                    mode = VoiceDictationMode.SEARCH,
+                    biasPhrases = currentBiasProvider()
+                )
+                voiceController.toggleListening(options = options) { sessionText, isFinal ->
+                    val normalized = VoiceSearchNormalizer.normalizeSpokenSearchQuery(
+                        raw = sessionText,
+                        isFinal = isFinal
+                    )
+                    if (normalized.isNotEmpty()) {
+                        currentOnQueryReplaced(
+                            TextFieldValue(normalized, TextRange(normalized.length))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun NightVisionSearchBar(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     placeholder: String,
     onFocus: () -> Unit,
     modifier: Modifier = Modifier,
-    autoFocus: Boolean = false
+    autoFocus: Boolean = false,
+    voiceController: VoiceDictationController? = null,
+    onVoiceToggle: (() -> Unit)? = null
 ) {
+    val focusManager = LocalFocusManager.current
     val focusRequester = rememberAutoFocusRequester(enabled = autoFocus)
+    val interactionSource = remember { MutableInteractionSource() }
+    val currentOnFocus by rememberUpdatedState(onFocus)
+    val showVoice = voiceController?.isSupported == true && onVoiceToggle != null
+    val isListening = voiceController?.isListening == true
+    val showClear = value.text.isNotEmpty()
+    LaunchedEffect(isListening) {
+        if (isListening) {
+            focusManager.clearFocus()
+        }
+    }
+    LaunchedEffect(interactionSource) {
+        interactionSource.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release && voiceController?.isListening != true) {
+                currentOnFocus()
+            }
+        }
+    }
     DisableSystemKeyboard(disable = true) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
+            interactionSource = interactionSource,
             modifier = modifier
                 .focusRequester(focusRequester)
                 .onFocusChanged { state ->
                     if (state.isFocused) {
+                        voiceController?.stopListening()
                         onFocus()
                     }
                 },
-            placeholder = { Text(placeholder) },
+            placeholder = {
+                Text(if (isListening) stringResource(Res.string.status_listening) else placeholder)
+            },
             leadingIcon = { Icon(Default.Search, contentDescription = null) },
-            trailingIcon = if (value.text.isNotEmpty()) {
+            trailingIcon = if (showVoice || showClear) {
                 {
-                    IconButton(onClick = { onValueChange(TextFieldValue("")) }) {
-                        Icon(
-                            Default.Close,
-                            contentDescription = stringResource(Res.string.cd_clear_search),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        if (showVoice) {
+                            IconButton(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onVoiceToggle()
+                                },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isListening) Outlined.MicOff else Outlined.Mic,
+                                    contentDescription = stringResource(
+                                        if (isListening) Res.string.cd_stop_voice_input
+                                        else Res.string.cd_voice_input
+                                    ),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (showClear) {
+                            IconButton(
+                                onClick = {
+                                    voiceController?.stopListening()
+                                    onValueChange(TextFieldValue(""))
+                                },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    Default.Close,
+                                    contentDescription = stringResource(Res.string.cd_clear_search),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -263,6 +357,12 @@ fun ColumnScope.NightVisionKeyboardSplitLayout(
     content: @Composable (Modifier) -> Unit,
     keyboard: @Composable (isLandscape: Boolean, Modifier) -> Unit
 ) {
+    val dialogFocusManager = LocalFocusManager.current
+    LaunchedEffect(showKeyboard) {
+        if (!showKeyboard) {
+            dialogFocusManager.clearFocus()
+        }
+    }
     val isLandscape = isLandscapeWindowLayout()
     val currentContent by rememberUpdatedState(content)
     val currentKeyboard by rememberUpdatedState(keyboard)
@@ -325,6 +425,12 @@ fun NightVisionKeyboardDialogLayout(
     cardContent: @Composable (Modifier) -> Unit,
     keyboardPanel: @Composable (isLandscape: Boolean, Modifier) -> Unit
 ) {
+    val dialogFocusManager = LocalFocusManager.current
+    LaunchedEffect(showKeyboard) {
+        if (!showKeyboard) {
+            dialogFocusManager.clearFocus()
+        }
+    }
     val isLandscape = isLandscapeWindowLayout()
     val onUserInteraction = LocalOnUserInteraction.current
     val currentOnScrimClick by rememberUpdatedState(onScrimClick)

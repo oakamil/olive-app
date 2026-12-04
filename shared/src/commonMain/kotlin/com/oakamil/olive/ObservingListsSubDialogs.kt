@@ -54,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -79,7 +78,6 @@ fun ListNameDialog(
     onConfirm: (String) -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
-    val focusManager = LocalFocusManager.current
     val voiceController = rememberVoiceDictationController()
 
     var nameValue by remember(initialName) {
@@ -87,10 +85,7 @@ fun ListNameDialog(
     }
     var speechBaseText by remember { mutableStateOf("") }
     var showKeyboard by remember { mutableStateOf(true) }
-    val hideKeyboard = {
-        showKeyboard = false
-        focusManager.clearFocus()
-    }
+    val hideKeyboard = { showKeyboard = false }
     val handleDismissOrHideKeyboard = {
         voiceController.stopListening()
         if (showKeyboard) {
@@ -371,16 +366,12 @@ internal fun AddObjectsToListDialog(
     onDismiss: () -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
-    val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
     var queryValue by remember { mutableStateOf(TextFieldValue("")) }
     val searchQuery = queryValue.text
     var showKeyboard by remember { mutableStateOf(true) }
-    val hideKeyboard = {
-        showKeyboard = false
-        focusManager.clearFocus()
-    }
+    val hideKeyboard = { showKeyboard = false }
     var pendingOverrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     LaunchedEffect(existingKeys) {
         if (pendingOverrides.isNotEmpty()) {
@@ -392,6 +383,23 @@ internal fun AddObjectsToListDialog(
     var results by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var previewObj by remember { mutableStateOf<CatalogObject?>(null) }
+    val voiceController = rememberVoiceDictationController()
+    val toggleVoiceSearch = rememberSearchVoiceToggle(
+        voiceController = voiceController,
+        onHideKeyboard = hideKeyboard,
+        biasPhrasesProvider = {
+            VoiceSearchNormalizer.buildCatalogBiasPhrases(
+                objects = if (searchQuery.isBlank()) results else emptyList()
+            )
+        },
+        onQueryReplaced = { queryValue = it }
+    )
+
+    LaunchedEffect(previewObj) {
+        if (previewObj != null) {
+            voiceController.stopListening()
+        }
+    }
 
     LaunchedEffect(searchQuery, viewModel.cometsRefreshVersion, viewModel.simulatedTimeMs) {
         isLoading = true
@@ -400,6 +408,7 @@ internal fun AddObjectsToListDialog(
         val lon = viewModel.currentLon
         val timeMs = viewModel.effectiveSkyTimeMs()
         results = withContext(Dispatchers.IO) {
+            val extraTerms = viewModel.expandCatalogSearchTerms(query)
             val dynamicMatches = buildList {
                 val allDynamic =
                     viewModel.getPlanets(lat, lon, timeMs) +
@@ -407,8 +416,7 @@ internal fun AddObjectsToListDialog(
                             viewModel.getComets(lat, lon, timeMs)
                 for (obj in allDynamic) {
                     if (query.isEmpty() ||
-                        obj.displayName.contains(query, ignoreCase = true) ||
-                        obj.designation.contains(query, ignoreCase = true)
+                        VoiceSearchNormalizer.relevanceTier(obj, query, extraTerms) < 3
                     ) {
                         add(obj)
                     }
@@ -421,10 +429,15 @@ internal fun AddObjectsToListDialog(
                 visibilityFilter = "All Objects",
                 limit = 200,
                 offset = 0,
-                currentTimeMs = timeMs
+                currentTimeMs = timeMs,
+                extraTerms = extraTerms.map { it.term }
             )
             if (query.isEmpty()) {
-                (dynamicMatches.take(12) + sqlMatches)
+                dynamicMatches.take(12) + sqlMatches
+            } else if (VoiceSearchNormalizer.shouldRankByRelevance(query, extraTerms)) {
+                (dynamicMatches + sqlMatches).sortedBy {
+                    VoiceSearchNormalizer.relevanceTier(it, query, extraTerms)
+                }
             } else {
                 dynamicMatches + sqlMatches
             }
@@ -484,7 +497,9 @@ internal fun AddObjectsToListDialog(
                 autoFocus = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp)
+                    .padding(8.dp),
+                voiceController = voiceController,
+                onVoiceToggle = toggleVoiceSearch
             )
 
             val resultsContent: @Composable (Modifier) -> Unit = { contentModifier ->
@@ -627,6 +642,8 @@ internal fun AddObjectsToListDialog(
         }
     }
 
+    VoicePermissionDeniedDialog(voiceController)
+
     val preview = previewObj
     if (preview != null) {
         val timeMs = remember(preview, viewModel.simulatedTimeMs) { viewModel.effectiveSkyTimeMs() }
@@ -643,12 +660,10 @@ internal fun AddObjectsToListDialog(
             viewModel = viewModel,
             timeMs = timeMs,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 previewObj = null
             },
             altAz = altAz,
             onCloseToMap = {
-                @Suppress("AssignedValueIsNeverRead")
                 previewObj = null
                 onDismiss()
             }

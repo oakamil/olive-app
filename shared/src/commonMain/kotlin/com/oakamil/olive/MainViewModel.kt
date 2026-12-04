@@ -811,6 +811,21 @@ open class MainViewModel(
 
     var catalogSearchQuery by mutableStateOf("")
 
+    private val fuzzyVocabularyMutex = Mutex()
+
+    @Volatile
+    private var cachedCatalogFuzzyVocabulary: FuzzySearchVocabulary? = null
+
+    suspend fun expandCatalogSearchTerms(query: String): List<ScoredSearchTerm> {
+        if (VoiceSearchNormalizer.compactAlpha(query).length < 3) return emptyList()
+        val vocab = cachedCatalogFuzzyVocabulary ?: fuzzyVocabularyMutex.withLock {
+            cachedCatalogFuzzyVocabulary ?: withContext(Dispatchers.IO) {
+                FuzzySearchVocabulary.fromCommonNames(catalogDb.getDistinctCommonNames())
+            }.also { cachedCatalogFuzzyVocabulary = it }
+        }
+        return VoiceSearchNormalizer.expandSearchTerms(query, vocab)
+    }
+
     private val _catalogSelectedCategory = mutableStateOf(settingsManager.catalogSelectedCategory)
     var catalogSelectedCategory: String
         get() = _catalogSelectedCategory.value

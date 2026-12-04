@@ -5,12 +5,30 @@ package com.oakamil.olive
 
 import androidx.compose.runtime.Composable
 
+enum class VoiceDictationMode {
+    FREE_FORM,
+    SEARCH
+}
+
+data class VoiceDictationOptions(
+    val mode: VoiceDictationMode = VoiceDictationMode.FREE_FORM,
+    val biasPhrases: List<String> = emptyList()
+) {
+    companion object {
+        const val MAX_BIAS_PHRASES = 90
+    }
+}
+
 interface VoiceDictationController {
     val isSupported: Boolean
     val isListening: Boolean
     val permissionDeniedPermanently: Boolean
 
-    fun toggleListening(onTranscriptUpdate: (sessionText: String, isFinal: Boolean) -> Unit)
+    fun toggleListening(
+        options: VoiceDictationOptions = VoiceDictationOptions(),
+        onTranscriptUpdate: (sessionText: String, isFinal: Boolean) -> Unit
+    )
+
     fun stopListening()
     fun dismissPermissionDenied()
     fun openAppSettings()
