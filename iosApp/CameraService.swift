@@ -502,6 +502,7 @@ public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBuffer
             } else if device.isExposureModeSupported(.custom) {
                 // Class B (SmartSens SC2210): Fixed-Iris Shutter Priority + Max ISO
                 device.setExposureModeCustom(duration: clampedDuration, iso: device.activeFormat.maxISO, completionHandler: nil)
+                self.appliedIso = device.activeFormat.maxISO
                 self.isAutoExposure = false
                 olive_ios_set_camera_is_ae(false)
             } else if device.isExposureModeSupported(.autoExpose) {
@@ -564,6 +565,8 @@ public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBuffer
     private func handleHardwareControlRequest(exposureUs: Int32, gain: Float, focus: Float, zoom: Float) {
         cameraControlQueue.async { [weak self] in
             guard let self = self, let device = self.currentCameraDevice else { return }
+            // External UVC cameras own their AE/fixed-shutter config and do not use internal focus/zoom defaults.
+            guard !isExternalCameraDevice(device) else { return }
 
             do {
                 try device.lockForConfiguration()
@@ -578,7 +581,7 @@ public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBuffer
                     }
                 }
 
-                // 2. Clamped Exposure & ISO (skip when external hardware AEC owns exposure)
+                // 2. Clamped Exposure & ISO
                 if !self.isAutoExposure && (exposureUs > 0 || gain > 0) && device.isExposureModeSupported(.custom) {
                     let newExp = exposureUs > 0 ? exposureUs : (self.appliedExposureUs > 0 ? self.appliedExposureUs : 250_000)
                     let newIso = gain > 0 ? gain : (self.appliedIso > 0.0 ? self.appliedIso : 100.0)
@@ -971,7 +974,8 @@ public func olive_ios_start_hardware_capture(
     height: Int32,
     fps: Int32,
     format: UnsafePointer<CChar>?,
-    initialZoom: Float
+    initialZoom: Float,
+    enableMotion: Bool
 ) -> Bool {
     let idStr = cameraId != nil ? String(cString: cameraId!) : "0"
     let formatStr = format != nil ? String(cString: format!) : nil
@@ -1001,7 +1005,7 @@ public func olive_ios_start_hardware_capture(
         return false
     }
 
-    if resultBox.succeeded {
+    if resultBox.succeeded && enableMotion {
         MotionService.shared.startMotionUpdates()
     }
     return resultBox.succeeded

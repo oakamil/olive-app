@@ -200,6 +200,8 @@ pub extern "C" fn olive_ios_start_engine(
             height,
             if is_external { None } else { fov },
             if is_external { 1.0 } else { initial_zoom },
+            auto_mode,
+            is_external,
         );
         apple_camera::set_active_apple_camera(Some(cam.clone()));
         cam

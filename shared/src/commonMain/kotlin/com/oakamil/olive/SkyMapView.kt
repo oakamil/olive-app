@@ -1186,7 +1186,6 @@ fun SkyMapView(
             var boxPath: Path? = null
             var matrix: Matrix? = null
             var camBoxRect: Rect? = null
-            var alignPt: Offset? = null
 
             if (viewModel.isEngineRunning && camCenterRa != null && camCenterDec != null) {
                 val corners = SkyMapProjection.computeCameraFovCorners(
@@ -1266,30 +1265,6 @@ fun SkyMapView(
                 }
             }
 
-            // Compute alignment reticle point and register in decrowding list
-            if (boxPath != null) {
-                alignPt = if (matrix != null && cameraFrame != null) {
-                    val rawTargetPxX = (stats.targetPixelX ?: (cameraFrame.width / 2.0)).toFloat()
-                    val rawTargetPxY = (stats.targetPixelY ?: (cameraFrame.height / 2.0)).toFloat()
-                    matrix.map(Offset(rawTargetPxX, rawTargetPxY))
-                } else if (camRa != null && camDec != null) {
-                    val pt = projection.toScreenRaDecOffset(camRa, camDec, currentFrame)
-                    if (pt.isSpecified) pt else null
-                } else null
-
-                if (alignPt != null) {
-                    val s = iconSize / 2f
-                    placedReticleRects.add(
-                        Rect(
-                            alignPt.x - s,
-                            alignPt.y - s,
-                            alignPt.x + s,
-                            alignPt.y + s
-                        )
-                    )
-                }
-            }
-
             // 7. Stars & Catalog Objects Rendering (gated so stationary redraws reuse screen layout)
             val maxMag = (effectiveMagLimit + 0.5).coerceAtLeast(6.0)
             val camBoxActive =
@@ -1308,7 +1283,6 @@ fun SkyMapView(
                 visibleStarCandidates,
                 targetRa,
                 targetDec,
-                alignPt,
                 camBoxActive,
                 if (camBoxActive) camCenterRa else null,
                 if (camBoxActive) camCenterDec else null,
@@ -1562,6 +1536,21 @@ fun SkyMapView(
             }
 
             // 8. Telescope Alignment Point Reticle (4-corner bracket, scaled to catalog icons)
+            fun projectCameraBoresight(): Offset? =
+                if (camRa != null && camDec != null) {
+                    projection.toScreenRaDecOffset(camRa, camDec, currentFrame)
+                        .takeIf { it.isSpecified }
+                } else null
+
+            val alignPt: Offset? = if (boxPath != null) {
+                if (matrix != null && cameraFrame != null) {
+                    val rawTargetPxX = (stats.targetPixelX ?: (cameraFrame.width / 2.0)).toFloat()
+                    val rawTargetPxY = (stats.targetPixelY ?: (cameraFrame.height / 2.0)).toFloat()
+                    matrix.map(Offset(rawTargetPxX, rawTargetPxY))
+                } else {
+                    projectCameraBoresight()
+                }
+            } else null
             if (alignPt != null) {
                 val s = iconSize / 2f
                 val arm = s * 0.6f
@@ -1693,10 +1682,7 @@ fun SkyMapView(
                     )
 
                     // Guide line from camera boresight/alignment reticle to target
-                    val guideStart = alignPt ?: if (camRa != null && camDec != null) {
-                        val pt = projection.toScreenRaDecOffset(camRa, camDec, currentFrame)
-                        if (pt.isSpecified) pt else null
-                    } else null
+                    val guideStart = alignPt ?: projectCameraBoresight()
 
                     if (guideStart != null) {
                         drawLine(

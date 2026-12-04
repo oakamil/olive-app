@@ -72,14 +72,15 @@ void olive_ios_unregister_camera_control_callback(void);
 const char *olive_ios_get_available_cameras(void);
 const char *olive_ios_get_external_camera_formats(void);
 bool olive_ios_has_connected_external_camera(void);
-// Blocks up to 8s awaiting AVFoundation startup, then starts CoreMotion updates on success.
+// Blocks up to 8s awaiting AVFoundation startup, then starts CoreMotion updates if `enable_motion` is true.
 bool olive_ios_start_hardware_capture(
     const char *camera_id,
     int32_t width,
     int32_t height,
     int32_t fps,
     const char *format,
-    float initial_zoom
+    float initial_zoom,
+    bool enable_motion
 );
 void olive_ios_stop_hardware_capture(void);
 
