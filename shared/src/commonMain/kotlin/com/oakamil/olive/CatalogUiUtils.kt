@@ -283,7 +283,7 @@ data class PlacedCatalogItem(
  *
  * Candidates are sorted by target match, [getCatalogPriority], and brightness. Mutates
  * [placedReticles] and [placedLabels] in place so callers can share collision rects across passes
- * (e.g. cardinal/constellation labels and alignment reticles).
+ * (e.g. cardinal/constellation labels and starfield decrowding).
  */
 fun layoutCatalogItems(
     candidates: List<Pair<CatalogObject, Offset>>,

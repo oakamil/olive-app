@@ -1100,12 +1100,12 @@ private fun TuningControls(
     val isDemo = activeCameraSelection == "demo"
     val isAutoMode = viewModel.isAutoEngineSession
     val isNativeMode = viewModel.engineMode == MainViewModel.EngineMode.NATIVE
-    val gainLabel =
-        stringResource(if (isNativeMode) Res.string.label_iso else Res.string.label_gain)
+    val isUvcMode = viewModel.engineMode == MainViewModel.EngineMode.UVC
 
-    val showFocus = !isDemo && viewModel.engineMode != MainViewModel.EngineMode.UVC
+    val showFocus = !isDemo && !isUvcMode
     val showBrightness =
-        !isDemo && viewModel.engineMode == MainViewModel.EngineMode.UVC && viewModel.uvcBrightnessMax > viewModel.uvcBrightnessMin
+        !isDemo && isUvcMode && viewModel.uvcBrightnessMax > viewModel.uvcBrightnessMin
+    val showGain = !isDemo && !(isUvcMode && capabilities.isApple)
 
     val effectiveMaxZoom = if (!isDemo && activeCameraSelection == "internal"
     ) {
@@ -1117,7 +1117,7 @@ private fun TuningControls(
         ) {
             var mZ = 1f
             try {
-                if (viewModel.engineMode == MainViewModel.EngineMode.NATIVE &&
+                if (isNativeMode &&
                     (isAutoMode || settingsManager.sensorMode == "Processed")
                 ) {
                     val jsonArray = JSONArray(viewModel.getAvailableInternalCameras())
@@ -1292,7 +1292,7 @@ private fun TuningControls(
         )
 
         if (!isDemo) {
-            if (viewModel.engineMode != MainViewModel.EngineMode.UVC) {
+            if (!isUvcMode) {
                 TuningControlHeader(
                     text = stringResource(
                         Res.string.format_label_value_string,
@@ -1330,22 +1330,26 @@ private fun TuningControls(
                 )
             }
 
-            val gainMax = viewModel.maxAnalogGain.coerceAtLeast(viewModel.minAnalogGain + 1f)
-            TuningControlHeader(
-                text = stringResource(
-                    Res.string.format_label_value_string,
-                    gainLabel,
-                    viewModel.currentGain.toInt().toString()
-                ),
-                enabled = !isAutoMode,
-                onInfoClick = { onShowInfo(TunerInfoTopic.GAIN) }
-            )
-            TuningSlider(
-                value = viewModel.currentGain,
-                enabled = !isAutoMode,
-                onValueChange = { viewModel.setGain(it) },
-                valueRange = viewModel.minAnalogGain..gainMax
-            )
+            if (showGain) {
+                val gainLabel =
+                    stringResource(if (isNativeMode) Res.string.label_iso else Res.string.label_gain)
+                val gainMax = viewModel.maxAnalogGain.coerceAtLeast(viewModel.minAnalogGain + 1f)
+                TuningControlHeader(
+                    text = stringResource(
+                        Res.string.format_label_value_string,
+                        gainLabel,
+                        viewModel.currentGain.toInt().toString()
+                    ),
+                    enabled = !isAutoMode,
+                    onInfoClick = { onShowInfo(TunerInfoTopic.GAIN) }
+                )
+                TuningSlider(
+                    value = viewModel.currentGain,
+                    enabled = !isAutoMode,
+                    onValueChange = { viewModel.setGain(it) },
+                    valueRange = viewModel.minAnalogGain..gainMax
+                )
+            }
 
             if (showNativeProcessing) {
                 TuningModeSelector(

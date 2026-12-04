@@ -157,7 +157,8 @@ class IosEngineBridge : EngineBridge {
                 selectedHeight.toInt(),
                 30,
                 null,
-                effectiveZoom
+                effectiveZoom,
+                motionSensorMode != 0
             )
             if (!hwStarted) {
                 stopEngine()
@@ -208,7 +209,8 @@ class IosEngineBridge : EngineBridge {
             reqHeight,
             reqFps,
             reqFormat,
-            1.0f
+            1.0f,
+            motionSensorMode != 0
         )
         if (!hwStarted) {
             stopEngine()
