@@ -44,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -88,7 +87,6 @@ fun LogObservationDialog(
     ) -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
-    val focusManager = LocalFocusManager.current
     val voiceController = rememberVoiceDictationController()
 
     var currentObservedAtMs by remember { mutableLongStateOf(observedAtMs) }
@@ -101,10 +99,7 @@ fun LogObservationDialog(
     }
     var speechBaseText by remember { mutableStateOf("") }
     var showKeyboard by remember { mutableStateOf(false) }
-    val hideKeyboard = {
-        showKeyboard = false
-        focusManager.clearFocus()
-    }
+    val hideKeyboard = { showKeyboard = false }
 
     val currentAltAz = remember(
         isEditing,

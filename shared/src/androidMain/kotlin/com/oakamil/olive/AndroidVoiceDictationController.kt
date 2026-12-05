@@ -10,6 +10,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -51,17 +52,24 @@ private class AndroidVoiceDictationController(
     private var recognizer: SpeechRecognizer? = null
     private var activeCallback: ((String, Boolean) -> Unit)? = null
     private var pendingCallbackAfterPermission: ((String, Boolean) -> Unit)? = null
+    private var pendingOptionsAfterPermission: VoiceDictationOptions = VoiceDictationOptions()
     private var sessionToken: Int = 0
     private var disposed: Boolean = false
 
+    private fun clearPendingPermission() {
+        pendingCallbackAfterPermission = null
+        pendingOptionsAfterPermission = VoiceDictationOptions()
+    }
+
     fun onPermissionResult(granted: Boolean) {
         val pending = pendingCallbackAfterPermission
-        pendingCallbackAfterPermission = null
+        val pendingOptions = pendingOptionsAfterPermission
+        clearPendingPermission()
         if (disposed) return
         if (granted) {
             permissionDeniedPermanently = false
             if (pending != null) {
-                startInternal(pending)
+                startInternal(pendingOptions, pending)
             }
         } else {
             val activity = context.findActivity()
@@ -74,7 +82,10 @@ private class AndroidVoiceDictationController(
         }
     }
 
-    override fun toggleListening(onTranscriptUpdate: (sessionText: String, isFinal: Boolean) -> Unit) {
+    override fun toggleListening(
+        options: VoiceDictationOptions,
+        onTranscriptUpdate: (sessionText: String, isFinal: Boolean) -> Unit
+    ) {
         if (disposed) return
         if (isListening) {
             isListening = false
@@ -93,13 +104,17 @@ private class AndroidVoiceDictationController(
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) {
             pendingCallbackAfterPermission = onTranscriptUpdate
+            pendingOptionsAfterPermission = options.copy(biasPhrases = options.biasPhrases.toList())
             onRequestAudioPermission()
             return
         }
-        startInternal(onTranscriptUpdate)
+        startInternal(options, onTranscriptUpdate)
     }
 
-    private fun startInternal(onTranscriptUpdate: (String, Boolean) -> Unit) {
+    private fun startInternal(
+        options: VoiceDictationOptions,
+        onTranscriptUpdate: (String, Boolean) -> Unit
+    ) {
         if (disposed) return
         val token = ++sessionToken
         activeCallback = onTranscriptUpdate
@@ -153,10 +168,29 @@ private class AndroidVoiceDictationController(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                if (options.mode == VoiceDictationMode.SEARCH) {
+                    RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
+                } else {
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                }
             )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            if (options.mode == VoiceDictationMode.SEARCH &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ) {
+                val phrases = options.biasPhrases
+                    .asSequence()
+                    .filter { it.isNotBlank() }
+                    .take(VoiceDictationOptions.MAX_BIAS_PHRASES)
+                    .toList()
+                if (phrases.isNotEmpty()) {
+                    putStringArrayListExtra(
+                        RecognizerIntent.EXTRA_BIASING_STRINGS,
+                        ArrayList(phrases)
+                    )
+                }
+            }
         }
         try {
             isListening = true
@@ -174,7 +208,7 @@ private class AndroidVoiceDictationController(
         sessionToken++
         isListening = false
         activeCallback = null
-        pendingCallbackAfterPermission = null
+        clearPendingPermission()
         try {
             recognizer?.cancel()
         } catch (_: Exception) {
@@ -199,7 +233,7 @@ private class AndroidVoiceDictationController(
         sessionToken++
         isListening = false
         activeCallback = null
-        pendingCallbackAfterPermission = null
+        clearPendingPermission()
         try {
             recognizer?.cancel()
             recognizer?.destroy()

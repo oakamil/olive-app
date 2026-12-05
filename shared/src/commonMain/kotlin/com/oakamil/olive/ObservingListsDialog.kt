@@ -61,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,7 +112,6 @@ fun ObservingListsDialog(
     onCenter: (Double, Double) -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
-    val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
     val shareFile = rememberFileSharer()
 
@@ -207,10 +205,7 @@ fun ObservingListsDialog(
     var searchQuery by remember { mutableStateOf("") }
     var queryValue by rememberSyncedTextFieldValue(searchQuery)
     var showKeyboard by remember { mutableStateOf(false) }
-    val hideKeyboard = {
-        showKeyboard = false
-        focusManager.clearFocus()
-    }
+    val hideKeyboard = { showKeyboard = false }
     var showSettingsMenu by remember { mutableStateOf(false) }
     var isEditingItems by remember { mutableStateOf(false) }
     var isEditingDrawerLists by remember { mutableStateOf(false) }
@@ -222,6 +217,7 @@ fun ObservingListsDialog(
     var selectedObject by remember { mutableStateOf<CatalogObject?>(null) }
     var selectedFromNightSession by remember { mutableStateOf(false) }
     var pendingUndo by remember { mutableStateOf<PendingUndoRemoval?>(null) }
+    val voiceController = rememberVoiceDictationController()
 
     var sortBy by viewModel::listsSortBy
     var visibilityFilter by viewModel::listsVisibilityFilter
@@ -353,9 +349,14 @@ fun ObservingListsDialog(
     val currentRa = currentRaState.value
     val currentDec = currentDecState.value
 
+    val listFuzzyVocabulary = remember(rawEntries) {
+        FuzzySearchVocabulary.fromObjects(rawEntries.map { it.catalogObject })
+    }
+
     // In item Edit mode, show raw custom list order unfiltered so drag indices are unambiguous
     val displayedEntries = remember(
         rawEntries,
+        listFuzzyVocabulary,
         isEditingItems,
         isManualSelected,
         searchQuery,
@@ -374,6 +375,7 @@ fun ObservingListsDialog(
             rawEntries
         } else {
             val query = searchQuery.trim()
+            val extraTerms = VoiceSearchNormalizer.expandSearchTerms(query, listFuzzyVocabulary)
             val hasValidCoords =
                 MainViewModel.isValidCoordinate(lat, lon) && lat != null && lon != null
             val checkAboveHorizon = visibilityFilter == "Above Horizon" && hasValidCoords
@@ -385,10 +387,12 @@ fun ObservingListsDialog(
 
             val filtered = rawEntries.filter { entry ->
                 val obj = entry.catalogObject
-                if (query.isNotEmpty() &&
-                    !obj.displayName.contains(query, ignoreCase = true) &&
-                    !obj.designation.contains(query, ignoreCase = true) &&
-                    entry.observationNotePreview?.contains(query, ignoreCase = true) != true
+                if (VoiceSearchNormalizer.relevanceTier(
+                        obj = obj,
+                        query = query,
+                        extraTerms = extraTerms,
+                        notePreview = entry.observationNotePreview
+                    ) >= 3
                 ) {
                     return@filter false
                 }
@@ -403,10 +407,9 @@ fun ObservingListsDialog(
                 true
             }
 
-            when (sortBy) {
-                "list_order" -> filtered
+            val baseComparator: Comparator<ResolvedListEntry>? = when (sortBy) {
                 "distance" -> if (currentRa != null && currentDec != null) {
-                    filtered.sortedBy {
+                    compareBy {
                         AstrometryUtils.angularDistance(
                             currentRa,
                             currentDec,
@@ -415,24 +418,44 @@ fun ObservingListsDialog(
                         )
                     }
                 } else {
-                    filtered
+                    null
                 }
 
-                "name" -> filtered.sortedWith(
-                    compareBy { it.catalogObject.displayName.lowercase() }
+                "name" -> compareBy { it.catalogObject.displayName.lowercase() }
+
+                "brightness" -> compareBy<ResolvedListEntry> { it.catalogObject.magnitude == null }
+                    .thenBy { it.catalogObject.magnitude }
+
+                "catalog ID" -> compareBy<ResolvedListEntry> { getCatalogPriority(it.catalogObject) }
+                    .thenBy { it.catalogObject.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
+                    .thenBy { it.catalogObject.catalogEntry }
+
+                else -> null
+            }
+
+            val rankByRelevance = VoiceSearchNormalizer.shouldRankByRelevance(query, extraTerms)
+            when {
+                rankByRelevance && baseComparator != null -> filtered.sortedWith(
+                    compareBy<ResolvedListEntry> {
+                        VoiceSearchNormalizer.relevanceTier(
+                            it.catalogObject,
+                            query,
+                            extraTerms,
+                            it.observationNotePreview
+                        )
+                    }.then(baseComparator)
                 )
 
-                "brightness" -> filtered.sortedWith(
-                    compareBy<ResolvedListEntry> { it.catalogObject.magnitude == null }
-                        .thenBy { it.catalogObject.magnitude }
-                )
+                rankByRelevance -> filtered.sortedBy {
+                    VoiceSearchNormalizer.relevanceTier(
+                        it.catalogObject,
+                        query,
+                        extraTerms,
+                        it.observationNotePreview
+                    )
+                }
 
-                "catalog ID" -> filtered.sortedWith(
-                    compareBy<ResolvedListEntry> { getCatalogPriority(it.catalogObject) }
-                        .thenBy { it.catalogObject.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
-                        .thenBy { it.catalogObject.catalogEntry }
-                )
-
+                baseComparator != null -> filtered.sortedWith(baseComparator)
                 else -> filtered
             }
         }
@@ -1069,6 +1092,19 @@ fun ObservingListsDialog(
                     }
 
                     if (selectedView != null && !isEditingItems) {
+                        val toggleVoiceSearch = rememberSearchVoiceToggle(
+                            voiceController = voiceController,
+                            onHideKeyboard = hideKeyboard,
+                            biasPhrasesProvider = {
+                                VoiceSearchNormalizer.buildCatalogBiasPhrases(
+                                    objects = rawEntries.map { it.catalogObject }
+                                )
+                            },
+                            onQueryReplaced = { updated ->
+                                queryValue = updated
+                                searchQuery = updated.text
+                            }
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1083,7 +1119,9 @@ fun ObservingListsDialog(
                                 },
                                 placeholder = stringResource(Res.string.placeholder_search),
                                 onFocus = { showKeyboard = true },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                voiceController = voiceController,
+                                onVoiceToggle = toggleVoiceSearch
                             )
 
                             if (isManualSelected && activeManualList != null) {
@@ -1504,6 +1542,20 @@ fun ObservingListsDialog(
             }
         }
     }
+
+    LaunchedEffect(
+        selectedView,
+        isEditingItems,
+        showAddObjectsDialog,
+        showCreateListDialog,
+        renamingList,
+        selectedObject,
+        showSettingsMenu
+    ) {
+        voiceController.stopListening()
+    }
+
+    VoicePermissionDeniedDialog(voiceController)
 
     if (showCreateListDialog) {
         ListNameDialog(

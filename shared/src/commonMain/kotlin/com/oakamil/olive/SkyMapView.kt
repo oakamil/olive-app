@@ -115,6 +115,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.round
 import kotlin.math.tan
@@ -162,7 +163,7 @@ private data class SkyQueryKey(
  *   (`SkyQueryKey`) when `fov < 60°` to stream deeper stars/DSOs during pan/zoom.
  * - Draw passes run in painter's order (0: HiPS sky background, 1–5: horizon/cardinals/zenith/
  *   constellations, 6: warped live camera FOV preview, 7: catalog items & decrowded stars,
- *   8–10: alignment reticle, target marker/guide line, selection ring).
+ *   8–11: alignment reticle, target marker/guide line, selection ring, user FOV circles).
  * - `layoutKey` caching gates projection, text measurement, and reticle/label/star decrowding so
  *   stationary redraws reuse pre-allocated buffers without per-frame heap churn.
  * - Gestures: pinch-zoom noise (`zoom !in 0.98f..1.02f`) preserves `skyMapCameraLocked`; explicit
@@ -759,6 +760,18 @@ fun SkyMapView(
     val strokeConstellation = remember(density) { Stroke(width = with(density) { 1.5.dp.toPx() }) }
     val strokeZenithCircle = remember(density) { Stroke(width = with(density) { 1.5.dp.toPx() }) }
     val strokeSelectionCircle = remember(density) { Stroke(width = with(density) { 2.dp.toPx() }) }
+    val strokeFovCircle = remember(density) {
+        Stroke(width = with(density) { 1.5.dp.toPx() }, cap = StrokeCap.Round)
+    }
+    val fovCirclesMode = viewModel.fovCirclesMode
+    val activeFovCircles = remember(fovCirclesMode, viewModel.fovCircleSlots) {
+        if (fovCirclesMode == SettingsManager.FOV_MODE_OFF) {
+            emptyList()
+        } else {
+            SettingsManager.normalizeFovCircles(viewModel.fovCircleSlots)
+                .map { round(it * 10.0) / 10.0 }
+        }
+    }
 
     val hitRadiusPx = with(LocalDensity.current) { 36.dp.toPx() }
 
@@ -1552,7 +1565,7 @@ fun SkyMapView(
                     projectCameraBoresight()
                 }
             } else null
-            if (alignPt != null) {
+            if (alignPt != null && activeFovCircles.isEmpty()) {
                 val s = iconSize / 2f
                 val arm = s * 0.6f
                 val stroke = 1.5.dp.toPx()
@@ -1708,6 +1721,56 @@ fun SkyMapView(
                         center = sPt,
                         style = strokeSelectionCircle
                     )
+                }
+            }
+
+            // 11. User FOV Circles (4-segment quadrant arcs drawn on top with zero collision logic)
+            val fovAnchorPt = when {
+                activeFovCircles.isEmpty() -> null
+                viewModel.isEngineRunning -> alignPt
+                fovCirclesMode == SettingsManager.FOV_MODE_ALWAYS -> Offset(
+                    size.width / 2f,
+                    size.height / 2f
+                )
+
+                else -> null
+            }
+            if (fovAnchorPt != null) {
+                val minRadiusPx = 6.dp.toPx()
+                val gapPx = 8.dp.toPx()
+                val fovRingColor = extColors.alignReticle
+                for (i in 0 until activeFovCircles.size) {
+                    val projected = projection.projectAngularCircle(
+                        fovAnchorPt,
+                        activeFovCircles[i]
+                    ) ?: continue
+                    val r = projected.radiusPx
+                    if (r < minRadiusPx) continue
+                    val cx = projected.center.x
+                    val cy = projected.center.y
+                    if (cx + r < 0f || cx - r > size.width || cy + r < 0f || cy - r > size.height) {
+                        continue
+                    }
+                    val farX = maxOf(cx, size.width - cx)
+                    val farY = maxOf(cy, size.height - cy)
+                    if (hypot(farX.toDouble(), farY.toDouble()) < r.toDouble()) continue
+
+                    val gapDeg = Math.toDegrees((gapPx / r).toDouble()).toFloat().coerceIn(6f, 22f)
+                    val sweepDeg = 90f - gapDeg
+                    val halfGap = gapDeg * 0.5f
+                    val arcTopLeft = Offset(cx - r, cy - r)
+                    val arcSize = Size(r * 2f, r * 2f)
+                    for (q in 0 until 4) {
+                        drawArc(
+                            color = fovRingColor,
+                            startAngle = q * 90f + halfGap,
+                            sweepAngle = sweepDeg,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = strokeFovCircle
+                        )
+                    }
                 }
             }
         }

@@ -65,7 +65,7 @@ data class CatalogObject(
             RegexOption.IGNORE_CASE
         )
 
-        private fun isTechnicalDesignation(s: String): Boolean =
+        internal fun isTechnicalDesignation(s: String): Boolean =
             s.any { it.isDigit() } || s.endsWith(" pm") || BAYER_DESIGNATION_REGEX.matches(s)
 
         private fun extractPrimaryName(raw: String): String {
@@ -116,13 +116,16 @@ interface CatalogDatabase {
                     "broad_category, magnitude, surface_brightness, angular_size, common_name, " +
                     "description, copyright, distance"
 
+        const val DISTINCT_COMMON_NAMES_SQL =
+            "SELECT DISTINCT common_name FROM catalog WHERE common_name IS NOT NULL AND common_name != '';"
+
         private const val DEG_TO_RAD = PI / 180.0
         internal val DYNAMIC_CATALOG_LABELS = setOf("Solar System", "Planet", "Asteroid", "Comet")
-        private val SEARCH_QUERY_PREFIX_REGEX = Regex("^(sh2|ta2|[a-z]+)\\s*(\\d+)?$")
+        private val SEARCH_QUERY_ENTRY_REGEX = Regex("^(sh2|ta2|[a-z][a-z\\s]*?)\\s*(\\d+)$")
         private val COMPACT_DESIGNATION_REGEX =
             Regex("^(sh2|ta2|[a-z]+)-?(\\d[a-z0-9-]*)$", RegexOption.IGNORE_CASE)
         private val COMET_LINE_WHITESPACE_REGEX = Regex("\\s+")
-        private val SEARCH_CATALOG_ALIASES = mapOf(
+        internal val SEARCH_CATALOG_ALIASES = mapOf(
             "messier" to "M", "m" to "M",
             "caldwell" to "C", "c" to "C",
             "collinder" to "Col", "col" to "Col", "cr" to "Col",
@@ -130,15 +133,15 @@ interface CatalogDatabase {
             "ic" to "IC",
             "herschel" to "H", "h" to "H",
             "barnard" to "B", "b" to "B",
-            "sharpless" to "Sh2", "sh2" to "Sh2", "sh" to "Sh2",
+            "sharpless" to "Sh2", "sharples" to "Sh2", "sh2" to "Sh2", "sh" to "Sh2",
             "ta2" to "Ta2", "taas" to "Ta2",
-            "abell" to "Abl", "abl" to "Abl",
+            "abell" to "Abl", "abel" to "Abl", "abl" to "Abl",
             "arp" to "Arp",
-            "saa" to "SaA",
-            "sam" to "SaM",
-            "sar" to "SaR",
-            "har" to "Har",
-            "rds" to "RDS",
+            "saa" to "SaA", "sac asterisms" to "SaA", "sac asterism" to "SaA",
+            "sam" to "SaM", "sac doubles" to "SaM", "sac double" to "SaM",
+            "sar" to "SaR", "sac red stars" to "SaR", "sac red star" to "SaR",
+            "har" to "Har", "harris" to "Har",
+            "rds" to "RDS", "rasc" to "RDS", "rasc doubles" to "RDS", "rasc double" to "RDS",
             "egc" to "EGC",
         )
         private val EXTRA_DESIGNATION_LABELS = mapOf(
@@ -152,17 +155,39 @@ interface CatalogDatabase {
             if (rawEntry.all { it.isDigit() }) rawEntry.trimStart('0').ifEmpty { "0" } else rawEntry
 
         /**
+         * Resolves a bare catalog name or code (including multi-word or spaced forms such as
+         * `"RASC Doubles"`, `"a bell"`, or `"sharp less"`) to its canonical `catalog_label`.
+         */
+        fun resolveCatalogLabelAlias(raw: String): String? {
+            val q = raw.trim().lowercase()
+            if (q.isEmpty()) return null
+            return SEARCH_CATALOG_ALIASES[q] ?: SEARCH_CATALOG_ALIASES[q.replace(" ", "")]
+        }
+
+        /**
          * Splits a catalog designation (compact like `M31`/`NGC224`/`Col399`/`Sh2-155` or spaced
-         * like `Sh2 155`/`B 33`/`RDS STF 738`/`Comet 1P/Halley`) into `(catalogLabel, catalogEntry)`.
-         * Returns `null` for unprefixed names (e.g. `Jupiter`, `Sirius`) or blank input.
+         * like `Sh2 155`/`B 33`/`RASC Doubles 2`/`RDS STF 738`/`Comet 1P/Halley`) into `(catalogLabel, catalogEntry)`.
+         * Returns `null` for bare catalog names (`Sh2`, `Messier`) or unprefixed names (`Jupiter`, `Sirius`).
          */
         fun parseCatalogDesignation(raw: String): Pair<String, String>? {
             val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return null
+            if (trimmed.isEmpty() || resolveCatalogLabelAlias(trimmed) != null) return null
 
             if (trimmed.startsWith("Solar System ", ignoreCase = true)) {
                 val entry = trimmed.substring("Solar System ".length).trim()
                 return if (entry.isNotEmpty()) "Solar System" to entry else null
+            }
+
+            val lastSpaceIdx = trimmed.lastIndexOf(' ')
+            if (lastSpaceIdx > 0) {
+                val leadingPhrase = trimmed.take(lastSpaceIdx)
+                if (' ' in leadingPhrase) {
+                    val multiLabel = resolveCatalogLabelAlias(leadingPhrase)
+                    val rawEntry = trimmed.substring(lastSpaceIdx + 1).trim()
+                    if (multiLabel != null && rawEntry.isNotEmpty()) {
+                        return multiLabel to normalizeCatalogEntry(rawEntry)
+                    }
+                }
             }
 
             val spaceIdx = trimmed.indexOf(' ')
@@ -218,11 +243,22 @@ interface CatalogDatabase {
             targetDec: Double?,
             maxDistanceDegrees: Double?,
             currentTimeMs: Long = Clock.System.now().toEpochMilliseconds(),
+            extraTerms: List<String> = emptyList(),
         ): Pair<String, List<String>> {
             val args = mutableListOf<String>()
             val clauses = mutableListOf("1=1")
 
-            buildSearchClauseSql(searchQuery, args)?.let { clauses.add(it) }
+            val termClauses = buildList {
+                buildSearchClauseSql(searchQuery, args)?.let { add(it) }
+                for (extra in extraTerms) {
+                    buildSearchClauseSql(extra, args)?.let { add(it) }
+                }
+            }
+            if (termClauses.size == 1) {
+                clauses.add(termClauses[0])
+            } else if (termClauses.size > 1) {
+                clauses.add("(${termClauses.joinToString(" OR ")})")
+            }
 
             val radius =
                 maxDistanceDegrees ?: if (catalogFilter == "Nearest Objects") 10.0 else null
@@ -311,6 +347,7 @@ interface CatalogDatabase {
             limit: Int,
             offset: Int,
             currentTimeMs: Long = Clock.System.now().toEpochMilliseconds(),
+            extraTerms: List<String> = emptyList(),
         ): Pair<String, List<String>> {
             val (selection, args) = buildSearchSelectionSql(
                 searchQuery = searchQuery,
@@ -326,6 +363,7 @@ interface CatalogDatabase {
                 targetDec = targetDec,
                 maxDistanceDegrees = maxDistanceDegrees,
                 currentTimeMs = currentTimeMs,
+                extraTerms = extraTerms,
             )
             val priorityCase = buildPriorityCaseSql()
             val orderBy = buildOrderBySql(sortBy, targetRa, targetDec)
@@ -340,29 +378,36 @@ interface CatalogDatabase {
         }
 
         private fun buildSearchClauseSql(searchQuery: String, args: MutableList<String>): String? {
-            if (searchQuery.isBlank()) return null
-            val q = searchQuery.trim().lowercase()
-            val match = SEARCH_QUERY_PREFIX_REGEX.matchEntire(q)
-            val noSpaceQuery = searchQuery.replace(" ", "")
+            val trimmed = searchQuery.trim()
+            if (trimmed.isEmpty()) return null
+            val q = trimmed.lowercase()
+            val noSpaceQuery = trimmed.replace(" ", "")
 
             var clause =
-                "(catalog_label || ' ' || catalog_entry LIKE ? OR REPLACE(catalog_label || catalog_entry, ' ', '') LIKE ? OR common_name LIKE ? OR catalog_entry = ?)"
-            args.add("%$searchQuery%")
+                "(catalog_label || ' ' || catalog_entry LIKE ? OR REPLACE(catalog_label || catalog_entry, ' ', '') LIKE ? OR common_name LIKE ? OR catalog_entry = ?"
+            args.add("%$trimmed%")
             args.add("%$noSpaceQuery%")
-            args.add("%$searchQuery%")
-            args.add(searchQuery)
+            args.add("%$trimmed%")
+            args.add(trimmed)
+            if (noSpaceQuery != trimmed && noSpaceQuery.length >= 3) {
+                clause += " OR REPLACE(common_name, ' ', '') LIKE ?"
+                args.add("%$noSpaceQuery%")
+            }
+            clause += ")"
 
-            if (match != null) {
-                val label = SEARCH_CATALOG_ALIASES[match.groupValues[1]]
-                val rawNum = match.groupValues[2]
-                if (label != null) {
-                    if (rawNum.isNotEmpty()) {
+            val bareLabel = resolveCatalogLabelAlias(trimmed)
+            if (bareLabel != null) {
+                clause = "($clause OR catalog_label = ?)"
+                args.add(bareLabel)
+            } else {
+                val entryMatch = SEARCH_QUERY_ENTRY_REGEX.matchEntire(q)
+                if (entryMatch != null) {
+                    val label = resolveCatalogLabelAlias(entryMatch.groupValues[1])
+                    val rawNum = entryMatch.groupValues[2]
+                    if (label != null && rawNum.isNotEmpty()) {
                         clause = "($clause OR (catalog_label = ? AND catalog_entry = ?))"
                         args.add(label)
                         args.add(normalizeCatalogEntry(rawNum))
-                    } else {
-                        clause = "($clause OR catalog_label = ?)"
-                        args.add(label)
                     }
                 }
             }
@@ -584,6 +629,8 @@ interface CatalogDatabase {
     fun getObjectsByDesignations(keys: Collection<Pair<String, String>>): List<CatalogObject> =
         emptyList()
 
+    fun getDistinctCommonNames(): List<String> = emptyList()
+
     fun searchObjects(
         searchQuery: String = "",
         catalogFilter: String? = null,
@@ -600,7 +647,8 @@ interface CatalogDatabase {
         maxDistanceDegrees: Double? = null,
         limit: Int = 300,
         offset: Int = 0,
-        currentTimeMs: Long = Clock.System.now().toEpochMilliseconds()
+        currentTimeMs: Long = Clock.System.now().toEpochMilliseconds(),
+        extraTerms: List<String> = emptyList()
     ): List<CatalogObject>
 
     fun getAsteroidsJson(): String = "[]"

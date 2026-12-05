@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GpsOff
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,8 +55,9 @@ import kotlin.math.abs
  * indicators, and a central [TargetArrow].
  *
  * Supports both full-card (two-row) and [isCompactLayout] (single-row PiP) presentations, plus
- * hollow stroke rendering in [isLowPowerMode] to save OLED power. Latches the last non-null
- * offsets across brief solve dropouts while a target remains active, clearing only when the
+ * hollow stroke rendering in [isLowPowerMode] to save OLED power. Shows a static no-target
+ * indicator when no target is active, a loading indicator while awaiting the first solve for an
+ * active target, and latches the last non-null offsets across brief solve dropouts until the
  * target is removed.
  */
 @Composable
@@ -78,7 +81,7 @@ fun GuidanceDisplay(
         var lastAngle by remember { mutableStateOf<Double?>(null) }
 
         LaunchedEffect(rot, tilt, angle, stats.targetRa, stats.targetDec, stats.status) {
-            if (stats.targetRa == null && stats.targetDec == null) {
+            if (stats.targetRa == null || stats.targetDec == null) {
                 lastRot = null
                 lastTilt = null
                 lastAngle = null
@@ -89,15 +92,38 @@ fun GuidanceDisplay(
             }
         }
 
-        if (stats.targetRa == null && stats.targetDec == null && !stats.isActivelySolvingOrSlewing && stats.parsedStatus != EngineStatus.CALIBRATING && stats.ra == null) {
-            return@Box
-        }
-
+        val hasTarget = stats.targetRa != null && stats.targetDec != null
         val displayRot = lastRot
         val displayTilt = lastTilt
         val displayAngle = lastAngle
 
-        if (displayRot != null && displayTilt != null) {
+        if (!hasTarget) {
+            val extColors = LocalOliveExtendedColors.current
+            val noTargetColor = if (isLowPowerMode) {
+                extColors.secondaryText.copy(alpha = extColors.secondaryText.alpha * 0.75f)
+            } else {
+                extColors.secondaryText
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.GpsOff,
+                    contentDescription = null,
+                    tint = noTargetColor,
+                    modifier = Modifier.size(if (isCompactLayout) 22.dp else 32.dp)
+                )
+                Text(
+                    text = stringResource(Res.string.no_target),
+                    color = noTargetColor,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else if (displayRot != null && displayTilt != null) {
             val offsetStyle = MaterialTheme.typography.displayLarge.copy(
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
@@ -377,17 +403,9 @@ fun GuidanceDisplay(
                 }
             }
         } else {
-            if (isCompactLayout) {
-                Text(
-                    text = stringResource(Res.string.no_target),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            } else {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary
+            )
         }
 
         if ((stats.mountState.isEnabled || isImuEnabled) && (stats.ra != null || stats.isImuEstimate)) {

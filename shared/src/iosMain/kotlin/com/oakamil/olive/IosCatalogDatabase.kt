@@ -311,6 +311,34 @@ class IosCatalogDatabase(
         }
     }
 
+    override fun getDistinctCommonNames(): List<String> = mutex.withLock {
+        val database = openDatabase() ?: return@withLock emptyList()
+        val names = mutableListOf<String>()
+        memScoped {
+            val ppStmt = alloc<CPointerVar<sqlite3_stmt>>()
+            if (sqlite3_prepare_v2(
+                    database,
+                    CatalogDatabase.DISTINCT_COMMON_NAMES_SQL,
+                    -1,
+                    ppStmt.ptr,
+                    null
+                ) == SQLITE_OK
+            ) {
+                val stmt = ppStmt.value
+                try {
+                    while (sqlite3_step(stmt) == SQLITE_ROW) {
+                        columnString(stmt, 0)?.takeIf { it.isNotEmpty() }?.let { names.add(it) }
+                    }
+                } finally {
+                    sqlite3_finalize(stmt)
+                }
+            } else {
+                Log.e(TAG, "Failed to prepare getDistinctCommonNames statement")
+            }
+        }
+        names
+    }
+
     override fun searchObjects(
         searchQuery: String,
         catalogFilter: String?,
@@ -327,7 +355,8 @@ class IosCatalogDatabase(
         maxDistanceDegrees: Double?,
         limit: Int,
         offset: Int,
-        currentTimeMs: Long
+        currentTimeMs: Long,
+        extraTerms: List<String>
     ): List<CatalogObject> = mutex.withLock {
         val database = openDatabase() ?: return@withLock emptyList()
         val (sql, args) = CatalogDatabase.buildSearchQuerySql(
@@ -347,6 +376,7 @@ class IosCatalogDatabase(
             limit = limit,
             offset = offset,
             currentTimeMs = currentTimeMs,
+            extraTerms = extraTerms,
         )
 
         executeCatalogQuery(database, sql) { stmt ->

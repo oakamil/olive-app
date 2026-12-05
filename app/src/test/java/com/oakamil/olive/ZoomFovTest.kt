@@ -3,8 +3,11 @@
 
 package com.oakamil.olive
 
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.atan
@@ -115,5 +118,37 @@ class ZoomFovTest {
         assertTrue(solved.isTargetMatch(150.02, -10.02))
         assertFalse(solved.isTargetMatch(150.2, -10.0))
         assertFalse(EngineStats().isTargetMatch(150.0, -10.0))
+    }
+
+    @Test
+    fun testStereographicFovCircleProjectionAndCsvNormalization() {
+        val projection = SkyMapProjection(180.0, 30.0, 40.0, 1000f, 1000f)
+
+        // Off-center (15° shift) and center-straddling (1° shift < 2° radius, signed rIn < 0)
+        for (anchorAlt in listOf(45.0, 31.0)) {
+            val projected = projection.projectAngularCircle(
+                projection.toScreenOffset(180.0, anchorAlt),
+                diameterDeg = 4.0
+            )
+            assertNotNull(projected)
+            projected!!
+            assertEquals(
+                projection.toScreenOffset(180.0, anchorAlt + 2.0).y,
+                projected.center.y - projected.radiusPx,
+                1e-2f
+            )
+            assertEquals(
+                projection.toScreenOffset(180.0, anchorAlt - 2.0).y,
+                projected.center.y + projected.radiusPx,
+                1e-2f
+            )
+        }
+        assertNull(projection.projectAngularCircle(Offset(500f + 1e7f, 500f), 4.0))
+
+        // CSV parse/format drops zeros & invalid tokens, deduplicates, sorts ascending, caps at 5
+        val csv = SettingsManager.formatFovCirclesCsv(
+            SettingsManager.parseFovCirclesCsv("6.0, 0.0, bad, 1.5, 0.5, 1.5, 4.0, 2.0, 8.0")
+        )
+        assertEquals("0.5,1.5,2.0,4.0,6.0", csv)
     }
 }

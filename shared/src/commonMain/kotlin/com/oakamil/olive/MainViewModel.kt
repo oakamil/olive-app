@@ -313,6 +313,33 @@ open class MainViewModel(
             settingsManager.showLiveCamera = value
         }
 
+    private val _fovCirclesMode = mutableStateOf(settingsManager.fovCirclesMode)
+    var fovCirclesMode: String
+        get() = _fovCirclesMode.value
+        set(value) {
+            val sanitized = SettingsManager.sanitizeFovCirclesMode(value)
+            _fovCirclesMode.value = sanitized
+            settingsManager.fovCirclesMode = sanitized
+        }
+
+    private val _fovCircleSlots = mutableStateOf(settingsManager.fovCirclesDeg)
+    val fovCircleSlots: List<Float>
+        get() = _fovCircleSlots.value
+
+    fun updateFovCircleSlots(
+        values: List<Float>,
+        activateModeIfOff: String = SettingsManager.FOV_MODE_ALWAYS
+    ) {
+        val normalized = SettingsManager.normalizeFovCircles(values)
+        settingsManager.fovCirclesDeg = normalized
+        _fovCircleSlots.value = normalized
+        if (normalized.isEmpty()) {
+            fovCirclesMode = SettingsManager.FOV_MODE_OFF
+        } else if (fovCirclesMode == SettingsManager.FOV_MODE_OFF) {
+            fovCirclesMode = SettingsManager.sanitizeFovCirclesMode(activateModeIfOff)
+        }
+    }
+
     private val _showMapPosition = mutableStateOf(settingsManager.showMapPosition)
     var showMapPosition: Boolean
         get() = _showMapPosition.value
@@ -882,6 +909,21 @@ open class MainViewModel(
     // --- Catalog Search & Filter State ---
 
     var catalogSearchQuery by mutableStateOf("")
+
+    private val fuzzyVocabularyMutex = Mutex()
+
+    @Volatile
+    private var cachedCatalogFuzzyVocabulary: FuzzySearchVocabulary? = null
+
+    suspend fun expandCatalogSearchTerms(query: String): List<ScoredSearchTerm> {
+        if (VoiceSearchNormalizer.compactAlpha(query).length < 3) return emptyList()
+        val vocab = cachedCatalogFuzzyVocabulary ?: fuzzyVocabularyMutex.withLock {
+            cachedCatalogFuzzyVocabulary ?: withContext(Dispatchers.IO) {
+                FuzzySearchVocabulary.fromCommonNames(catalogDb.getDistinctCommonNames())
+            }.also { cachedCatalogFuzzyVocabulary = it }
+        }
+        return VoiceSearchNormalizer.expandSearchTerms(query, vocab)
+    }
 
     private val _catalogSelectedCategory = mutableStateOf(settingsManager.catalogSelectedCategory)
     var catalogSelectedCategory: String

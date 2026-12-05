@@ -21,6 +21,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.currentLocale
 import platform.Speech.SFSpeechAudioBufferRecognitionRequest
 import platform.Speech.SFSpeechRecognitionTask
+import platform.Speech.SFSpeechRecognitionTaskHintSearch
 import platform.Speech.SFSpeechRecognizer
 import platform.Speech.SFSpeechRecognizerAuthorizationStatus
 import platform.UIKit.UIApplication
@@ -50,13 +51,23 @@ private class IosVoiceDictationController : VoiceDictationController {
     override var permissionDeniedPermanently by mutableStateOf(false)
         private set
 
-    override fun toggleListening(onTranscriptUpdate: (sessionText: String, isFinal: Boolean) -> Unit) {
+    override fun toggleListening(
+        options: VoiceDictationOptions,
+        onTranscriptUpdate: (sessionText: String, isFinal: Boolean) -> Unit
+    ) {
         if (disposed) return
         if (isListening) {
             stopListening()
             return
         }
         val recognizer = speechRecognizer ?: return
+        val snapshotOptions = options.copy(
+            biasPhrases = options.biasPhrases
+                .asSequence()
+                .filter { it.isNotBlank() }
+                .take(VoiceDictationOptions.MAX_BIAS_PHRASES)
+                .toList()
+        )
         val token = ++sessionToken
 
         SFSpeechRecognizer.requestAuthorization { authStatus ->
@@ -74,7 +85,12 @@ private class IosVoiceDictationController : VoiceDictationController {
                             return@dispatch_async
                         }
                         permissionDeniedPermanently = false
-                        startRecognitionOnMain(recognizer, onTranscriptUpdate, token)
+                        startRecognitionOnMain(
+                            recognizer,
+                            snapshotOptions,
+                            onTranscriptUpdate,
+                            token
+                        )
                     }
                 }
             }
@@ -83,6 +99,7 @@ private class IosVoiceDictationController : VoiceDictationController {
 
     private fun startRecognitionOnMain(
         recognizer: SFSpeechRecognizer,
+        options: VoiceDictationOptions,
         onTranscriptUpdate: (String, Boolean) -> Unit,
         token: Int
     ) {
@@ -108,6 +125,12 @@ private class IosVoiceDictationController : VoiceDictationController {
 
         val request = SFSpeechAudioBufferRecognitionRequest().apply {
             shouldReportPartialResults = true
+            if (options.mode == VoiceDictationMode.SEARCH) {
+                taskHint = SFSpeechRecognitionTaskHintSearch
+                if (options.biasPhrases.isNotEmpty()) {
+                    contextualStrings = options.biasPhrases
+                }
+            }
         }
         recognitionRequest = request
         activeCallback = onTranscriptUpdate
