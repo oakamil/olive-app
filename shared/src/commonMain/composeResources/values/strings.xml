@@ -536,7 +536,7 @@
     <string name="mount_goto_waiting_solve">Waiting for plate solve…</string>
     <string name="btn_connect">Connect</string>
     <string name="btn_disconnect">Disconnect</string>
-    <string name="btn_abort_slew">Abort Slew</string>
+    <string name="btn_abort_slew">Abort</string>
     <string name="btn_reset_defaults">Reset defaults</string>
     <string name="error_invalid_mount_host">Enter a valid IP address or hostname</string>
     <string name="error_invalid_mount_port">Enter a port between 1 and 65535</string>
