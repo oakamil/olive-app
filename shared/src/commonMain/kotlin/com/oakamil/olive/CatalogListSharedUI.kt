@@ -35,13 +35,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons.AutoMirrored.Filled
 import androidx.compose.material.icons.Icons.Default
 import androidx.compose.material.icons.Icons.Outlined
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ZoomInMap
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
@@ -96,9 +98,12 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -401,10 +406,14 @@ fun ColumnScope.NightVisionKeyboardSplitLayout(
                 }
             }
         } else {
+            val maxKeyboardHeight = maxHeight * 0.50f
             Column(modifier = Modifier.fillMaxSize()) {
                 movableContent(Modifier.weight(1f).fillMaxWidth())
                 if (showKeyboard) {
-                    movableKeyboard(false, Modifier.fillMaxWidth())
+                    movableKeyboard(
+                        false,
+                        Modifier.fillMaxWidth().heightIn(max = maxKeyboardHeight)
+                    )
                 }
             }
         }
@@ -495,6 +504,7 @@ fun NightVisionKeyboardDialogLayout(
                 }
             }
         } else if (showKeyboard) {
+            val maxKeyboardHeight = maxHeight * 0.50f
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
@@ -505,7 +515,7 @@ fun NightVisionKeyboardDialogLayout(
                 ) {
                     movableCard(Modifier.widthIn(max = maxCardWidth).fillMaxWidth())
                 }
-                movableKeyboard(false, Modifier.fillMaxWidth())
+                movableKeyboard(false, Modifier.fillMaxWidth().heightIn(max = maxKeyboardHeight))
             }
         } else {
             Box(
@@ -552,7 +562,7 @@ fun NightVisionKeyboardDock(
         }
 
     if (isLandscape) {
-        val maxDockHeight = if (showShiftAndPunctuation) 228.dp else 184.dp
+        val maxDockHeight = if (showShiftAndPunctuation) 272.dp else 232.dp
         val sideButtons = @Composable {
             Column(
                 modifier = Modifier.fillMaxHeight(),
@@ -592,7 +602,6 @@ fun NightVisionKeyboardDock(
                 sideButtons()
             }
             NightVisionKeyboard(
-                isLandscape = true,
                 showShiftAndPunctuation = showShiftAndPunctuation,
                 showNewline = showNewline,
                 modifier = Modifier
@@ -607,7 +616,8 @@ fun NightVisionKeyboardDock(
             }
         }
     } else {
-        Column(modifier = dockModifier) {
+        val preferredDockHeight = if (showShiftAndPunctuation) 332.dp else 276.dp
+        Column(modifier = dockModifier.height(preferredDockHeight)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
@@ -621,10 +631,11 @@ fun NightVisionKeyboardDock(
                 }
             }
             NightVisionKeyboard(
-                isLandscape = false,
                 showShiftAndPunctuation = showShiftAndPunctuation,
                 showNewline = showNewline,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 onKeyClick = onKeyClick,
                 onSpace = onSpace,
                 onBackspace = onBackspace
@@ -636,7 +647,6 @@ fun NightVisionKeyboardDock(
 @Composable
 fun NightVisionKeyboard(
     modifier: Modifier = Modifier,
-    isLandscape: Boolean = false,
     showShiftAndPunctuation: Boolean = false,
     showNewline: Boolean = false,
     onKeyClick: (Char) -> Unit,
@@ -665,16 +675,10 @@ fun NightVisionKeyboard(
                     detectTapGestures { }
                 }
         ) {
-            val rowModifier = if (isLandscape) {
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp)
-                    .weight(1f)
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp)
-            }
+            val rowModifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp)
+                .weight(1f)
             letterRows.forEach { row ->
                 Row(
                     modifier = rowModifier,
@@ -694,7 +698,6 @@ fun NightVisionKeyboard(
                             }
                         NightVisionKey(
                             text = displayKey,
-                            isLandscape = isLandscape,
                             highlighted = rawKey == "⇧" && isShifted,
                             onClick = {
                                 when (rawKey) {
@@ -729,7 +732,6 @@ fun NightVisionKeyboard(
                 ) {
                     NightVisionKey(
                         text = ",",
-                        isLandscape = isLandscape,
                         onClick = { onKeyClick(',') },
                         modifier = Modifier
                             .weight(1f)
@@ -737,7 +739,6 @@ fun NightVisionKeyboard(
                     )
                     NightVisionKey(
                         text = "-",
-                        isLandscape = isLandscape,
                         onClick = { onKeyClick('-') },
                         modifier = Modifier
                             .weight(1f)
@@ -745,7 +746,6 @@ fun NightVisionKeyboard(
                     )
                     NightVisionKey(
                         text = "␣",
-                        isLandscape = isLandscape,
                         onClick = onSpace,
                         modifier = Modifier
                             .weight(3.5f)
@@ -753,7 +753,6 @@ fun NightVisionKeyboard(
                     )
                     NightVisionKey(
                         text = ".",
-                        isLandscape = isLandscape,
                         onClick = { onKeyClick('.') },
                         modifier = Modifier
                             .weight(1f)
@@ -761,7 +760,6 @@ fun NightVisionKeyboard(
                     )
                     NightVisionKey(
                         text = if (showNewline) "↵" else "/",
-                        isLandscape = isLandscape,
                         onClick = {
                             onKeyClick(if (showNewline) '\n' else '/')
                         },
@@ -779,7 +777,6 @@ fun NightVisionKeyboard(
 fun NightVisionKey(
     modifier: Modifier = Modifier,
     text: String,
-    isLandscape: Boolean = false,
     highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -791,10 +788,11 @@ fun NightVisionKey(
         if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer
     val textColor =
         if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val keyStyle = MaterialTheme.typography.bodyLarge
 
-    val boxModifier = if (isLandscape) modifier.fillMaxHeight() else modifier.height(36.dp)
     Box(
-        modifier = boxModifier
+        modifier = modifier
+            .fillMaxHeight()
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp))
             .background(bgColor, RoundedCornerShape(4.dp))
             .clickable(
@@ -804,7 +802,21 @@ fun NightVisionKey(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = text, color = textColor, style = MaterialTheme.typography.bodyMedium)
+        BasicText(
+            text = text,
+            style = keyStyle.copy(
+                color = textColor,
+                textAlign = TextAlign.Center,
+                lineHeight = TextUnit.Unspecified
+            ),
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = 4.sp,
+                maxFontSize = keyStyle.fontSize
+            ),
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
     }
 }
 
@@ -1283,7 +1295,7 @@ fun CatalogObjectListRow(
                     }
 
                     IconBarItem(
-                        icon = Default.CenterFocusStrong,
+                        icon = Default.ZoomInMap,
                         label = stringResource(Res.string.crop_center),
                         onClick = onCenter
                     )

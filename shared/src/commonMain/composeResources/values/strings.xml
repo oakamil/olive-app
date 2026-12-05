@@ -274,6 +274,7 @@
     <string name="format_time_sec">%1$d sec</string>
     <string name="format_time_min">%1$s min</string>
     <string name="label_low_power_timeout">Low-Power Timeout</string>
+    <string name="label_low_power_wake_hint">Low-Power Mode · Tap anywhere to wake</string>
     <string name="cd_next">Next</string>
     <string name="cd_imu_estimate">IMU Estimate</string>
     <string name="cd_plate_solving">Plate Solving</string>

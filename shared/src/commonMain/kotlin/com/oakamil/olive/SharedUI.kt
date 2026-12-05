@@ -33,7 +33,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.GpsFixed
@@ -41,6 +40,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.ZoomInMap
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -708,7 +708,7 @@ fun ObjectInfoPopup(
                 val itemModifier = Modifier.weight(1f)
                 IconBarItem(
                     modifier = itemModifier,
-                    icon = Icons.Default.CenterFocusStrong,
+                    icon = Icons.Default.ZoomInMap,
                     label = stringResource(Res.string.crop_center),
                     iconSize = 24.dp,
                     onClick = {
