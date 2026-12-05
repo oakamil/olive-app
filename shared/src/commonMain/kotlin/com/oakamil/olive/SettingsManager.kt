@@ -3,6 +3,8 @@
 
 package com.oakamil.olive
 
+import kotlin.math.round
+
 /**
  * Typed persistence wrapper over [KeyValueStorage] for camera, catalog, observing-list,
  * location, and UI preferences. Also exposes `@Keep` string callbacks read/written by the
@@ -216,6 +218,14 @@ SettingsManager(
         get() = storage.getBoolean("show_live_camera", true)
         set(value) = storage.putBoolean("show_live_camera", value)
 
+    var fovCirclesMode: String
+        get() = sanitizeFovCirclesMode(storage.getString("fov_circles_mode", FOV_MODE_OFF))
+        set(value) = storage.putString("fov_circles_mode", sanitizeFovCirclesMode(value))
+
+    var fovCirclesDeg: List<Float>
+        get() = parseFovCirclesCsv(storage.getString("fov_circles_deg", DEFAULT_FOV_CIRCLES_CSV))
+        set(value) = storage.putString("fov_circles_deg", formatFovCirclesCsv(value))
+
     var showMapPosition: Boolean
         get() = storage.getBoolean("show_map_position", true)
         set(value) = storage.putBoolean("show_map_position", value)
@@ -256,4 +266,45 @@ SettingsManager(
 
     @Keep
     fun removeString(key: String) = storage.remove(key)
+
+    companion object {
+        const val FOV_MODE_OFF = "off"
+        const val FOV_MODE_SOLVING = "solving"
+        const val FOV_MODE_ALWAYS = "always"
+        const val MAX_FOV_CIRCLES = 5
+        const val MAX_FOV_CIRCLE_DEG = 9.9f
+        const val DEFAULT_FOV_CIRCLES_CSV = "0.5,2.0,4.0"
+
+        fun sanitizeFovCirclesMode(mode: String?): String = when (mode) {
+            FOV_MODE_ALWAYS, FOV_MODE_SOLVING, FOV_MODE_OFF -> mode
+            else -> FOV_MODE_OFF
+        }
+
+        fun sanitizeFovCircleDeg(value: Float): Float {
+            if (!value.isFinite() || value <= 0f) return 0f
+            return round(value.coerceIn(0f, MAX_FOV_CIRCLE_DEG) * 10f) / 10f
+        }
+
+        fun normalizeFovCircles(values: Iterable<Float>): List<Float> =
+            values.asSequence()
+                .map { sanitizeFovCircleDeg(it) }
+                .filter { it >= 0.1f }
+                .distinct()
+                .sorted()
+                .take(MAX_FOV_CIRCLES)
+                .toList()
+
+        fun parseFovCirclesCsv(csv: String?): List<Float> {
+            if (csv.isNullOrBlank()) return emptyList()
+            return normalizeFovCircles(
+                csv.split(',').mapNotNull { it.trim().toFloatOrNull() }
+            )
+        }
+
+        fun formatFovCirclesCsv(values: Iterable<Float>): String =
+            normalizeFovCircles(values).joinToString(",") { v ->
+                val tenths = round(v * 10f).toInt()
+                "${tenths / 10}.${tenths % 10}"
+            }
+    }
 }

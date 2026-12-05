@@ -241,6 +241,33 @@ open class MainViewModel(
             settingsManager.showLiveCamera = value
         }
 
+    private val _fovCirclesMode = mutableStateOf(settingsManager.fovCirclesMode)
+    var fovCirclesMode: String
+        get() = _fovCirclesMode.value
+        set(value) {
+            val sanitized = SettingsManager.sanitizeFovCirclesMode(value)
+            _fovCirclesMode.value = sanitized
+            settingsManager.fovCirclesMode = sanitized
+        }
+
+    private val _fovCircleSlots = mutableStateOf(settingsManager.fovCirclesDeg)
+    val fovCircleSlots: List<Float>
+        get() = _fovCircleSlots.value
+
+    fun updateFovCircleSlots(
+        values: List<Float>,
+        activateModeIfOff: String = SettingsManager.FOV_MODE_ALWAYS
+    ) {
+        val normalized = SettingsManager.normalizeFovCircles(values)
+        settingsManager.fovCirclesDeg = normalized
+        _fovCircleSlots.value = normalized
+        if (normalized.isEmpty()) {
+            fovCirclesMode = SettingsManager.FOV_MODE_OFF
+        } else if (fovCirclesMode == SettingsManager.FOV_MODE_OFF) {
+            fovCirclesMode = SettingsManager.sanitizeFovCirclesMode(activateModeIfOff)
+        }
+    }
+
     private val _showMapPosition = mutableStateOf(settingsManager.showMapPosition)
     var showMapPosition: Boolean
         get() = _showMapPosition.value

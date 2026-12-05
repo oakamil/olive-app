@@ -434,6 +434,7 @@ fun InfoPopup(
     title: String,
     onDismiss: () -> Unit,
     fillMaxWidth: Boolean = false,
+    maxWidth: Dp = 440.dp,
     headerAction: (@Composable () -> Unit)? = null,
     bottomBar: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
@@ -459,7 +460,7 @@ fun InfoPopup(
         dismissOnClickOutside = true,
         surfaceModifier = Modifier
             .padding(dialogPadding)
-            .widthIn(min = 200.dp, max = 440.dp)
+            .widthIn(min = 200.dp, max = maxWidth)
             .heightIn(max = maxCardHeight)
             .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
     ) {

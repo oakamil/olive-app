@@ -176,11 +176,11 @@ fun TextFieldValue.backspaceAtCursor(): TextFieldValue {
 }
 
 @Composable
-private fun isLandscapeWindowLayout(): Boolean {
+internal fun isLandscapeWindowLayout(minWidthDp: Dp = 480.dp): Boolean {
     val windowSize = LocalWindowInfo.current.containerSize
     if (windowSize.width <= 0 || windowSize.height <= 0) return false
     val widthDp = with(LocalDensity.current) { windowSize.width.toDp() }
-    return windowSize.width > windowSize.height && widthDp >= 480.dp
+    return windowSize.width > windowSize.height && widthDp >= minWidthDp
 }
 
 private fun landscapeKeyboardWidth(maxWidth: Dp): Dp =

@@ -6,6 +6,7 @@ package com.oakamil.olive
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Matrix
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan
@@ -14,6 +15,12 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.tan
+
+/** Exact Euclidean screen-space circle produced by stereographic projection of a sky circle. */
+data class ProjectedCircle(
+    val center: Offset,
+    val radiusPx: Float
+)
 
 /**
  * Conformal Stereographic Projection for full sky map rendering, gestures, and astrometric calculations
@@ -102,6 +109,45 @@ class SkyMapProjection(
     fun toScreenRaDec(ra: Double, dec: Double, frame: SkyHorizontalFrame): Pair<Float, Float>? {
         val (az, alt) = frame.raDecToAltAz(ra, dec)
         return toScreen(az, alt)
+    }
+
+    /**
+     * Projects an angular circle of [diameterDeg] degrees centered on [anchorScreenPt] to an exact
+     * Euclidean screen circle using the circle-preserving property of stereographic projection.
+     * Returns `null` when inputs are invalid or the circle approaches the rear antipode.
+     */
+    fun projectAngularCircle(anchorScreenPt: Offset, diameterDeg: Double): ProjectedCircle? {
+        if (!anchorScreenPt.isSpecified || scale <= 0.0 ||
+            !diameterDeg.isFinite() || diameterDeg <= 0.0 || diameterDeg >= 180.0
+        ) {
+            return null
+        }
+
+        val dx = (anchorScreenPt.x - halfWidth).toDouble()
+        val dy = (anchorScreenPt.y - halfHeight).toDouble()
+        val d = hypot(dx, dy)
+        val c = 2.0 * atan(d / (2.0 * scale))
+        val theta = Math.toRadians(diameterDeg * 0.5)
+
+        // Guard against the rear antipode where tan((c + theta) / 2) diverges.
+        if (c + theta >= 0.95 * PI) return null
+
+        val rIn = 2.0 * scale * tan((c - theta) * 0.5)
+        val rOut = 2.0 * scale * tan((c + theta) * 0.5)
+        val radiusPx = (0.5 * (rOut - rIn)).toFloat()
+        if (!radiusPx.isFinite() || radiusPx <= 0f) return null
+
+        val midR = 0.5 * (rOut + rIn)
+        val center = if (d > 1e-4) {
+            Offset(
+                (halfWidth + (dx / d) * midR).toFloat(),
+                (halfHeight + (dy / d) * midR).toFloat()
+            )
+        } else {
+            Offset(halfWidth, halfHeight)
+        }
+        if (!center.x.isFinite() || !center.y.isFinite()) return null
+        return ProjectedCircle(center, radiusPx)
     }
 
     /**
