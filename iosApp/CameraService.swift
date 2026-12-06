@@ -4,6 +4,9 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import os
+
+private let cameraLogger = Logger(subsystem: "com.oakamil.olive", category: "CameraService")
 
 /// AVFoundation capture pipeline feeding 8-bit Y-plane luminance frames into `crates/olive-ios`.
 ///
@@ -14,10 +17,10 @@ import Foundation
 /// - Exposure classes:
 ///   - Internal cameras use manual `.custom` exposure/ISO, locked optical-infinity focus (`0.92`),
 ///     disabled HDR/low-light boost, and 2016x1512 full-range Y-plane output.
-///   - External UVC cameras (iPadOS 17+ / macOS Continuity) split into Class A (supports
-///     `.continuousAutoExposure`, e.g. Sony IMX662: hardware AEC owns exposure and Rust skips
-///     pedestal trim) and Class B (supports `.custom` only, e.g. SmartSens SC2210: fixed-iris
-///     shutter priority at max ISO, with Rust software pedestal calibration).
+///   - External UVC cameras (iPadOS 17+ / macOS Continuity): iPadOS `UVCAssistant` exposes no
+///     `AVCaptureExposureMode` controls for third-party UVC devices (`AppleCameraSupport: No`),
+///     so firmware AE/AGC owns sensor exposure and gain while Olive locks the stream format and
+///     frame interval and flushes initial settle frames in `AppleCamera`.
 public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     public static let shared = CameraService()
 
@@ -274,14 +277,17 @@ public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBuffer
 
                 let matchesFormat: Bool
                 if let targetFormat = targetFormat {
-                    let checkFps = targetFps > 0
-                        ? Double(targetFps)
-                        : (format.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 30.0)
+                    // Classify using the format's max FPS (a single UVC format descriptor has one
+                    // wire codec across its full FPS range; if max FPS exceeds USB 2.0 uncompressed
+                    // bandwidth, the stream is compressed even when running at a slower FPS).
+                    let formatMaxFps = format.videoSupportedFrameRateRanges
+                        .map { $0.maxFrameRate }
+                        .max() ?? Double(targetFps > 0 ? targetFps : 30)
                     let classified = classifyExternalFormatName(
                         subType: subType,
                         width: dims.width,
                         height: dims.height,
-                        fps: checkFps
+                        fps: formatMaxFps
                     )
                     matchesFormat = classified.caseInsensitiveCompare(targetFormat) == .orderedSame
                 } else {
@@ -317,15 +323,7 @@ public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBuffer
                     }
                     if let match = resMatches.first { return match }
                 }
-                // Fallback 2: match resolution
-                if targetWidth > 0 && targetHeight > 0 {
-                    let resMatches = device.formats.filter { format in
-                        let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-                        return dims.width == targetWidth && dims.height == targetHeight
-                    }
-                    if let match = resMatches.first { return match }
-                }
-                // Fallback 3: highest resolution format
+                // Fallback 2: highest resolution format
                 return device.formats.max(by: { a, b in
                     let dimsA = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
                     let dimsB = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
@@ -491,29 +489,43 @@ public final class CameraService: NSObject, AVCaptureVideoDataOutputSampleBuffer
                 self.appliedExposureUs = nominalExposureUs
             }
 
+            let exposureModeLabel: String
             if device.isExposureModeSupported(.continuousAutoExposure) {
-                // Class A (Sony IMX662): Native Hardware AEC
                 device.exposureMode = .continuousAutoExposure
                 if device.maxExposureTargetBias > 0.0 {
                     device.setExposureTargetBias(device.maxExposureTargetBias, completionHandler: nil)
                 }
                 self.isAutoExposure = true
                 olive_ios_set_camera_is_ae(true)
+                exposureModeLabel = "continuousAutoExposure"
             } else if device.isExposureModeSupported(.custom) {
-                // Class B (SmartSens SC2210): Fixed-Iris Shutter Priority + Max ISO
                 device.setExposureModeCustom(duration: clampedDuration, iso: device.activeFormat.maxISO, completionHandler: nil)
                 self.appliedIso = device.activeFormat.maxISO
                 self.isAutoExposure = false
                 olive_ios_set_camera_is_ae(false)
+                exposureModeLabel = "custom"
             } else if device.isExposureModeSupported(.autoExpose) {
                 device.exposureMode = .autoExpose
                 self.isAutoExposure = true
                 olive_ios_set_camera_is_ae(true)
+                exposureModeLabel = "autoExpose"
             } else if device.isExposureModeSupported(.locked) {
                 device.exposureMode = .locked
                 self.isAutoExposure = false
                 olive_ios_set_camera_is_ae(false)
+                exposureModeLabel = "locked"
+            } else {
+                // Third-party UVC cameras under iPadOS UVCAssistant expose no AVFoundation
+                // exposure modes; firmware AE/AGC owns exposure.
+                self.isAutoExposure = true
+                olive_ios_set_camera_is_ae(true)
+                exposureModeLabel = "firmwareAE"
             }
+            let activeDims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            let activeFourCC = fourCCToString(CMFormatDescriptionGetMediaSubType(device.activeFormat.formatDescription))
+            cameraLogger.info(
+                "External camera started: \(device.localizedName, privacy: .public) \(activeDims.width)x\(activeDims.height) '\(activeFourCC, privacy: .public)' @ \(nominalFps, format: .fixed(precision: 1)) fps (exposureMode=\(exposureModeLabel, privacy: .public))"
+            )
         } else {
             self.isAutoExposure = false
             // Internal iPhone configuration
@@ -912,6 +924,16 @@ public func olive_ios_get_external_camera_formats() -> UnsafeMutablePointer<CCha
         let isYuv = isYuvCodec(subType: subType)
         guard isMjpeg || isYuv else { continue }
 
+        let formatMaxFps = format.videoSupportedFrameRateRanges
+            .map { $0.maxFrameRate }
+            .max() ?? 30.0
+        let formatName = classifyExternalFormatName(
+            subType: subType,
+            width: dims.width,
+            height: dims.height,
+            fps: formatMaxFps
+        )
+
         for range in format.videoSupportedFrameRateRanges {
             let minFps = Int(floor(range.minFrameRate))
             let maxFps = Int(ceil(range.maxFrameRate))
@@ -926,29 +948,22 @@ public func olive_ios_get_external_camera_formats() -> UnsafeMutablePointer<CCha
             }()
 
             for stdFps in candidateFpsList {
-                // If this is video-range '420v' but the device also provides full-range '420f'
-                // for this exact resolution and frame rate, skip '420v' so full range is preserved!
+                // Skip compressed video-range '420v' (e.g. H.264) when full-range '420f' (MJPEG)
+                // exists at the same resolution and FPS, but preserve genuine uncompressed '420v'
+                // (YUV2) whose max FPS fits USB 2.0 bandwidth (e.g. WDR U20CAM 1080p @ 5 fps).
                 if subType == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+                   formatName != "YUV2" &&
                    hasFullRangeForDimsAndFps(dims.width, dims.height, stdFps) {
                     continue
                 }
-
-                // Determine physical wire format consistently with setupCaptureSession:
-                // On USB 2.0 (High Speed), max isochronous bandwidth is 24,576,000 bytes/sec.
-                // Any mode whose uncompressed rate exceeds 24.576 MB/s or decodes to full-range '420f'
-                // is transported as compressed MJPEG over USB; modes <= 24.576 MB/s can use YUV2.
-                let formatName = classifyExternalFormatName(
-                    subType: subType,
-                    width: dims.width,
-                    height: dims.height,
-                    fps: Double(stdFps)
-                )
 
                 let key = "\(dims.width)x\(dims.height)@\(stdFps):\(formatName)"
                 if seenKeys.contains(key) { continue }
                 seenKeys.insert(key)
 
-                print("[CameraService] Discovered external format: \(dims.width)x\(dims.height) '\(fourCC)' @ \(stdFps) fps -> \(formatName)")
+                cameraLogger.info(
+                    "Discovered external format: \(dims.width)x\(dims.height) '\(fourCC, privacy: .public)' @ \(stdFps) fps -> \(formatName, privacy: .public)"
+                )
                 formatsList.append([
                     "width": Int(dims.width),
                     "height": Int(dims.height),
