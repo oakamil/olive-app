@@ -13,7 +13,7 @@ Olive Finder turns an Android phone, iPhone, or iPad into an electronic finder a
 - **Sky Time Simulation (1900–2050):** Step forward or backward in time (`1m`, `1h`, `1d`, `1mo`, `1y`) or enter a custom date and time with IAU 1976 axial precession and DE421/MPC solar system ephemerides.
 - **Offline Catalog:** Search and filter Deep Sky Objects (Messier, NGC, IC, Caldwell, Collinder, Herschel 400, Barnard, Sharpless, Abell, Arp, and more), bright and multiple stars, planets, the Moon, asteroids, and comets.
 - **Observing Lists & Logging:** Create custom observing lists, log observations with notes and equipment details, and import or export lists and logs as CSV files.
-- **Internal & USB Camera Support:** Use the built-in camera or connect an external UVC astronomy camera on Android or iPad (an SC2210 sensor with a 25mm lens is recommended), with automatic exposure and gain control.
+- **Internal & USB Camera Support:** Use the built-in camera or connect a [supported external UVC camera](https://oakamil.github.io/olive-app/faq.html#recommended-cameras) on Android or iPad, with automatic exposure and gain control.
 - **Hybrid Tracking:** Combines continuous plate-solving with internal motion sensors for responsive positional updates while slewing.
 - **Boresight Calibration & Focus:** Align the targeting reticle with your telescope's optical center and inspect live star HFR readouts while focusing.
 - **Night-Vision UI:** Red night-vision and day themes, custom built-in keyboards, reversible left/right layout, screen brightness control, and low-power dimming.

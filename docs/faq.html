@@ -157,17 +157,27 @@
     <article class="faq-item" id="recommended-cameras">
       <h3>Which devices and external USB cameras are supported?</h3>
       <p>
-        External USB (UVC) astronomy cameras are supported on <strong>Android</strong> (devices with USB Host / OTG) and <strong>iPad</strong> (iPadOS 17+ with USB-C external camera support). External UVC cameras are not supported on iPhone due to iOS system restrictions.
+        External USB (UVC) cameras are supported on <strong>Android</strong> (devices with USB Host / OTG) and <strong>iPad</strong> (iPadOS 17+ with USB-C external camera support). External UVC cameras are not supported on iPhone due to iOS system restrictions.
       </p>
-      <p>Recommended camera and lens pairings:</p>
+      <p>Recommended camera and lens pairings by platform:</p>
       <ul>
-        <li><strong>ELP SC2210</strong> USB camera with a <strong>25mm lens</strong>, or an adjustable/varifocal lens set between <strong>12mm and 25mm</strong></li>
-        <li><strong>Innomaker IMX662</strong> USB camera with a <strong>16mm or 25mm lens</strong></li>
-        <li><strong>Innomaker U20CAM-1080P-WDR</strong> USB camera with a <strong>16mm lens</strong></li>
-        <li><strong>Innomaker U20CAM-1080P</strong> USB camera with a <strong>16mm lens</strong></li>
+        <li>
+          <strong>Recommended for both iPad and Android:</strong>
+          <ul>
+            <li><strong>Innomaker U20CAM-IMX662</strong> with a <strong>16mm or 25mm lens</strong> &mdash; best overall low-light sensitivity (Sony STARVIS 2 with High Conversion Gain) and supports uncompressed <code>5 fps</code> and <code>20 fps</code> binned capture on both iPad and Android.</li>
+            <li><strong>Innomaker U20CAM-1080P-WDR</strong> with a <strong>16mm lens</strong> &mdash; wide <code>5&ndash;30 fps</code> frame-rate selection (including uncompressed <code>5 fps</code>) on both iPad and Android, with good headroom under light-polluted skies.</li>
+            <li><strong>Innomaker U20CAM-1080P</strong> (<code>S1</code>) with a <strong>16mm lens</strong> &mdash; lower-cost option supporting uncompressed <code>5 fps</code> and <code>30 fps</code> on both iPad and Android.</li>
+          </ul>
+        </li>
+        <li>
+          <strong>Recommended for Android (supported on iPad with limitations):</strong>
+          <ul>
+            <li><strong>ELP SC2210</strong> with a <strong>25mm lens</strong> (or a <strong>12&ndash;25mm</strong> varifocal lens) &mdash; strong performer on Android, where Olive directly controls shutter, gain, black level, and <code>5 fps</code> uncompressed capture. On iPad, iPadOS restricts USB camera controls and hides its <code>5 fps</code> mode (limiting it to <code>15&ndash;30 fps</code> MJPEG with slower automatic dark-sky gain adaptation).</li>
+          </ul>
+        </li>
       </ul>
       <p>
-        Plug in your camera, open <strong>Start Engine</strong>, and select <strong>External (USB/UVC) Camera</strong>. If you have trouble picking up enough stars, try a slower <strong>Camera Frame Rate</strong> in <strong>Start Engine</strong>—a slower frame rate gives each frame a longer exposure window to pull in fainter stars (while faster frame rates trade exposure time for quicker updates).
+        <strong>Tip:</strong> Prefer USB camera modules that support slow frame rates (<code>5&ndash;15 fps</code>) over <code>30 fps</code>-locked boards, especially under light pollution where longer per-frame exposures pull faint stars cleanly above skyglow. Plug in your camera, open <strong>Start Engine</strong>, select <strong>External (USB/UVC) Camera</strong>, and lower <strong>Camera Frame Rate</strong> if you need to pick up fainter stars.
       </p>
     </article>
 
