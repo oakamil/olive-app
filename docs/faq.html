@@ -42,7 +42,7 @@
     <article class="faq-item" id="auto-mode">
       <h3>Should I use Auto or Manual camera settings?</h3>
       <p>
-        Start with <strong>Auto</strong> (<strong>Start Engine &rarr; Camera Settings &rarr; Auto</strong>). In Auto mode, Olive dynamically adjusts exposure, ISO/gain, star sensitivity, and internal camera calibration so you can start plate-solving without manual tuning.
+        Start with <strong>Auto</strong> (<strong>Start Engine &rarr; Camera Settings &rarr; Auto</strong>). On internal cameras, Auto dynamically tunes exposure, ISO, star sensitivity, and focus calibration; on external USB cameras, it applies ready-to-use defaults at your chosen frame rate so you can start plate-solving without manual tuning.
       </p>
       <p>
         <strong>Note:</strong> Phone camera hardware and sky conditions vary widely. Heavy light pollution, haze, bright moonlight, edge obstructions, or quirks on specific phone models can occasionally prevent Auto mode from locking on. If Auto struggles, try adjusting <a href="#focus-and-zoom">Focus and Zoom</a>, <a href="#reset-auto">resetting Auto calibration</a> on a clear patch of sky, or switching to <a href="#manual-settings">Manual mode</a>.
@@ -87,7 +87,7 @@
             <li><strong>Camera Frame Rate (in Start Engine):</strong> Frame rate governs per-frame exposure—choose a slower frame rate to give each frame longer exposure time to pull in faint stars.</li>
             <li><strong>Downsampling:</strong> Recommended at <strong>2x2</strong> for 1080p+ cameras, or <strong>Off</strong> if the camera is below 1080p.</li>
             <li><strong>Stacking Frames:</strong> Increase stacking (<code>1&ndash;10</code> frames) if single frames don't capture enough stars to solve.</li>
-            <li><strong>Gain, Brightness &amp; Star Sensitivity:</strong> Adjust in <strong>Camera / Align</strong> while watching detected stars and live HFR.</li>
+            <li><strong>Brightness, Star Sensitivity &amp; Gain (Android):</strong> Adjust in <strong>Camera / Align</strong> while watching detected stars and live HFR (<strong>Brightness</strong> also remains adjustable in Auto mode; on iPad, camera gain is managed automatically by the camera firmware).</li>
           </ul>
         </li>
       </ul>
@@ -145,10 +145,10 @@
     <article class="faq-item" id="reset-imu">
       <h3>My sky map drifts or moves the wrong way when slewing—how do I reset the motion sensor (IMU)?</h3>
       <p>
-        When <strong>Motion Sensor</strong> is enabled with your phone's internal camera, Olive stores IMU calibration data to smoothly track telescope movement between camera plate solves.
+        When <strong>Motion Sensor</strong> is enabled (with your phone or tablet rigidly mounted to the telescope), Olive stores IMU calibration data to smoothly track telescope movement between camera plate solves.
       </p>
       <p>
-        If the sky map drifts, jumps, or slews in the wrong direction—or whenever you <strong>add or remove a mirror</strong> or change how your phone is mounted—stop the engine, open <strong>Start Engine &rarr; Motion Sensor</strong>, and tap <strong>Reset</strong> to clear the stored IMU calibration so it recalibrates fresh. You can also switch Motion Sensor <strong>Off</strong> to rely purely on camera plate-solving.
+        If the sky map drifts, jumps, or slews in the wrong direction—or whenever you <strong>add or remove a mirror</strong> or change how your device is mounted—stop the engine, open <strong>Start Engine &rarr; Motion Sensor</strong>, and tap <strong>Reset</strong> to clear the stored IMU calibration so it recalibrates fresh. You can also switch Motion Sensor <strong>Off</strong> to rely purely on camera plate-solving.
       </p>
     </article>
 
