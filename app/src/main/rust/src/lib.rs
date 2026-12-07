@@ -637,6 +637,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
                 auto_mode: auto_mode != 0 && internal_camera_id_str != "demo",
                 is_adaptive_camera: internal_camera_id_str != "demo",
                 noise_filter: true,
+                min_noise_floor: 0.0,
                 initial_fov: camera.get_config().and_then(|c| c.initial_fov),
                 use_observer_location: internal_camera_id_str != "demo",
             };
@@ -2053,6 +2054,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
                 auto_mode: auto_mode != 0,
                 is_adaptive_camera: false,
                 noise_filter: false,
+                min_noise_floor: 0.0,
                 initial_fov: camera.get_config().and_then(|c| c.initial_fov),
                 use_observer_location: true,
             };

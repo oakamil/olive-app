@@ -78,48 +78,15 @@ pub struct AppleCamera {
     image_cvar: Condvar,
     stopped: AtomicBool,
     saved_state: Mutex<Option<(i32, f32, f32)>>,
-    // Stacking and Autonomous Software Pedestal Trim
+    // Stacking, cold-start settle flush, and manual brightness offset
     stack_count: AtomicUsize,
-    is_auto: bool,
     is_ae: AtomicBool,
     settle_frames: AtomicU32,
-    calibrated: AtomicBool,
-    pedestal_delta: AtomicI32,
     user_brightness: AtomicI32,
     accumulator: Mutex<Vec<u8>>,
     current_stack_idx: AtomicUsize,
     last_timestamp_ns: AtomicI64,
     measured_frame_interval_us: AtomicI64,
-}
-
-fn measure_p5_and_median(y_plane: &[u8]) -> (i32, i32) {
-    let mut hist = [0u32; 256];
-    let mut count = 0u32;
-    // Step by 64 bytes to align with ARM64 L1 cache lines (saving memory bandwidth)
-    for &val in y_plane.iter().step_by(64) {
-        hist[val as usize] += 1;
-        count += 1;
-    }
-    if count == 0 {
-        return (10, 10);
-    }
-    let target_p5 = ((count * 5) / 100).max(1);
-    let target_median = (count / 2).max(1);
-    let mut cum = 0u32;
-    let mut p5 = None;
-    let mut median = None;
-
-    for (val, &c) in hist.iter().enumerate() {
-        cum += c;
-        if p5.is_none() && cum >= target_p5 {
-            p5 = Some(val as i32);
-        }
-        if median.is_none() && cum >= target_median {
-            median = Some(val as i32);
-            break;
-        }
-    }
-    (p5.unwrap_or(10), median.unwrap_or(10))
 }
 
 impl AppleCamera {
@@ -128,7 +95,6 @@ impl AppleCamera {
         height: u32,
         initial_fov: Option<f32>,
         initial_zoom: f32,
-        is_auto: bool,
         is_external: bool,
     ) -> Arc<Self> {
         let (camera_type, model) = if is_external {
@@ -167,11 +133,8 @@ impl AppleCamera {
             stopped: AtomicBool::new(false),
             saved_state: Mutex::new(None),
             stack_count: AtomicUsize::new(1),
-            is_auto,
             is_ae: AtomicBool::new(false),
             settle_frames: AtomicU32::new(0),
-            calibrated: AtomicBool::new(true),
-            pedestal_delta: AtomicI32::new(0),
             user_brightness: AtomicI32::new(50),
             accumulator: Mutex::new(Vec::new()),
             current_stack_idx: AtomicUsize::new(0),
@@ -226,8 +189,6 @@ impl AppleCamera {
     pub fn set_is_ae(&self, is_ae: bool) {
         self.is_ae.store(is_ae, Ordering::SeqCst);
         self.settle_frames.store(10, Ordering::SeqCst);
-        self.calibrated.store(!self.is_auto, Ordering::SeqCst);
-        self.pedestal_delta.store(0, Ordering::SeqCst);
         self.current_stack_idx.store(0, Ordering::SeqCst);
     }
 
@@ -256,32 +217,6 @@ impl AppleCamera {
             return;
         }
 
-        // Autonomous Pedestal Calibration for Class B (Manual/Shutter Priority)
-        if !self.calibrated.load(Ordering::Relaxed) {
-            if self.is_ae.load(Ordering::Relaxed) {
-                // Class A (Sony IMX662 AEC): Native auto-exposure active.
-                // Settle frames flushed; bypass pedestal calibration so AEC meters cleanly.
-                self.calibrated.store(true, Ordering::Relaxed);
-            } else {
-                // Class B (SmartSens SC2210): Measure 5th percentile with 64-byte stride (ARM64 cache line)
-                let (p5, median) = measure_p5_and_median(&data);
-                if median > 100 {
-                    info!(
-                        "Daytime scene detected (median={}). Skipping Class B pedestal calibration.",
-                        median
-                    );
-                } else {
-                    let delta = (10 - p5).clamp(-50, 50);
-                    info!(
-                        "AppleCamera Class B pedestal calibrated: P5={}, delta={}",
-                        p5, delta
-                    );
-                    self.pedestal_delta.store(delta, Ordering::Relaxed);
-                }
-                self.calibrated.store(true, Ordering::Relaxed);
-            }
-        }
-
         let last_ns = self.last_timestamp_ns.swap(timestamp_ns, Ordering::Relaxed);
         let mut measured_us = 0i64;
         if last_ns > 0 && timestamp_ns > last_ns {
@@ -308,9 +243,7 @@ impl AppleCamera {
                 .store(effective_exposure_us, Ordering::Relaxed);
         }
 
-        let auto_delta = self.pedestal_delta.load(Ordering::Relaxed);
-        let user_offset = self.user_brightness.load(Ordering::Relaxed) - 50;
-        let delta = auto_delta + user_offset;
+        let delta = self.user_brightness.load(Ordering::Relaxed) - 50;
 
         let apply_delta = |b: u8| -> u8 {
             if delta > 0 {
@@ -428,12 +361,18 @@ impl CameraTrait for AppleCamera {
     }
 
     fn get_gain_range(&self) -> (f32, f32, f32) {
+        if self.is_external {
+            return (100.0, 100.0, 100.0);
+        }
         let min_g = f32::from_bits(self.hardware_min_gain.load(Ordering::Relaxed));
         let max_g = f32::from_bits(self.hardware_max_gain.load(Ordering::Relaxed));
         (min_g, max_g, max_g)
     }
 
     fn set_gain(&self, gain: f32) {
+        if self.is_external {
+            return;
+        }
         self.gain.store(gain as i32, Ordering::SeqCst);
         self.notify_hardware(self.get_exposure(), gain, -1.0, -1.0);
     }
@@ -683,7 +622,7 @@ mod tests {
 
     #[test]
     fn test_optical_infinity_initial_focus() {
-        let camera = AppleCamera::new(1920, 1080, Some(65.0), 1.0, true, false);
+        let camera = AppleCamera::new(1920, 1080, Some(65.0), 1.0, false);
         let cfg = camera.get_config().expect("Config should exist");
         assert_eq!(
             cfg.camera_type,
@@ -694,7 +633,7 @@ mod tests {
         let focus = camera.get_focus().expect("Focus should be available");
         assert!((focus - OPTICAL_INFINITY_FOCUS).abs() < 1e-4);
 
-        let ext_camera = AppleCamera::new(1920, 1080, None, 1.0, true, true);
+        let ext_camera = AppleCamera::new(1920, 1080, None, 1.0, true);
         let ext_cfg = ext_camera.get_config().expect("Config should exist");
         assert_eq!(ext_cfg.camera_type, CameraType::External);
         assert!(ext_camera.get_focus().is_none());
@@ -702,7 +641,7 @@ mod tests {
 
     #[test]
     fn test_atomic_focus_bits() {
-        let camera = AppleCamera::new(1920, 1080, None, 1.0, true, false);
+        let camera = AppleCamera::new(1920, 1080, None, 1.0, false);
         camera.set_focus(0.918);
         let f = camera.get_focus().unwrap();
         assert!((f - 0.918).abs() < 1e-4);
@@ -710,7 +649,7 @@ mod tests {
 
     #[test]
     fn test_stride_aware_frame_push() {
-        let camera = AppleCamera::new(4, 2, None, 1.0, true, false);
+        let camera = AppleCamera::new(4, 2, None, 1.0, false);
         set_active_apple_camera(Some(camera.clone()));
 
         // 4 pixels per row with 2 bytes padding -> stride = 6
@@ -733,7 +672,7 @@ mod tests {
 
     #[test]
     fn test_exposure_range_and_adjustment() {
-        let camera = AppleCamera::new(1920, 1080, None, 1.0, true, false);
+        let camera = AppleCamera::new(1920, 1080, None, 1.0, false);
         assert_eq!(camera.get_exposure_range(), Some((16_667, 1_000_000)));
 
         camera.set_exposure(500_000);
@@ -755,7 +694,7 @@ mod tests {
 
     #[test]
     fn test_multi_frame_stacking() {
-        let camera = AppleCamera::new(2, 2, None, 1.0, true, true);
+        let camera = AppleCamera::new(2, 2, None, 1.0, true);
         camera.set_stack_count(2);
 
         // Frame 1
@@ -795,13 +734,15 @@ mod tests {
     }
 
     #[test]
-    fn test_pedestal_trim_calibration() {
-        let camera = AppleCamera::new(64, 1, None, 1.0, true, true);
-        // Arm Class B external camera mode
-        camera.set_is_ae(false);
+    fn test_external_camera_fixed_gain_and_settle_flush() {
+        let camera = AppleCamera::new(64, 1, None, 1.0, true);
+        assert_eq!(camera.get_gain_range(), (100.0, 100.0, 100.0));
+        camera.set_gain(800.0);
+        assert_eq!(camera.get_gain(), 100.0);
+
+        camera.set_is_ae(true);
         assert_eq!(camera.settle_frames.load(Ordering::Relaxed), 10);
 
-        // Flush 10 settle frames
         for _ in 0..10 {
             camera.push_raw_luminance(
                 vec![0; 64],
@@ -809,81 +750,37 @@ mod tests {
                 1,
                 SystemTime::now(),
                 0,
-                33000,
+                33_333,
                 100.0,
                 Instant::now(),
                 1.0,
             );
         }
         assert_eq!(camera.settle_frames.load(Ordering::Relaxed), 0);
-        assert!(!camera.calibrated.load(Ordering::Relaxed));
+        assert!(camera.get_last_capture().is_none());
 
-        // Frame 11: Calibration frame with low floor (P5 = 4)
-        // Stride 64 samples the first pixel
-        let mut cal_frame = vec![4u8; 64];
-        cal_frame[0] = 4;
         camera.push_raw_luminance(
-            cal_frame,
+            vec![12; 64],
             64,
             1,
             SystemTime::now(),
             0,
-            33000,
+            66_667,
             100.0,
             Instant::now(),
             1.0,
         );
-
-        assert!(camera.calibrated.load(Ordering::Relaxed));
-        // delta = 10 - 4 = 6
-        assert_eq!(camera.pedestal_delta.load(Ordering::Relaxed), 6);
-
-        // Verify the delivered image has the +6 pedestal offset applied (4 + 6 = 10)
         let img = camera
             .get_last_capture()
-            .expect("Should have received calibrated image");
-        assert_eq!(img.data[0], 10);
-
-        // Daytime scene (median > 100) skips pedestal calibration
-        camera.set_is_ae(false);
-        for _ in 0..10 {
-            camera.push_raw_luminance(
-                vec![150; 64],
-                64,
-                1,
-                SystemTime::now(),
-                0,
-                33000,
-                100.0,
-                Instant::now(),
-                1.0,
-            );
-        }
-        camera.push_raw_luminance(
-            vec![150; 64],
-            64,
-            1,
-            SystemTime::now(),
-            0,
-            33000,
-            100.0,
-            Instant::now(),
-            1.0,
-        );
-        assert!(camera.calibrated.load(Ordering::Relaxed));
-        assert_eq!(camera.pedestal_delta.load(Ordering::Relaxed), 0);
-
-        // Manual mode skips pedestal calibration altogether
-        let manual_cam = AppleCamera::new(64, 1, None, 1.0, false, true);
-        manual_cam.set_is_ae(false);
-        assert!(manual_cam.calibrated.load(Ordering::Relaxed));
-        assert_eq!(manual_cam.pedestal_delta.load(Ordering::Relaxed), 0);
+            .expect("Frame after settle flush should be delivered");
+        assert_eq!(img.data[0], 12);
+        assert_eq!(camera.get_exposure(), 66_667);
     }
 
     #[test]
     fn test_software_brightness_and_exposure_sync() {
-        let camera = AppleCamera::new(2, 2, None, 1.0, true, true);
-        // Stacking = 1, calibrated = true, delta = 0
+        let camera = AppleCamera::new(2, 2, None, 1.0, true);
+        // Stacking = 1, delta = 0
         assert_eq!(camera.get_brightness(), 50);
         assert_eq!(camera.get_exposure(), 250_000);
 
