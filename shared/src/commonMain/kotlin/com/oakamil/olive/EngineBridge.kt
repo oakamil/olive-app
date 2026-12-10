@@ -12,8 +12,8 @@ class LatestFrame(
 
 /**
  * Platform bridge between shared Compose/Kotlin code and the native camera, plate-solving,
- * and DE421/Keplerian ephemeris engine. Stats, camera lists, and ephemeris responses are
- * JSON-encoded strings; GoTo/sync coordinates are in J2000 degrees.
+ * Wi-Fi mount control, and DE421/Keplerian ephemeris engine. Stats, camera lists, and ephemeris
+ * responses are JSON-encoded strings; GoTo/sync coordinates are in J2000 degrees.
  */
 interface EngineBridge {
     fun startNativeCameraEngine(
@@ -90,9 +90,16 @@ interface EngineBridge {
     fun clearAlignTargetPixel()
     fun syncTelescope()
     fun syncTelescopeToTarget(ra: Double, dec: Double)
+
+    /** Connects to (or live-updates options on) a Wi-Fi mount using a canonical [SupportedMount.id] `protocol`. */
     fun configureMount(protocol: String, host: String, port: Int, keepTargetCentered: Boolean)
     fun disconnectMount()
     fun abortMountSlew()
+
+    /**
+     * Drives manual directional slewing (`axis1Dir`/`axis2Dir` in `-1..1`, `speed` in `1..9`);
+     * callers must re-send periodically while held to renew the native dead-man timer.
+     */
     fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)
     fun stopManualMountSlew()
     fun setMountZeroPosition()

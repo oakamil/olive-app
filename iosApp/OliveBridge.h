@@ -178,14 +178,17 @@ void olive_ios_set_align_target_pixel(double x, double y);
 void olive_ios_clear_align_target_pixel(void);
 void olive_ios_sync_telescope(void);
 void olive_ios_sync_telescope_to_target(double ra, double dec);
+// `protocol`: "ioptron", "skywatcher", or "celestron"; `port` > 0.
 void olive_ios_configure_mount(const char *protocol, const char *host, uint16_t port, bool keep_target_centered);
 void olive_ios_disconnect_mount(void);
 void olive_ios_abort_mount_slew(void);
+// `axis*_dir` in -1..=1, `speed` in 1..=9 (0 stops); call periodically while held to renew dead-man timer.
 void olive_ios_manual_mount_slew(int8_t axis1_dir, int8_t axis2_dir, uint8_t speed);
 void olive_ios_stop_manual_mount_slew(void);
 void olive_ios_set_mount_zero_position(void);
 void olive_ios_goto_mount_zero_position(void);
 void olive_ios_search_mount_zero_position(void);
+// Background lifecycle: `begin_suspend_mount` returns 0 when disabled, or an epoch for `wait_mount_suspended`.
 uint64_t olive_ios_begin_suspend_mount(void);
 bool olive_ios_wait_mount_suspended(uint64_t epoch, uint64_t timeout_ms);
 void olive_ios_resume_mount(void);

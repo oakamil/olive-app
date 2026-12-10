@@ -4,8 +4,8 @@
 //! Android JNI entry points for `com.oakamil.olive.OliveEngine`.
 //!
 //! Manages the global Tokio runtimes, engine lifecycle thread, active camera (`AndroidCamera`,
-//! `AndroidUvcCamera`, or `DummyCamera`), LX200/ASCOM Alpaca socket handoffs, JPL ephemeris
-//! queries, and targeted `libuvc` ABI workarounds.
+//! `AndroidUvcCamera`, or `DummyCamera`), LX200/ASCOM Alpaca socket handoffs, Wi-Fi mount control,
+//! JPL ephemeris queries, and targeted `libuvc` ABI workarounds.
 
 use jni::errors::Error as JniError;
 use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JObjectArray, JString};
@@ -32,6 +32,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use tokio::sync::oneshot::{Receiver as OneshotReceiver, channel as oneshot_channel};
 
 pub mod android_camera;
 pub mod android_imu;
@@ -231,9 +232,9 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
     }
 }
 
-fn prepare_engine_restart(lifecycle: &MutexGuard<'_, ()>) -> tokio::sync::oneshot::Receiver<()> {
+fn prepare_engine_restart(lifecycle: &MutexGuard<'_, ()>) -> OneshotReceiver<()> {
     stop_engine_locked(lifecycle);
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let (tx, rx) = oneshot_channel();
     *lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX") = Some(tx);
     rx
 }
@@ -503,6 +504,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_initJni(
     if ANDROID_JNI.get().is_none() {
         let bridge_res = (|| -> Result<AndroidJniBridge, JniError> {
             let jvm = env.get_java_vm()?;
+            // `OliveEngine.initJni` is an instance method on Kotlin `object OliveEngine` (not `@JvmStatic`),
+            // so `this_obj` is `OliveEngine.INSTANCE` and `get_object_class` yields `OliveEngine.class`.
             let cls = env.get_object_class(&this_obj)?;
             let olive_engine_class = env.new_global_ref(&cls)?;
             Ok(AndroidJniBridge {
@@ -757,7 +760,10 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_stopEngine(_env: JNIEnv, _class: JClass) {
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeStopEngine(
+    _env: JNIEnv,
+    _class: JClass,
+) {
     let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
     stop_engine_locked(&lifecycle);
 }
@@ -1386,27 +1392,27 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_clearGoToTarget(
     _class: JClass,
 ) {
     let mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
-        if let Ok(mut state) = state_arc.write() {
-            state.requested_target_ra = None;
-            state.requested_target_dec = None;
-            state.requested_target_epoch = None;
-            state.target_ra = None;
-            state.target_dec = None;
-            state.requested_target_clear = true;
-            // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
-            // seq strictly follows any GoTo that t2 dispatched before this clear.
-            if let Some(ref handle) = mount {
-                handle.clear_target();
-            }
-            state.mount_clear_dispatched = mount.is_some();
-            info!("Target slew cleared via JNI");
-        }
-    } else {
+    let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").clone() else {
         if let Some(ref handle) = mount {
             handle.clear_target();
         }
         warn!("clearGoToTarget called but ENGINE_STATE is not initialized");
+        return;
+    };
+    if let Ok(mut state) = state_arc.write() {
+        state.requested_target_ra = None;
+        state.requested_target_dec = None;
+        state.requested_target_epoch = None;
+        state.target_ra = None;
+        state.target_dec = None;
+        state.requested_target_clear = true;
+        // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
+        // seq strictly follows any GoTo that t2 dispatched before this clear.
+        if let Some(ref handle) = mount {
+            handle.clear_target();
+        }
+        state.mount_clear_dispatched = mount.is_some();
+        info!("Target slew cleared via JNI");
     }
 }
 
@@ -1480,52 +1486,61 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
     }
 }
 
+/// Connects or updates the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`).
+/// Returns `1` when accepted by an active `MOUNT_HANDLE`, or `0` if rejected/stopped.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
     mut env: JNIEnv,
     _class: JClass,
     protocol: JString,
     host: JString,
     port: jint,
     keep_target_centered: jboolean,
-) {
+) -> jboolean {
     let protocol_str = match jstring_to_string(&mut env, &protocol, "mount_protocol") {
         Ok(s) => s,
         Err(e) => {
             warn!("{}", e);
-            return;
+            return 0;
         }
     };
     let Some(parsed_protocol) = MountProtocol::parse(&protocol_str) else {
         warn!("Ignoring unknown mount protocol {:?}", protocol_str);
-        return;
+        return 0;
     };
     let host_str = match jstring_to_string(&mut env, &host, "mount_host") {
         Ok(s) => s.trim().to_string(),
         Err(e) => {
             warn!("{}", e);
-            return;
+            return 0;
         }
     };
-    if host_str.is_empty() || !(1..=65535).contains(&port) {
+    let Some(port_u16) = u16::try_from(port).ok().filter(|&p| p != 0) else {
         warn!(
             "Ignoring invalid mount endpoint host={:?} port={}",
             host_str, port
         );
-        return;
+        return 0;
+    };
+    if host_str.is_empty() {
+        warn!(
+            "Ignoring invalid mount endpoint host={:?} port={}",
+            host_str, port
+        );
+        return 0;
     }
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.configure(Some(MountConfig {
-            protocol: parsed_protocol,
-            host: host_str,
-            port: port as u16,
-            keep_target_centered: keep_target_centered != 0,
-            gem_meridian_flip: true,
-        }));
-    } else {
+    let Some(mount) = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone() else {
         warn!("configureMount called but MOUNT_HANDLE is not initialized");
-    }
+        return 0;
+    };
+    mount.configure(Some(MountConfig {
+        protocol: parsed_protocol,
+        host: host_str,
+        port: port_u16,
+        keep_target_centered: keep_target_centered != 0,
+        gem_meridian_flip: true,
+    }));
+    1
 }
 
 fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
@@ -1536,7 +1551,7 @@ fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_disconnectMount(
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeDisconnectMount(
     _env: JNIEnv,
     _class: JClass,
 ) {
@@ -1551,6 +1566,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_abortMountSlew(
     with_mount_handle(|m| m.abort());
 }
 
+/// Drives manual directional slewing (`axis*_dir` in `-1..=1`, `speed` in `1..=9`; `0` stops)
+/// and renews the native dead-man watchdog while held.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_manualMountSlew(
     _env: JNIEnv,

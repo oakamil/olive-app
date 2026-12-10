@@ -16,6 +16,7 @@ enum class EngineStatus(val rawValue: String) {
     }
 }
 
+/** Connection, calibration, and motion state reported by the native mount controller. */
 enum class MountUiState(val rawValue: String) {
     DISABLED("Disabled"),
     CONNECTING("Connecting"),
@@ -57,6 +58,7 @@ enum class MountUiState(val rawValue: String) {
     }
 }
 
+/** Wi-Fi telescope mount presets and canonical protocol IDs accepted by [EngineBridge.configureMount]. */
 enum class SupportedMount(
     val id: String,
     val defaultHost: String,
@@ -79,10 +81,8 @@ enum class SupportedMount(
     );
 
     companion object {
-        fun fromId(id: String?): SupportedMount = when (id) {
-            "ioptron_wifi" -> IOPTRON_WIFI
-            else -> entries.find { it.id == id } ?: IOPTRON_WIFI
-        }
+        fun fromId(id: String?): SupportedMount =
+            entries.find { it.id == id } ?: IOPTRON_WIFI
     }
 }
 
@@ -104,12 +104,6 @@ fun validateMountHost(host: String): String? {
 fun validateMountPort(portText: String): Int? =
     portText.trim().toIntOrNull()?.takeIf { it in MOUNT_PORT_RANGE }
 
-fun validateMountEndpoint(host: String, portText: String): Pair<String, Int>? {
-    val validHost = validateMountHost(host) ?: return null
-    val validPort = validateMountPort(portText) ?: return null
-    return validHost to validPort
-}
-
 fun canOpenMountControl(
     mountControlEnabled: Boolean,
     isEngineRunning: Boolean,
@@ -117,6 +111,10 @@ fun canOpenMountControl(
     isStopping: Boolean
 ): Boolean = mountControlEnabled && isEngineRunning && !isStarting && !isStopping
 
+/**
+ * Gates target GoTo dispatch across Push-To (allowed whenever running and no mount connect is pending)
+ * and motorized GoTo (requires [mountControlEnabled], `stats.mountGotoReady`, and `canAcceptGoTo`).
+ */
 fun canTriggerGoTo(
     isEngineRunning: Boolean,
     stats: EngineStats,
@@ -272,13 +270,9 @@ data class EngineStats(
             targetPixelY = if (obj.isNull("target_pixel_y")) null else obj.getDouble("target_pixel_y"),
             distortion = if (obj.isNull("distortion")) null else obj.getDouble("distortion"),
             focus = if (obj.isNull("focus")) null else obj.getDouble("focus").toFloat(),
-            mountState = MountUiState.fromRaw(
-                if (obj.isNull("mount_state")) null else obj.optString("mount_state")
-            ),
-            mountModel = if (obj.isNull("mount_model")) null
-            else obj.optString("mount_model").takeIf { it.isNotBlank() },
-            mountNotice = if (obj.isNull("mount_notice")) null
-            else obj.optString("mount_notice").takeIf { it.isNotBlank() },
+            mountState = MountUiState.fromRaw(obj.optString("mount_state")),
+            mountModel = obj.optString("mount_model").takeIf { it.isNotBlank() },
+            mountNotice = obj.optString("mount_notice").takeIf { it.isNotBlank() },
             mountGotoReady = obj.optBoolean("mount_goto_ready", false),
             mountCanGotoZero = obj.optBoolean("mount_can_goto_zero", false),
             mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false),

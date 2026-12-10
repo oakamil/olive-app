@@ -256,7 +256,7 @@ fun MainScreen(
 
             // 4. Mount Control (shown only when opted-in via Settings)
             if (viewModel.mountControlEnabled) {
-                val mountState = viewModel.engineStats.mountState
+                val mountState = viewModel.effectiveMountState
                 val mountEnabled = canOpenMountControl(
                     mountControlEnabled = viewModel.mountControlEnabled,
                     isEngineRunning = viewModel.isEngineRunning,
@@ -517,7 +517,14 @@ fun MainScreen(
                     }
                 )
             }
-            if (showMountControl && viewModel.mountControlEnabled && viewModel.isEngineRunning && !isStopping) {
+            if (showMountControl &&
+                canOpenMountControl(
+                    mountControlEnabled = viewModel.mountControlEnabled,
+                    isEngineRunning = viewModel.isEngineRunning,
+                    isStarting = isStarting,
+                    isStopping = isStopping
+                )
+            ) {
                 MountControlDialog(
                     viewModel = viewModel,
                     onDismiss = {

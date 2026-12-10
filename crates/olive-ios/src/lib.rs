@@ -1,8 +1,8 @@
 // Required Notice: Copyright (c) 2026 Omair Kamil
 // See LICENSE file in root directory for license terms.
 
-//! C-ABI bridge exposing `olive-engine`, `olive-imu`, and ephemeris calculations to iOS
-//! (Swift `iosApp/` and Kotlin/Native `shared/iosMain` via `OliveBridge.h`).
+//! C-ABI bridge exposing `olive-engine`, `olive-imu`, Wi-Fi mount control, and ephemeris
+//! calculations to iOS (Swift `iosApp/` and Kotlin/Native `shared/iosMain` via `OliveBridge.h`).
 //!
 //! # FFI Ownership & Threading
 //! - `*mut c_char` returned by `olive_ios_*` functions in this crate are Rust `CString::into_raw`
@@ -11,6 +11,11 @@
 //!   Rust releases them with libc `free`.
 //! - Borrowed `*const c_char` inputs must remain valid NUL-terminated UTF-8 for the call duration.
 
+#[cfg(target_vendor = "apple")]
+use libc::{
+    AF_INET, AF_INET6, IFF_RUNNING, IFF_UP, IP_BOUND_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_BOUND_IF,
+    c_void, freeifaddrs, getifaddrs, if_nametoindex, ifaddrs, sa_family_t, setsockopt, socklen_t,
+};
 use log::{error, info, warn};
 use olive_engine::CameraTrait;
 use olive_engine::engine::EngineStateData;
@@ -21,14 +26,18 @@ use olive_engine::mount::{
 };
 use olive_imu::{ImuDevice, PersistentStorage};
 use socket2::{Domain, Protocol, Socket, Type};
+use std::env::current_exe;
 use std::ffi::{CStr, CString};
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
 #[cfg(target_vendor = "apple")]
 use std::mem::size_of;
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+use std::net::IpAddr;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 #[cfg(target_vendor = "apple")]
 use std::os::fd::AsRawFd;
 use std::os::raw::c_char;
+use std::path::{Path, PathBuf};
 #[cfg(target_vendor = "apple")]
 use std::ptr::null_mut;
 use std::sync::{
@@ -37,9 +46,12 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tokio::runtime::{Builder as RuntimeBuilder, Handle as RuntimeHandle, Runtime};
 
 pub mod apple_camera;
 pub mod apple_imu;
+
+use apple_camera::set_active_apple_camera;
 
 pub use apple_camera::{
     AppleCamera, AppleCameraControlCallback, OPTICAL_INFINITY_FOCUS, olive_ios_push_camera_frame,
@@ -126,8 +138,8 @@ impl olive_imu::PersistentStorage for IosStorage {
 }
 
 static ENGINE_LIFECYCLE_LOCK: Mutex<()> = Mutex::new(());
-static RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
-static TELESCOPE_RUNTIME: Mutex<Option<tokio::runtime::Runtime>> = Mutex::new(None);
+static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
+static TELESCOPE_RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
 static ENGINE_STOP_TX: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
 static ENGINE_IS_RUNNING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 static ENGINE_STATE: Mutex<Option<Arc<RwLock<EngineStateData>>>> = Mutex::new(None);
@@ -144,12 +156,12 @@ fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> 
 }
 
 fn get_or_init_runtime_handle(
-    runtime_mutex: &Mutex<Option<tokio::runtime::Runtime>>,
+    runtime_mutex: &Mutex<Option<Runtime>>,
     name: &str,
-) -> Result<tokio::runtime::Handle, String> {
+) -> Result<RuntimeHandle, String> {
     let mut runtime_lock = lock_or_recover(runtime_mutex, name);
     if runtime_lock.is_none() {
-        let rt = tokio::runtime::Builder::new_multi_thread()
+        let rt = RuntimeBuilder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(|e| format!("Failed to build {} Tokio runtime: {}", name, e))?;
@@ -204,12 +216,12 @@ fn init_ios_logger() {
 #[cfg(target_vendor = "apple")]
 fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
     let target_family = if is_v6 {
-        libc::AF_INET6 as u8
+        AF_INET6 as sa_family_t
     } else {
-        libc::AF_INET as u8
+        AF_INET as sa_family_t
     };
-    let mut ifap: *mut libc::ifaddrs = null_mut();
-    if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
+    let mut ifap: *mut ifaddrs = null_mut();
+    if unsafe { getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
         return None;
     }
     let mut found = false;
@@ -219,7 +231,7 @@ fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
         if !ifa.ifa_name.is_null() && !ifa.ifa_addr.is_null() {
             let name = unsafe { CStr::from_ptr(ifa.ifa_name) };
             let flags = ifa.ifa_flags as i32;
-            let is_up_running = (flags & libc::IFF_UP) != 0 && (flags & libc::IFF_RUNNING) != 0;
+            let is_up_running = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0;
             let family = unsafe { (*ifa.ifa_addr).sa_family };
             if name == c"en0" && is_up_running && family == target_family {
                 found = true;
@@ -228,11 +240,11 @@ fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
         }
         cur = ifa.ifa_next;
     }
-    unsafe { libc::freeifaddrs(ifap) };
+    unsafe { freeifaddrs(ifap) };
     if !found {
         return None;
     }
-    let idx = unsafe { libc::if_nametoindex(c"en0".as_ptr()) };
+    let idx = unsafe { if_nametoindex(c"en0".as_ptr()) };
     (idx != 0).then_some(idx)
 }
 
@@ -251,17 +263,17 @@ fn bind_socket_to_en0_if_active(sock: &Socket, addr: SocketAddr) -> IoResult<()>
         return Ok(());
     };
     let (level, opt) = if addr.is_ipv6() {
-        (libc::IPPROTO_IPV6, libc::IPV6_BOUND_IF)
+        (IPPROTO_IPV6, IPV6_BOUND_IF)
     } else {
-        (libc::IPPROTO_IP, libc::IP_BOUND_IF)
+        (IPPROTO_IP, IP_BOUND_IF)
     };
     let rc = unsafe {
-        libc::setsockopt(
+        setsockopt(
             sock.as_raw_fd(),
             level,
             opt,
-            (&if_idx as *const u32).cast::<libc::c_void>(),
-            size_of::<u32>() as libc::socklen_t,
+            (&if_idx as *const u32).cast::<c_void>(),
+            size_of::<u32>() as socklen_t,
         )
     };
     if rc == 0 {
@@ -281,6 +293,17 @@ fn connect_ios_socket<T>(
 ) -> IoResult<T> {
     if cancel.is_cancelled() {
         return Err(cancelled_err());
+    }
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    if !host.eq_ignore_ascii_case("localhost")
+        && host.parse::<IpAddr>().is_err()
+        && active_wifi_en0_index(false).is_none()
+        && active_wifi_en0_index(true).is_none()
+    {
+        return Err(IoError::new(
+            IoErrorKind::NetworkUnreachable,
+            "Wi-Fi network unavailable for mount connection",
+        ));
     }
     let mut last_err = None;
     for addr in (host, port).to_socket_addrs()?.take(MAX_RESOLVE_ADDRS) {
@@ -359,13 +382,12 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
     if let Some(cam) = active_camera {
         cam.stop_capture();
     }
-    apple_camera::set_active_apple_camera(None);
+    set_active_apple_camera(None);
+    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
 
     if let Some(thread) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
         let _ = thread.join();
     }
-
-    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
 
     if let Some(handle) = mount_handle {
         let rem = deadline.saturating_duration_since(Instant::now());
@@ -398,22 +420,22 @@ pub extern "C" fn olive_ios_start_engine(
     let is_demo = camera_id_str == "demo";
     let is_external = camera_id_str == "external";
 
-    let bundle_dir = std::env::current_exe()
+    let bundle_dir = current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+        .unwrap_or_else(|| PathBuf::from("."));
 
     let db_candidate = bundle_dir.join("default_database.npz");
     let database_path = if db_candidate.exists() {
         db_candidate.to_string_lossy().to_string()
-    } else if std::path::Path::new("default_database.npz").exists() {
+    } else if Path::new("default_database.npz").exists() {
         "default_database.npz".to_string()
-    } else if std::path::Path::new("app/src/main/assets/default_database.npz").exists() {
+    } else if Path::new("app/src/main/assets/default_database.npz").exists() {
         "app/src/main/assets/default_database.npz".to_string()
     } else {
         db_candidate.to_string_lossy().to_string()
     };
-    if !std::path::Path::new(&database_path).exists() {
+    if !Path::new(&database_path).exists() {
         error!("FATAL: Database path does not exist: {}", &database_path);
         return false;
     }
@@ -848,42 +870,44 @@ pub extern "C" fn olive_ios_get_latest_frame_into(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_set_goto_target(ra: f64, dec: f64, epoch: f64) {
-    if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
-        if let Ok(mut state) = state_arc.write() {
-            state.requested_target_ra = Some(ra);
-            state.requested_target_dec = Some(dec);
-            state.requested_target_epoch = Some(epoch);
-            state.requested_target_clear = false;
-            state.mount_clear_dispatched = false;
-            info!(
-                "Target slew requested via iOS C-ABI: RA={}, Dec={}, Epoch={}",
-                ra, dec, epoch
-            );
-        }
+    if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref()
+        && let Ok(mut state) = state_arc.write()
+    {
+        state.requested_target_ra = Some(ra);
+        state.requested_target_dec = Some(dec);
+        state.requested_target_epoch = Some(epoch);
+        state.requested_target_clear = false;
+        state.mount_clear_dispatched = false;
+        info!(
+            "Target slew requested via iOS C-ABI: RA={}, Dec={}, Epoch={}",
+            ra, dec, epoch
+        );
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_clear_goto_target() {
     let mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
-        if let Ok(mut state) = state_arc.write() {
-            state.requested_target_ra = None;
-            state.requested_target_dec = None;
-            state.requested_target_epoch = None;
-            state.target_ra = None;
-            state.target_dec = None;
-            state.requested_target_clear = true;
-            // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
-            // seq strictly follows any GoTo that t2 dispatched before this clear.
-            if let Some(ref handle) = mount {
-                handle.clear_target();
-            }
-            state.mount_clear_dispatched = mount.is_some();
-            info!("Target slew cleared via iOS C-ABI");
+    let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").clone() else {
+        if let Some(ref handle) = mount {
+            handle.clear_target();
         }
-    } else if let Some(ref handle) = mount {
-        handle.clear_target();
+        return;
+    };
+    if let Ok(mut state) = state_arc.write() {
+        state.requested_target_ra = None;
+        state.requested_target_dec = None;
+        state.requested_target_epoch = None;
+        state.target_ra = None;
+        state.target_dec = None;
+        state.requested_target_clear = true;
+        // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
+        // seq strictly follows any GoTo that t2 dispatched before this clear.
+        if let Some(ref handle) = mount {
+            handle.clear_target();
+        }
+        state.mount_clear_dispatched = mount.is_some();
+        info!("Target slew cleared via iOS C-ABI");
     }
 }
 
@@ -932,6 +956,7 @@ pub extern "C" fn olive_ios_sync_telescope_to_target(ra: f64, dec: f64) {
     }
 }
 
+/// Connects or updates the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`, `port > 0`).
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_configure_mount(
     protocol: *const c_char,
@@ -943,40 +968,34 @@ pub extern "C" fn olive_ios_configure_mount(
         warn!("Ignoring invalid iOS mount config (null protocol/host or port=0)");
         return;
     }
-    let protocol_str = match unsafe { CStr::from_ptr(protocol) }.to_str() {
-        Ok(s) => s,
-        Err(_) => {
-            warn!("Ignoring invalid UTF-8 mount protocol in olive_ios_configure_mount");
-            return;
-        }
+    let Ok(protocol_str) = unsafe { CStr::from_ptr(protocol) }.to_str() else {
+        warn!("Ignoring invalid UTF-8 mount protocol in olive_ios_configure_mount");
+        return;
     };
     let Some(parsed_protocol) = MountProtocol::parse(protocol_str) else {
         warn!("Ignoring unknown iOS mount protocol {:?}", protocol_str);
         return;
     };
-    let host_str = match unsafe { CStr::from_ptr(host) }.to_str() {
-        Ok(s) => s.trim().to_string(),
-        Err(_) => {
-            warn!("Ignoring invalid UTF-8 mount host in olive_ios_configure_mount");
-            return;
-        }
+    let Ok(raw_host) = unsafe { CStr::from_ptr(host) }.to_str() else {
+        warn!("Ignoring invalid UTF-8 mount host in olive_ios_configure_mount");
+        return;
     };
+    let host_str = raw_host.trim().to_string();
     if host_str.is_empty() {
         warn!("Ignoring empty mount host in olive_ios_configure_mount");
         return;
     }
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.configure(Some(MountConfig {
-            protocol: parsed_protocol,
-            host: host_str,
-            port,
-            keep_target_centered,
-            gem_meridian_flip: true,
-        }));
-    } else {
+    let Some(mount) = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone() else {
         warn!("olive_ios_configure_mount called but MOUNT_HANDLE is not initialized");
-    }
+        return;
+    };
+    mount.configure(Some(MountConfig {
+        protocol: parsed_protocol,
+        host: host_str,
+        port,
+        keep_target_centered,
+        gem_meridian_flip: true,
+    }));
 }
 
 fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
@@ -996,6 +1015,8 @@ pub extern "C" fn olive_ios_abort_mount_slew() {
     with_mount_handle(|m| m.abort());
 }
 
+/// Drives manual directional slewing (`axis*_dir` in `-1..=1`, `speed` in `1..=9`; `0` stops)
+/// and renews the native dead-man watchdog while held.
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_manual_mount_slew(axis1_dir: i8, axis2_dir: i8, speed: u8) {
     with_mount_handle(|m| {
@@ -1039,18 +1060,21 @@ pub extern "C" fn olive_ios_begin_suspend_mount() -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_wait_mount_suspended(epoch: u64, timeout_ms: u64) -> bool {
     let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    handle.map_or(true, |mount| {
-        mount.wait_until_suspended(epoch, Duration::from_millis(timeout_ms))
-    })
+    let suspended = handle
+        .is_none_or(|mount| mount.wait_until_suspended(epoch, Duration::from_millis(timeout_ms)));
+    if !suspended {
+        warn!(
+            "Mount controller did not finish suspending within {} ms",
+            timeout_ms
+        );
+    }
+    suspended
 }
 
 /// Synchronously resumes mount connectivity when iOS returns to foreground.
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_resume_mount() {
-    let handle = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone();
-    if let Some(mount) = handle {
-        mount.resume_connection();
-    }
+    with_mount_handle(|m| m.resume_connection());
 }
 
 // --- Ephemeris (Planets, Asteroids, Comets) ---

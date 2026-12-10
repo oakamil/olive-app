@@ -256,15 +256,10 @@ SettingsManager(
         ).id
         set(value) = storage.putString("mount_type", SupportedMount.fromId(value).id)
 
-    fun getMountHost(mount: SupportedMount): String {
-        val key = "mount_host_${mount.id}"
-        val raw = storage.getString(key, null)
-            ?: if (mount == SupportedMount.IOPTRON_WIFI) storage.getString(
-                "mount_host",
-                null
-            ) else null
-        return raw?.let(::validateMountHost) ?: mount.defaultHost
-    }
+    fun getMountHost(mount: SupportedMount): String =
+        storage.getString("mount_host_${mount.id}", null)
+            ?.let(::validateMountHost)
+            ?: mount.defaultHost
 
     fun setMountHost(mount: SupportedMount, host: String) {
         val valid = validateMountHost(host) ?: mount.defaultHost
@@ -273,12 +268,10 @@ SettingsManager(
 
     fun getMountPort(mount: SupportedMount): Int {
         val key = "mount_port_${mount.id}"
-        val raw = when {
-            storage.contains(key) -> storage.getInt(key, mount.defaultPort)
-            mount == SupportedMount.IOPTRON_WIFI && storage.contains("mount_port") ->
-                storage.getInt("mount_port", mount.defaultPort)
-
-            else -> mount.defaultPort
+        val raw = if (storage.contains(key)) {
+            storage.getInt(key, mount.defaultPort)
+        } else {
+            mount.defaultPort
         }
         return raw.takeIf { it in MOUNT_PORT_RANGE } ?: mount.defaultPort
     }

@@ -231,6 +231,13 @@ open class MainViewModel(
     var activeMountKeepTargetCentered by mutableStateOf(settingsManager.mountKeepTargetCentered)
         private set
 
+    val effectiveMountState: MountUiState
+        get() = if (!engineStats.mountState.isEnabled && activeMountEndpoint != null) {
+            MountUiState.CONNECTING
+        } else {
+            engineStats.mountState
+        }
+
     val canTriggerGoToNow: Boolean
         get() = canTriggerGoTo(
             isEngineRunning = isEngineRunning,
@@ -1965,8 +1972,6 @@ open class MainViewModel(
 
     private fun resetMountSessionState() {
         engineSessionGeneration++
-        mountConfigJob?.cancel()
-        mountConfigJob = null
         activeMountEndpoint = null
     }
 
@@ -2474,7 +2479,6 @@ open class MainViewModel(
 
     @Volatile
     private var engineSessionGeneration = 0L
-    private var mountConfigJob: Job? = null
 
     fun connectMount(
         mount: SupportedMount,
@@ -2497,7 +2501,7 @@ open class MainViewModel(
         activeMountEndpoint = targetEndpoint
         activeMountKeepTargetCentered = keepTargetCentered
         val session = engineSessionGeneration
-        mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
+        viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
             engine.configureMount(mount.id, validHost, port, keepTargetCentered)
         }
@@ -2510,7 +2514,7 @@ open class MainViewModel(
         settingsManager.mountKeepTargetCentered = enabled
         activeMountKeepTargetCentered = enabled
         val session = engineSessionGeneration
-        mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
+        viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
             engine.configureMount(mount.id, endpoint.first, endpoint.second, enabled)
         }
@@ -2522,7 +2526,7 @@ open class MainViewModel(
         activeMountEndpoint = null
         if (!shouldNotifyEngine) return
         val session = engineSessionGeneration
-        mountConfigJob = viewModelScope.launch(mountCommandDispatcher) {
+        viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
             engine.disconnectMount()
         }

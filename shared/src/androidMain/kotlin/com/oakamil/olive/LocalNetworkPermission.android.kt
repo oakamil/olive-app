@@ -8,10 +8,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 
@@ -21,30 +18,31 @@ private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_L
 @Composable
 actual fun rememberLocalNetworkPermissionRequester(): ((Boolean) -> Unit) -> Unit {
     val context = LocalContext.current
-    var pendingOnResult by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val pendingOnResult = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val callback = pendingOnResult
-        pendingOnResult = null
+        val callback = pendingOnResult[0]
+        pendingOnResult[0] = null
         callback?.invoke(granted)
     }
 
     return remember(context, launcher) {
         { onResult ->
             if (Build.VERSION.SDK_INT < ANDROID_17_API_LEVEL ||
+                context.applicationInfo.targetSdkVersion < ANDROID_17_API_LEVEL ||
                 ContextCompat.checkSelfPermission(context, PERMISSION_ACCESS_LOCAL_NETWORK) ==
                 PackageManager.PERMISSION_GRANTED
             ) {
-                pendingOnResult = null
+                pendingOnResult[0] = null
                 onResult(true)
-            } else if (pendingOnResult == null) {
-                pendingOnResult = onResult
+            } else if (pendingOnResult[0] == null) {
+                pendingOnResult[0] = onResult
                 try {
                     launcher.launch(PERMISSION_ACCESS_LOCAL_NETWORK)
                 } catch (e: Exception) {
-                    pendingOnResult = null
+                    pendingOnResult[0] = null
                     Log.w(
                         "LocalNetworkPermission",
                         "Failed to launch local network permission prompt: ${e.message}"

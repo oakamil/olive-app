@@ -6,7 +6,7 @@ import UIKit
 
 /// Coordinates graceful mount socket teardown across iOS background/foreground/termination transitions.
 ///
-/// Uses `NotificationCenter` with `queue: nil` so UIKit scene lifecycle notifications execute
+/// Uses `NotificationCenter` with `queue: nil` so UIKit application lifecycle notifications execute
 /// synchronously on the posting main thread (preventing `< 1 s` background->foreground races).
 private final class MountLifecycleObserver: @unchecked Sendable {
     static let shared = MountLifecycleObserver()

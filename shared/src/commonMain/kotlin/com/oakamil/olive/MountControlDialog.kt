@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,8 +81,10 @@ import kotlinx.coroutines.delay
 private enum class MountInputField { HOST, PORT }
 
 private const val MANUAL_SLEW_HEARTBEAT_MS = 250L
+private const val MAX_PORT_DIGITS = 5
 private const val DIALOG_BUTTON_CORNER_DP = 8
 private const val SUBTLE_BORDER_WIDTH_DP = 1
+private const val SLEW_PAD_BUTTON_SIZE_DP = 44
 private const val DISABLED_ROW_TEXT_ALPHA = 0.5f
 private const val DISABLED_BUTTON_TEXT_ALPHA = 0.38f
 
@@ -100,7 +103,7 @@ private fun supportedMountDescription(mount: SupportedMount): String = when (mou
 }
 
 private fun sanitizePortFieldValue(value: TextFieldValue): TextFieldValue {
-    val filtered = value.text.filter { it.isDigit() }.take(5)
+    val filtered = value.text.filter { it.isDigit() }.take(MAX_PORT_DIGITS)
     if (filtered == value.text) return value
     val cursor = value.selection.end.coerceIn(0, filtered.length)
     return TextFieldValue(filtered, TextRange(cursor))
@@ -174,7 +177,6 @@ fun MountDisclaimerDialog(
     onAccept: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val extColors = LocalOliveExtendedColors.current
     val focusManager = LocalFocusManager.current
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var showKeyboard by remember { mutableStateOf(true) }
@@ -248,17 +250,11 @@ fun MountDisclaimerDialog(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                MountDialogOutlinedButton(
+                    text = stringResource(Res.string.btn_cancel),
                     onClick = onDismiss,
-                    border = BorderStroke(1.dp, extColors.subtleBorder),
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(Res.string.btn_cancel),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                    modifier = Modifier.weight(1f)
+                )
                 Button(
                     onClick = {
                         hideKeyboard()
@@ -266,7 +262,7 @@ fun MountDisclaimerDialog(
                     },
                     enabled = accepted,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
                 ) {
                     Text(text = stringResource(Res.string.btn_enable))
                 }
@@ -282,11 +278,7 @@ fun MountControlDialog(
 ) {
     val settingsManager = viewModel.settingsManager
     val stats = viewModel.engineStats
-    val mountState = if (!stats.mountState.isEnabled && viewModel.activeMountEndpoint != null) {
-        MountUiState.CONNECTING
-    } else {
-        stats.mountState
-    }
+    val mountState = viewModel.effectiveMountState
     val isMountActive = mountState.isEnabled
     val extColors = LocalOliveExtendedColors.current
     val focusManager = LocalFocusManager.current
@@ -510,12 +502,7 @@ fun MountControlDialog(
                 val modelDisplay = stats.mountModel
                     ?: supportedMountName(viewModel.activeMountType)
                 val endpoint = viewModel.activeMountEndpoint
-                val isGoToReady = canTriggerGoTo(
-                    isEngineRunning = viewModel.isEngineRunning,
-                    stats = stats,
-                    hasPendingConnect = endpoint != null,
-                    mountControlEnabled = viewModel.mountControlEnabled
-                )
+                val isGoToReady = viewModel.canTriggerGoToNow
                 val readinessText = when {
                     isGoToReady -> stringResource(Res.string.mount_goto_ready)
                     mountState == MountUiState.CONNECTING ->
@@ -702,6 +689,7 @@ fun MountManualSlewOverlay(
     val extColors = LocalOliveExtendedColors.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val windowInfo = LocalWindowInfo.current
+    val latestOnUserInteraction by rememberUpdatedState(LocalOnUserInteraction.current)
     var activeDirection by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val currentSpeed = viewModel.mountManualSpeed
 
@@ -725,6 +713,7 @@ fun MountManualSlewOverlay(
     LaunchedEffect(activeDirection, currentSpeed) {
         val dir = activeDirection ?: return@LaunchedEffect
         while (true) {
+            latestOnUserInteraction()
             viewModel.manualMountSlew(dir.first, dir.second, currentSpeed)
             delay(MANUAL_SLEW_HEARTBEAT_MS)
         }
@@ -767,7 +756,9 @@ fun MountManualSlewOverlay(
         }
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier
+                .width(IntrinsicSize.Max)
+                .padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -804,7 +795,7 @@ fun MountManualSlewOverlay(
                         containerColor = extColors.ctaStop.copy(alpha = 0.2f)
                     ),
                     shape = CircleShape,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(SLEW_PAD_BUTTON_SIZE_DP.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Stop,
@@ -833,7 +824,7 @@ fun MountManualSlewOverlay(
             )
 
             HorizontalDivider(
-                modifier = Modifier.width(136.dp),
+                modifier = Modifier.fillMaxWidth(),
                 color = extColors.subtleBorder
             )
 
@@ -903,7 +894,7 @@ private fun ManualSlewDirectionButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(44.dp)
+            .size(SLEW_PAD_BUTTON_SIZE_DP.dp)
             .semantics {
                 this.contentDescription = contentDescription
                 this.role = Role.Button
@@ -1087,7 +1078,7 @@ private fun ZeroPositionSection(
 @Composable
 private fun MountNoticeBanner(notice: String) {
     val extColors = LocalOliveExtendedColors.current
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
     Text(
         text = notice,
         style = MaterialTheme.typography.bodySmall,

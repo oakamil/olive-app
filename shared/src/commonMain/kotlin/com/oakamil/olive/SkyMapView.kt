@@ -2117,6 +2117,7 @@ fun SkyMapView(
         // Overlay Bottom Zoom +/- Controls (+ Manual Mount Slew toggle & overlay when connected)
         val canShowManualSlew = viewModel.mountControlEnabled &&
                 viewModel.isEngineRunning &&
+                !viewModel.isLowPowerMode &&
                 stats.mountState.isAvailableForManualSlew
         var showManualSlewOverlay by remember { mutableStateOf(false) }
         LaunchedEffect(canShowManualSlew) {

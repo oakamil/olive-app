@@ -698,8 +698,8 @@ fun ObjectInfoPopup(
     val isRunning = viewModel.isEngineRunning
     val isAbove = altAz == null || altAz.alt >= 0.0
     val isSelectedTarget = isRunning && stats.isTargetMatch(coords.first, coords.second)
-    val isMountActiveOrPending = viewModel.mountControlEnabled &&
-            (stats.mountState.isEnabled || viewModel.activeMountEndpoint != null)
+    val isMountActiveOrPending =
+        viewModel.mountControlEnabled && viewModel.effectiveMountState.isEnabled
     val showGoToButton = isAbove && isRunning &&
             if (isMountActiveOrPending) !(isSelectedTarget && stats.mountState.isSlewActive)
             else !isSelectedTarget && stats.ra != null && stats.dec != null
