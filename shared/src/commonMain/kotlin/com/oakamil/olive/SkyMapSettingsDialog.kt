@@ -546,31 +546,33 @@ fun SkyMapSettingsDialog(
             }
 
             // Enable Mount Control
-            Text(
-                text = stringResource(Res.string.label_enable_mount_control),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
-            ) {
-                SettingsRadioOption(
-                    selected = viewModel.mountControlEnabled,
-                    label = stringResource(Res.string.value_on),
-                    onClick = {
-                        if (!viewModel.mountControlEnabled) {
-                            onRequestEnableMountControl()
+            if (MOUNT_CONTROL_AVAILABLE) {
+                Text(
+                    text = stringResource(Res.string.label_enable_mount_control),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                ) {
+                    SettingsRadioOption(
+                        selected = viewModel.mountControlEnabled,
+                        label = stringResource(Res.string.value_on),
+                        onClick = {
+                            if (!viewModel.mountControlEnabled) {
+                                onRequestEnableMountControl()
+                            }
                         }
-                    }
-                )
-                SettingsRadioOption(
-                    selected = !viewModel.mountControlEnabled,
-                    label = stringResource(Res.string.value_off),
-                    onClick = { viewModel.mountControlEnabled = false }
-                )
+                    )
+                    SettingsRadioOption(
+                        selected = !viewModel.mountControlEnabled,
+                        label = stringResource(Res.string.value_off),
+                        onClick = { viewModel.mountControlEnabled = false }
+                    )
+                }
             }
 
             // Sliders (Text Size, Screen Brightness, Low Power Timeout, Zoom, Star Sensitivity, Exposure / Stacking)
