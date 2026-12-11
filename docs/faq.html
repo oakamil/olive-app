@@ -155,29 +155,27 @@
     <h2 id="external-cameras">External USB Cameras</h2>
 
     <article class="faq-item" id="recommended-cameras">
-      <h3>Which devices and external USB cameras are supported?</h3>
+      <h3>Which devices and external USB cameras have been tested?</h3>
       <p>
         External USB (UVC) cameras are supported on <strong>Android</strong> (devices with USB Host / OTG) and <strong>iPad</strong> (iPadOS 17+ with USB-C external camera support). External UVC cameras are not supported on iPhone due to iOS system restrictions.
       </p>
-      <p>Recommended camera and lens pairings by platform:</p>
+      <p><strong>Tested working:</strong></p>
       <ul>
-        <li>
-          <strong>Recommended for both iPad and Android:</strong>
-          <ul>
-            <li><strong>Innomaker U20CAM-IMX662</strong> with a <strong>16mm or 25mm lens</strong> &mdash; best overall low-light sensitivity (Sony STARVIS 2 with High Conversion Gain) and supports uncompressed <code>5 fps</code> and <code>20 fps</code> binned capture on both iPad and Android.</li>
-            <li><strong>Innomaker U20CAM-1080P-WDR</strong> with a <strong>16mm lens</strong> &mdash; wide <code>5&ndash;30 fps</code> frame-rate selection (including uncompressed <code>5 fps</code>) on both iPad and Android, with good headroom under light-polluted skies.</li>
-            <li><strong>Innomaker U20CAM-1080P</strong> (<code>S1</code>) with a <strong>16mm lens</strong> &mdash; lower-cost option supporting uncompressed <code>5 fps</code> and <code>30 fps</code> on both iPad and Android.</li>
-          </ul>
-        </li>
-        <li>
-          <strong>Recommended for Android (supported on iPad with limitations):</strong>
-          <ul>
-            <li><strong>ELP SC2210</strong> with a <strong>25mm lens</strong> (or a <strong>12&ndash;25mm</strong> varifocal lens) &mdash; strong performer on Android, where Olive directly controls shutter, gain, black level, and <code>5 fps</code> uncompressed capture. On iPad, iPadOS restricts USB camera controls and hides its <code>5 fps</code> mode (limiting it to <code>15&ndash;30 fps</code> MJPEG with slower automatic dark-sky gain adaptation).</li>
-          </ul>
-        </li>
+        <li><strong>ELP SC2210</strong> (<strong>25mm</strong> or <strong>12&ndash;25mm</strong> varifocal lens) &mdash; SmartSens Starlight sensor; supports <code>5 fps</code> capture on Android. <em>iPad caveat:</em> on iPadOS it can only go down to <code>15 fps</code> (<code>~67 ms</code> exposures), making it less versatile in heavy light pollution on iPads.</li>
+        <li><strong>Innomaker IMX662</strong> (<code>U20CAM-IMX662</code>, <strong>16mm or 25mm lens</strong>) &mdash; Sony STARVIS 2 sensor; supports uncompressed <code>5 fps</code> and <code>20 fps</code> capture.</li>
+        <li><strong>Innomaker U20CAM-1080P-WDR</strong> (<strong>16mm lens</strong>) &mdash; supports <code>5&ndash;30 fps</code> capture (including uncompressed <code>5 fps</code>).</li>
+        <li><strong>Innomaker U20CAM-1080P</strong> (<strong>16mm lens</strong>) &mdash; supports uncompressed <code>5 fps</code> and <code>30 fps</code> capture.</li>
+        <li><strong>REDEAGLE 2K F5253</strong> (<code>GC4053</code> sensor, <strong>16mm or 25mm lens</strong>) &mdash; supports up to <code>500 ms</code> exposures (<code>2 fps</code>).</li>
+      </ul>
+      <p><strong>Tested, partially working:</strong></p>
+      <ul>
+        <li><strong>Arducam IMX662</strong> &mdash; locked at <code>30 fps</code> (<code>~33 ms</code> exposures), limiting faint-star detection under light pollution.</li>
       </ul>
       <p>
-        <strong>Tip:</strong> Prefer USB camera modules that support slow frame rates (<code>5&ndash;15 fps</code>) over <code>30 fps</code>-locked boards, especially under light pollution where longer per-frame exposures pull faint stars cleanly above skyglow. Plug in your camera, open <strong>Start Engine</strong>, select <strong>External (USB/UVC) Camera</strong>, and lower <strong>Camera Frame Rate</strong> if you need to pick up fainter stars.
+        <strong>Startup tip:</strong> Point the camera at a <strong>clear patch of the night sky before starting the engine</strong> (away from bright lights, trees, buildings, or an indoor room) so the camera's onboard firmware exposure and gain algorithms can adapt cleanly to the night sky.
+      </p>
+      <p>
+        <strong>General note:</strong> Other standard UVC modules may also work; modules that support slower frame rates (<code>2&ndash;15 fps</code>) allow longer per-frame exposures than <code>30 fps</code>-locked boards, which helps detect fainter stars under skyglow. Plug in your camera, open <strong>Start Engine</strong>, select <strong>External (USB/UVC) Camera</strong>, and lower <strong>Camera Frame Rate</strong> if you need longer exposures.
       </p>
     </article>
 
