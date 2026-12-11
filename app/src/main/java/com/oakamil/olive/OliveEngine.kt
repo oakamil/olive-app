@@ -49,7 +49,13 @@ object OliveEngine : EngineBridge {
             if (existing != null) {
                 if (!existing.isHeld) {
                     runCatching { existing.acquire() }
-                        .onFailure { Log.w("OliveEngine", "Unable to acquire low-latency Wi-Fi lock", it) }
+                        .onFailure {
+                            Log.w(
+                                "OliveEngine",
+                                "Unable to acquire low-latency Wi-Fi lock",
+                                it
+                            )
+                        }
                 }
                 return
             }
@@ -177,7 +183,7 @@ object OliveEngine : EngineBridge {
 
     // Native libuvc workarounds taking UVCCamera's raw mNativePtr (see Rust lib.rs).
     external fun disableUvcStatusCallback(nativePtr: Long): Boolean
-    external fun quiesceUvcStream(nativePtr: Long): Boolean
+    external fun prepareUvcRelease(nativePtr: Long, wasStreaming: Boolean): Boolean
 
     private external fun nativeStopEngine()
 
@@ -188,6 +194,7 @@ object OliveEngine : EngineBridge {
             releaseMountWifiLock()
         }
     }
+
     external override fun getEngineStats(): String
     external override fun setNativeCameraExposure(exposureUs: Int)
     external override fun setNativeCameraGain(gain: Float)
@@ -306,6 +313,7 @@ object OliveEngine : EngineBridge {
             releaseMountWifiLock()
         }
     }
+
     external override fun abortMountSlew()
     external override fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)
     external override fun stopManualMountSlew()

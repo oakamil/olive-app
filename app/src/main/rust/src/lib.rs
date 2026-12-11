@@ -22,9 +22,11 @@ use olive_engine::mount::{
 };
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
+use std::ffi::c_void;
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
+use std::os::raw::{c_int, c_uint};
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, RwLock,
     atomic::{AtomicBool, Ordering},
@@ -2296,30 +2298,43 @@ const DEVH_STREAMS_OFF: usize = 0x98;
 #[cfg(target_pointer_width = "32")]
 const DEVH_STREAMS_OFF: usize = 0x4c;
 
-/// Stops the active libuvc stream and waits until libuvc's USB event thread has finished
-/// handling every cancelled transfer, so the stopPreview() that follows can destroy the stream
-/// without racing that thread (FORTIFY "pthread_mutex_lock called on a destroyed mutex").
-/// Must only be called once the stream is fully started (see UvcCameraWrapper.release()).
+/// Prepares a `UVCCamera` native instance (AndroidUSBCamera 3.6.0) for `stopPreview()`/`destroy()`:
+/// 1. If `connect()` failed after `strdup(usbfs)` (`slots[0] = mUsbFs != null`, `slots[2] = mFd == 0`,
+///    `slots[3..=4] = mDevice/mDeviceHandle == null`, identical word offsets on LP32/LP64), marks
+///    `mFd = -1` so `UVCCamera::release()` frees `mUsbFs` without calling `close(0)` (Bionic fdsan).
+/// 2. Otherwise, if `was_streaming != 0`, stops the active libuvc stream and waits until libuvc's
+///    USB event thread finishes handling cancelled transfers (via a `GET_STATUS` control barrier)
+///    so `stopPreview()` can destroy the stream without racing that thread.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_quiesceUvcStream(
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_prepareUvcRelease(
     _env: JNIEnv,
     _class: JClass,
     native_ptr: jlong,
+    was_streaming: jboolean,
 ) -> jboolean {
-    type StreamStopFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> std::os::raw::c_int;
-    type GetUsbHandleFn = unsafe extern "C" fn(*mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    type ControlTransferFn = unsafe extern "C" fn(
-        *mut std::ffi::c_void,
-        u8,
-        u8,
-        u16,
-        u16,
-        *mut u8,
-        u16,
-        std::os::raw::c_uint,
-    ) -> std::os::raw::c_int;
+    type StreamStopFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type GetUsbHandleFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+    type ControlTransferFn =
+        unsafe extern "C" fn(*mut c_void, u8, u8, u16, u16, *mut u8, u16, c_uint) -> c_int;
+
+    let cam = native_ptr as usize as *mut c_void;
+    if !is_ptr_aligned(cam) {
+        return 0;
+    }
 
     unsafe {
+        let slots = cam as *mut *mut c_void;
+        let fd = slots.add(2) as *mut c_int;
+        if !(*slots).is_null() && *fd == 0 && (*slots.add(3)).is_null() && (*slots.add(4)).is_null()
+        {
+            *fd = -1;
+            info!("Invalidated unconnected UVCCamera fd to prevent fdsan close(0)");
+            return 1;
+        }
+        if was_streaming == 0 {
+            return 0;
+        }
+
         let devh = resolve_uvc_devh(native_ptr);
         if devh.is_null() {
             return 0;

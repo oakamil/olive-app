@@ -485,11 +485,12 @@ class UvcCameraWrapper() : UvcCameraHandler {
         primeThread?.interrupt()
         primeThread = null
         synchronized(cameraLock) {
-            // libuvc's stopPreview() can destroy the stream lock while its USB thread is still
-            // cleaning up cancelled transfers. Stop the stream and wait for that cleanup first.
+            // Prepare UVCCamera for teardown: invalidate mFd=0 after a failed connect() so
+            // UVCCamera::release() won't call close(0) (fdsan), or drain libuvc's stream & USB
+            // event thread when actively streaming so stopPreview() won't race transfer cleanup.
             val nativePtr = getNativePtr()
-            if (wasStreaming && nativePtr != 0L) {
-                OliveEngine.quiesceUvcStream(nativePtr)
+            if (nativePtr != 0L) {
+                OliveEngine.prepareUvcRelease(nativePtr, wasStreaming)
             }
             try {
                 uvcCameraInstance?.stopPreview()
