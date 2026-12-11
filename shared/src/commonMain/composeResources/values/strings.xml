@@ -198,7 +198,8 @@
     <!-- Added Missing Strings -->
     <string name="label_motion_sensor">Motion Sensor</string>
     <string name="info_motion_sensor">Enable the phone\'s motion sensor for calculating position between camera solves. Sensor calibration is stored when using the phone\'s camera. Reset the calibration when adding or removing a mirror.</string>
-    <string name="btn_camera_align">Camera / Align</string>
+    <string name="btn_camera_align">Camera /\nAlign</string>
+    <string name="title_camera_align">Camera / Align</string>
     <string name="stat_solving">Solving</string>
     <string name="stat_slewing">Slewing</string>
     <string name="stat_idle">Idle</string>

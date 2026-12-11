@@ -130,7 +130,7 @@ fun IconBarItem(
     iconSize: Dp = 28.dp,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
     labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    singleLine: Boolean = !label.contains(" ")
+    singleLine: Boolean = !label.contains(' ') && !label.contains('\n')
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -148,7 +148,7 @@ fun IconBarItem(
         } else {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = label.replace('\n', ' '),
                 tint = if (enabled) iconTint else MaterialTheme.colorScheme.onSurface.copy(
                     alpha = 0.38f
                 ),
@@ -167,7 +167,7 @@ fun IconBarItem(
                     ),
                     textAlign = TextAlign.Center
                 ),
-                minLines = 1,
+                minLines = if (singleLine) 1 else 2,
                 maxLines = if (singleLine) 1 else 2,
                 modifier = Modifier
                     .wrapContentHeight(Alignment.CenterVertically),

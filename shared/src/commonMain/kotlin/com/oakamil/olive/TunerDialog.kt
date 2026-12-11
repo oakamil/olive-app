@@ -236,7 +236,7 @@ fun TunerDialog(
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     OliveDialogHeader(
-                        title = stringResource(Res.string.btn_camera_align),
+                        title = stringResource(Res.string.title_camera_align),
                         onDismiss = onBack
                     )
 
