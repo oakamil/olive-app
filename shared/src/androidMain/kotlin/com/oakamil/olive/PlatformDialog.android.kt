@@ -3,7 +3,6 @@
 
 package com.oakamil.olive
 
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.DialogProperties
 
 actual fun fullScreenDialogProperties(
@@ -14,5 +13,3 @@ actual fun fullScreenDialogProperties(
     dismissOnClickOutside = dismissOnClickOutside,
     usePlatformDefaultWidth = false
 )
-
-actual fun Modifier.platformDialogSafeAreaPadding(): Modifier = this

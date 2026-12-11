@@ -3,9 +3,7 @@
 
 package com.oakamil.olive
 
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.DialogProperties
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -19,5 +17,3 @@ actual fun fullScreenDialogProperties(
     usePlatformInsets = false,
     useSoftwareKeyboardInset = false
 )
-
-actual fun Modifier.platformDialogSafeAreaPadding(): Modifier = this.safeDrawingPadding()

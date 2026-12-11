@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -460,7 +461,7 @@ fun NightVisionKeyboardDialogLayout(
             .pointerInput(Unit) {
                 detectTapGestures { currentOnScrimClick() }
             }
-            .platformDialogSafeAreaPadding()
+            .safeDrawingPadding()
     ) {
         if (showKeyboard && isLandscape) {
             val keyboardSlotWidth = landscapeKeyboardWidth(maxWidth)
