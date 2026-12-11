@@ -1114,7 +1114,8 @@ fun CatalogObjectListRow(
     showDragHandle: Boolean = true,
     dragHandleModifier: Modifier = Modifier,
     onRemoveClick: (() -> Unit)? = null,
-    canGoTo: Boolean = isEngineRunning
+    canGoTo: Boolean = isEngineRunning,
+    isMountActive: Boolean = false
 ) {
     val extColors = LocalOliveExtendedColors.current
     ListItem(
@@ -1304,8 +1305,11 @@ fun CatalogObjectListRow(
                     if (!isBelowHorizon && isEngineRunning) {
                         IconBarItem(
                             icon = Default.GpsFixed,
-                            label = stringResource(Res.string.btn_goto),
+                            label = stringResource(
+                                if (isMountActive) Res.string.btn_goto else Res.string.btn_push_to
+                            ),
                             enabled = canGoTo,
+                            singleLine = true,
                             onClick = onGoTo
                         )
                     }

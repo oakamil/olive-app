@@ -238,6 +238,9 @@ open class MainViewModel(
             engineStats.mountState
         }
 
+    val isMountActiveOrPending: Boolean
+        get() = mountControlEnabled && effectiveMountState.isEnabled
+
     val canTriggerGoToNow: Boolean
         get() = canTriggerGoTo(
             isEngineRunning = isEngineRunning,

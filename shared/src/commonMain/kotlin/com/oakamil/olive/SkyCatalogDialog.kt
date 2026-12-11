@@ -723,6 +723,7 @@ fun SkyCatalogDialog(
                                 isBelowHorizon = isBelowHorizon,
                                 isEngineRunning = viewModel.isEngineRunning,
                                 canGoTo = viewModel.canTriggerGoToNow,
+                                isMountActive = viewModel.isMountActiveOrPending,
                                 isObserved = viewModel.isObjectObserved(obj),
                                 telescopeAltAz = telescopeAltAz,
                                 currentRa = currentRa,
@@ -861,6 +862,7 @@ fun SkyCatalogDialog(
     if (showGotoRaDecPopup) {
         GotoRaDecPopup(
             canGoTo = viewModel.canTriggerGoToNow,
+            isMountActive = viewModel.isMountActiveOrPending,
             onDismiss = {
                 @Suppress("AssignedValueIsNeverRead")
                 showGotoRaDecPopup = false
@@ -936,7 +938,8 @@ enum class CoordinateField {
 fun GotoRaDecPopup(
     onDismiss: () -> Unit,
     onGoTo: (Double, Double, Double) -> Unit,
-    canGoTo: Boolean = true
+    canGoTo: Boolean = true,
+    isMountActive: Boolean = false
 ) {
     var epochIsJ2000 by remember { mutableStateOf(true) }
 
@@ -952,7 +955,9 @@ fun GotoRaDecPopup(
     var focusedField by remember { mutableStateOf(CoordinateField.RA_H) }
 
     InfoPopup(
-        title = stringResource(Res.string.title_goto_ra_dec),
+        title = stringResource(
+            if (isMountActive) Res.string.title_goto_ra_dec else Res.string.title_push_to_ra_dec
+        ),
         onDismiss = onDismiss
     ) {
         Column(
@@ -1142,7 +1147,11 @@ fun GotoRaDecPopup(
             ) {
                 Icon(Default.GpsFixed, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(Res.string.btn_goto))
+                Text(
+                    stringResource(
+                        if (isMountActive) Res.string.btn_goto else Res.string.btn_push_to
+                    )
+                )
             }
         }
     }

@@ -129,7 +129,8 @@ fun IconBarItem(
     isLoading: Boolean = false,
     iconSize: Dp = 28.dp,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
-    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    singleLine: Boolean = !label.contains(" ")
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -157,7 +158,6 @@ fun IconBarItem(
         Spacer(modifier = Modifier.height(4.dp))
         ProvideUnscaledText {
             val baseStyle = LocalTextStyle.current.merge(MaterialTheme.typography.labelSmall)
-            val forceSingleLine = !label.contains(" ")
 
             BasicText(
                 text = label,
@@ -167,8 +167,8 @@ fun IconBarItem(
                     ),
                     textAlign = TextAlign.Center
                 ),
-                minLines = if (forceSingleLine) 1 else 2,
-                maxLines = if (forceSingleLine) 1 else 2,
+                minLines = 1,
+                maxLines = if (singleLine) 1 else 2,
                 modifier = Modifier
                     .wrapContentHeight(Alignment.CenterVertically),
                 autoSize = TextAutoSize.StepBased(
@@ -698,8 +698,7 @@ fun ObjectInfoPopup(
     val isRunning = viewModel.isEngineRunning
     val isAbove = altAz == null || altAz.alt >= 0.0
     val isSelectedTarget = isRunning && stats.isTargetMatch(coords.first, coords.second)
-    val isMountActiveOrPending =
-        viewModel.mountControlEnabled && viewModel.effectiveMountState.isEnabled
+    val isMountActiveOrPending = viewModel.isMountActiveOrPending
     val showGoToButton = isAbove && isRunning &&
             if (isMountActiveOrPending) !(isSelectedTarget && stats.mountState.isSlewActive)
             else !isSelectedTarget && stats.ra != null && stats.dec != null
@@ -731,11 +730,14 @@ fun ObjectInfoPopup(
                     IconBarItem(
                         modifier = itemModifier,
                         icon = Icons.Default.GpsFixed,
-                        label = stringResource(Res.string.btn_goto),
+                        label = stringResource(
+                            if (isMountActiveOrPending) Res.string.btn_goto else Res.string.btn_push_to
+                        ),
                         enabled = isGoToEnabled,
                         iconSize = 24.dp,
                         iconTint = MaterialTheme.colorScheme.primary,
                         labelColor = MaterialTheme.colorScheme.primary,
+                        singleLine = true,
                         onClick = {
                             viewModel.setGoToTarget(coords.first, coords.second)
                             onCloseToMap()

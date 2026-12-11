@@ -27,7 +27,8 @@
     <string name="dec_j2000_label">Dec (J2000)</string>
 
     <!-- GoTo RA/Dec Dialog -->
-    <string name="title_goto_ra_dec">GoTo RA/Dec</string>
+    <string name="title_goto_ra_dec">Go To RA/Dec</string>
+    <string name="title_push_to_ra_dec">Push To RA/Dec</string>
     <string name="label_ra_dec">RA/Dec</string>
     <string name="label_epoch">Epoch</string>
     <string name="label_j2000">J2000</string>
@@ -152,7 +153,8 @@
     <string name="cat_nearest_objects">Nearest Objects</string>
     <string name="cat_solar_system">Solar System</string>
     <string name="cat_bright_stars">Bright Stars</string>
-    <string name="btn_goto">GoTo</string>
+    <string name="btn_goto">Go To</string>
+    <string name="btn_push_to">Push To</string>
     <string name="btn_align">Align</string>
     <string name="btn_reset">Reset</string>
     <string name="btn_confirm">Confirm</string>
@@ -528,7 +530,7 @@
     <string name="btn_confirm_set_zero">Set Zero</string>
     <string name="label_mount_wifi_hint">Connect your device to the mount\'s Wi-Fi network before connecting.</string>
     <string name="msg_mount_local_network_permission_required">Nearby devices / Local network permission is required to connect to a Wi-Fi mount. Allow it when prompted or enable it in App Settings, then try again.</string>
-    <string name="label_mount_goto_hint">Tap GoTo on any catalog or sky map object (or from SkySafari/Stellarium) to slew automatically.</string>
+    <string name="label_mount_goto_hint">Tap Go To on any catalog or sky map object (or from SkySafari/Stellarium) to slew automatically.</string>
     <string name="label_mount_solve_hint">Point at clear sky (use the manual slew pad on the sky map if needed) to acquire an initial plate solve before GoTo.</string>
     <string name="label_mount_address">Address</string>
     <string name="label_mount_goto_readiness">GoTo</string>
