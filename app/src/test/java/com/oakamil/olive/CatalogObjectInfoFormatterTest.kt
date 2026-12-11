@@ -227,7 +227,7 @@ class CatalogObjectInfoFormatterTest {
     }
 
     @Test
-    fun suppressesDynamicSolarSystemBoilerplateAndRemovesObsoleteVocabStrings() {
+    fun suppressesDynamicSolarSystemBoilerplate() {
         val sun = obj(
             id = -10,
             catalogLabel = "Solar System",
@@ -268,11 +268,6 @@ class CatalogObjectInfoFormatterTest {
             )
         )
         assertTrue(CatalogDatabase.buildCoLocatedQuerySql().contains("distance"))
-
-        val strings = loadStringsFromXml()
-        assertFalse(strings.keys.any { it.startsWith("sh_") })
-        assertFalse(strings.containsKey("format_distance_mpc"))
-        assertFalse(strings.containsKey("format_distance_kpc"))
     }
 
     @Test

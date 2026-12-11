@@ -14,6 +14,7 @@ import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 private const val DEG_TO_RAD = PI / 180.0
@@ -23,6 +24,13 @@ private const val J2000_EPOCH_MS = 946_728_000_000L
 
 private fun normalizeDeg360(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
 
+private fun raDecToVector(raDeg: Double, decDeg: Double): Triple<Double, Double, Double> {
+    val raRad = raDeg * DEG_TO_RAD
+    val decRad = decDeg * DEG_TO_RAD
+    val cosDec = cos(decRad)
+    return Triple(cosDec * cos(raRad), cosDec * sin(raRad), sin(decRad))
+}
+
 private fun vectorToRaDec(x: Double, y: Double, z: Double): Pair<Double, Double> {
     val decDeg = (asin(z.coerceIn(-1.0, 1.0)) * RAD_TO_DEG).coerceIn(-90.0, 90.0)
     val raDeg = normalizeDeg360(atan2(y, x) * RAD_TO_DEG)
@@ -30,6 +38,13 @@ private fun vectorToRaDec(x: Double, y: Double, z: Double): Pair<Double, Double>
 }
 
 data class AltAz(val alt: Double, val az: Double)
+
+/** Ephemeris geometry needed to render the Moon's phase and on-sky orientation. */
+data class MoonAppearance(
+    val phaseAngleRad: Double,
+    val northStepRaDec: Pair<Double, Double>?,
+    val sunStepRaDec: Pair<Double, Double>?
+)
 
 /**
  * Orthogonal 3x3 IAU 1976 / Lieske (Meeus Ch. 21) equatorial precession matrix `P`
@@ -403,6 +418,69 @@ object AstrometryUtils {
         val (xJ2000, yJ2000, zJ2000) = PrecessionMatrix.forEpochMs(epochMs)
             .dateToJ2000(xDate, yDate, zDate)
         return vectorToRaDec(xJ2000, yJ2000, zJ2000)
+    }
+
+    /** Mean apparent angular diameter of the Sun at 1 AU (~32.0 arcminutes). */
+    const val SUN_MEAN_DIAMETER_DEG = 0.533
+
+    /** Mean apparent angular diameter of the Moon (~31.1 arcminutes). */
+    const val MOON_MEAN_DIAMETER_DEG = 0.518
+
+    /**
+     * Computes the Moon's phase angle and precomputed tangent steps toward the IAU 2015 lunar
+     * north pole and Sun in J2000 coordinates at [epochMs].
+     */
+    fun getMoonAppearance(
+        epochMs: Long,
+        moonRaDeg: Double,
+        moonDecDeg: Double
+    ): MoonAppearance {
+        val d = (2440587.5 + epochMs / 86400000.0) - 2451545.0
+        val (sunRa, sunDec) = getSunCoordinates(epochMs)
+        val (mx, my, mz) = raDecToVector(moonRaDeg, moonDecDeg)
+        val (sx, sy, sz) = raDecToVector(sunRa, sunDec)
+        val cosPsi = (mx * sx + my * sy + mz * sz).coerceIn(-1.0, 1.0)
+        val phaseAngleRad = PI - acos(cosPsi)
+
+        // IAU 2015 J2000 lunar north pole with primary 18.6-year nodal precession term.
+        val omegaRad = normalizeDeg360(125.045 - 0.0529538083 * d) * DEG_TO_RAD
+        val poleRaDeg = normalizeDeg360(269.9949 - 3.8787 * sin(omegaRad))
+        val poleDecDeg = 66.5392 + 1.5419 * cos(omegaRad)
+
+        return MoonAppearance(
+            phaseAngleRad = phaseAngleRad,
+            northStepRaDec = stepTowardRaDec(moonRaDeg, moonDecDeg, poleRaDeg, poleDecDeg),
+            sunStepRaDec = stepTowardRaDec(moonRaDeg, moonDecDeg, sunRa, sunDec)
+        )
+    }
+
+    /**
+     * Steps [stepDeg] degrees along the great circle from `(fromRaDeg, fromDecDeg)` toward
+     * `(towardRaDeg, towardDecDeg)`, returning `null` if the two directions are collinear.
+     */
+    fun stepTowardRaDec(
+        fromRaDeg: Double,
+        fromDecDeg: Double,
+        towardRaDeg: Double,
+        towardDecDeg: Double,
+        stepDeg: Double = 0.05
+    ): Pair<Double, Double>? {
+        val (fx, fy, fz) = raDecToVector(fromRaDeg, fromDecDeg)
+        val (tx, ty, tz) = raDecToVector(towardRaDeg, towardDecDeg)
+        val dot = fx * tx + fy * ty + fz * tz
+        val gx = tx - dot * fx
+        val gy = ty - dot * fy
+        val gz = tz - dot * fz
+        val len = sqrt(gx * gx + gy * gy + gz * gz)
+        if (len < 1e-7) return null
+        val stepRad = stepDeg * DEG_TO_RAD
+        val cosS = cos(stepRad)
+        val sinS = sin(stepRad) / len
+        return vectorToRaDec(
+            fx * cosS + gx * sinS,
+            fy * cosS + gy * sinS,
+            fz * cosS + gz * sinS
+        )
     }
 
     /**

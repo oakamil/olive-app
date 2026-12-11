@@ -7,12 +7,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CatalogObjectLabelTest {
 
     private fun catalogObj(
+        id: Int = 1,
         catalogLabel: String = "Col",
         catalogEntry: String = "399",
         objectType: String = "Asterism",
@@ -20,7 +22,7 @@ class CatalogObjectLabelTest {
         magnitude: Double? = 3.6,
         broadCategory: String = "DSO"
     ) = CatalogObject(
-        id = 1,
+        id = id,
         catalogLabel = catalogLabel,
         catalogEntry = catalogEntry,
         ra = 0.0,
@@ -207,10 +209,7 @@ class CatalogObjectLabelTest {
         assertFalse(isBrightStarFallback(sarDuplicate))
         assertFalse(isBrightStarFallback(vega.copy(magnitude = null)))
 
-        val galaxiesOnly = setOf("Galaxy")
-        val starsOnly = setOf("Star")
-        val multipleStarsOnly = setOf("Multiple Star")
-
+        val galaxy = catalogObj(catalogLabel = "M", catalogEntry = "31", objectType = "Galaxy")
         assertTrue(
             shouldDrawMultipleStarIcon(
                 vega,
@@ -224,7 +223,7 @@ class CatalogObjectLabelTest {
                 vega,
                 fov = 15.0,
                 isAllTypes = false,
-                typeFilters = multipleStarsOnly
+                typeFilters = setOf("Multiple Star")
             )
         )
         assertFalse(
@@ -240,7 +239,7 @@ class CatalogObjectLabelTest {
                 vega,
                 fov = 10.0,
                 isAllTypes = false,
-                typeFilters = galaxiesOnly
+                typeFilters = setOf("Galaxy")
             )
         )
         assertFalse(
@@ -248,7 +247,7 @@ class CatalogObjectLabelTest {
                 vega,
                 fov = 10.0,
                 isAllTypes = false,
-                typeFilters = starsOnly
+                typeFilters = setOf("Star")
             )
         )
         assertFalse(
@@ -259,7 +258,6 @@ class CatalogObjectLabelTest {
                 typeFilters = emptySet()
             )
         )
-        val galaxy = catalogObj(catalogLabel = "M", catalogEntry = "31", objectType = "Galaxy")
         assertFalse(
             shouldDrawMultipleStarIcon(
                 galaxy,
@@ -321,5 +319,55 @@ class CatalogObjectLabelTest {
                 iconBiasPx = 20f
             )
         )
+    }
+
+    @Test
+    fun solarDiscPredicatesHitTestingAndCircularOverlap() {
+        val moon = catalogObj(
+            id = 3,
+            catalogLabel = "Planet",
+            catalogEntry = "Moon",
+            objectType = "Planet",
+            commonName = "Moon",
+            magnitude = null
+        )
+        val ngcId3 =
+            catalogObj(id = 3, catalogLabel = "NGC", catalogEntry = "224", objectType = "Galaxy")
+        val sun = AstrometryUtils.getSun(0L)
+        val occultedStar =
+            catalogObj(id = 99, catalogLabel = "Str", catalogEntry = "HIP1", objectType = "Star")
+
+        assertTrue(moon.isMoonObject() && sun.isSunObject())
+        assertFalse(ngcId3.isMoonObject())
+
+        val placedMoon =
+            PlacedCatalogItem(obj = moon, screenX = 500f, screenY = 500f, discRadiusPx = 120f)
+        val placedSun =
+            PlacedCatalogItem(obj = sun, screenX = 200f, screenY = 200f, discRadiusPx = 120f)
+        assertEquals(
+            moon,
+            findTappedSkyObject(
+                items = listOf(placedMoon, placedSun),
+                stars = listOf(occultedStar),
+                starXs = listOf(585f),
+                starYs = listOf(500f),
+                tapOffset = Offset(585f, 500f),
+                maxHitRadiusPx = 40f,
+                iconBiasPx = 12f
+            )
+        )
+        assertNull(
+            findTappedSkyObject(
+                listOf(placedSun),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                Offset(200f, 200f),
+                40f
+            )
+        )
+
+        assertTrue(circleOverlapsRect(500f, 500f, 100f, Rect(590f, 490f, 640f, 510f)))
+        assertFalse(circleOverlapsRect(500f, 500f, 100f, Rect(575f, 575f, 625f, 595f)))
     }
 }

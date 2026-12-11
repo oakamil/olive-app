@@ -5,7 +5,6 @@ package com.oakamil.olive
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BlurCircular
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Cookie
@@ -65,6 +64,13 @@ fun getIconAndColorForType(
     }
 }
 
+fun CatalogObject.isSunObject(): Boolean =
+    objectType == "Sun" || (catalogLabel == "Solar System" && catalogEntry == "Sun")
+
+fun CatalogObject.isMoonObject(): Boolean =
+    objectType == "Moon" ||
+            ((catalogLabel == "Planet" || catalogLabel == "Solar System") && catalogEntry == "Moon")
+
 fun CatalogObject.getIconAndColor(
     extendedColors: OliveExtendedColors
 ): Pair<ImageVector, Color> =
@@ -87,9 +93,7 @@ fun rememberCatalogPainters(): Map<ImageVector, Painter> {
         Icons.Outlined.StarOutline to rememberVectorPainter(Icons.Outlined.StarOutline),
         CustomIcons.CircleCircle to rememberVectorPainter(CustomIcons.CircleCircle),
         CustomIcons.Checklist to rememberVectorPainter(CustomIcons.Checklist),
-        Icons.Filled.LocationSearching to rememberVectorPainter(Icons.Filled.LocationSearching),
-        Icons.Filled.Bedtime to rememberVectorPainter(Icons.Filled.Bedtime),
-        Icons.Filled.WbSunny to rememberVectorPainter(Icons.Filled.WbSunny)
+        Icons.Filled.LocationSearching to rememberVectorPainter(Icons.Filled.LocationSearching)
     )
 }
 
@@ -180,7 +184,7 @@ val catalogCategories = listOf(
  * Sun -> Solar System -> bright stars -> Messier -> Caldwell -> Collinder -> NGC -> IC -> ...).
  */
 fun getCatalogPriority(obj: CatalogObject): Int {
-    if (obj.objectType == "Sun" || obj.catalogEntry == "Sun") return 1
+    if (obj.isSunObject()) return 1
     return when (obj.catalogLabel) {
         "Planet", "Moon", "Solar System" -> 2
         "Str" -> {
@@ -266,11 +270,19 @@ private val COMPASS_DIRECTION_16_RES: List<StringResource> = listOf(
 fun localizedCompassDirection(azimuthDeg: Double): String =
     stringResource(COMPASS_DIRECTION_16_RES[AstrometryUtils.azimuthSectorIndex16(azimuthDeg)])
 
+/** Pre-projected sky-map catalog candidate with optional extended [discRadiusPx] (Sun / Moon). */
+data class CatalogCandidate(
+    val obj: CatalogObject,
+    val pt: Offset,
+    val discRadiusPx: Float = 0f
+)
+
 data class PlacedCatalogItem(
     val obj: CatalogObject,
     val screenX: Float,
     val screenY: Float,
     val isTarget: Boolean = false,
+    val discRadiusPx: Float = 0f,
     val labelOffset: Offset? = null,
     val labelWidth: Float = 0f,
     val labelHeight: Float = 0f,
@@ -278,15 +290,23 @@ data class PlacedCatalogItem(
     val textLayout: TextLayoutResult? = null
 )
 
+fun circleOverlapsRect(cx: Float, cy: Float, r: Float, rect: Rect): Boolean {
+    val nx = cx.coerceIn(rect.left, rect.right)
+    val ny = cy.coerceIn(rect.top, rect.bottom)
+    val dx = cx - nx
+    val dy = cy - ny
+    return dx * dx + dy * dy < r * r
+}
+
 /**
  * Decrowds sky-map catalog reticles and places non-overlapping text labels around them.
  *
- * Candidates are sorted by target match, [getCatalogPriority], and brightness. Mutates
- * [placedReticles] and [placedLabels] in place so callers can share collision rects across passes
- * (e.g. cardinal/constellation labels and starfield decrowding).
+ * Candidates are sorted by target match, extended solar/lunar discs, [getCatalogPriority], and
+ * brightness. Mutates [placedReticles] and [placedLabels] in place so callers can share collision
+ * rects across passes (e.g. cardinal/constellation labels and starfield decrowding).
  */
 fun layoutCatalogItems(
-    candidates: List<Pair<CatalogObject, Offset>>,
+    candidates: List<CatalogCandidate>,
     textMeasurer: TextMeasurer,
     viewportWidth: Float,
     viewportHeight: Float,
@@ -306,33 +326,57 @@ fun layoutCatalogItems(
                 abs(obj.dec - targetDec) < 0.05 &&
                 AstrometryUtils.angularDistance(obj.ra, obj.dec, targetRa, targetDec) < 0.05
 
-    // 1. Sort: Target first, then catalog priority (M > C > NGC), then brightness
+    // 1. Sort: Target first, then extended discs (Sun/Moon before same-tier Mercury/Venus), then priority & brightness
     val sorted = candidates.sortedWith(
-        compareByDescending<Pair<CatalogObject, Offset>> { (obj, _) ->
-            isTargetObj(obj)
-        }.thenBy { (obj, _) ->
-            getCatalogPriority(obj)
-        }.thenBy { (obj, _) ->
-            obj.magnitude ?: 99.0
+        compareByDescending<CatalogCandidate> { cand ->
+            isTargetObj(cand.obj)
+        }.thenByDescending { cand ->
+            cand.discRadiusPx > 0f
+        }.thenBy { cand ->
+            getCatalogPriority(cand.obj)
+        }.thenBy { cand ->
+            cand.obj.magnitude ?: 99.0
         }
     )
 
-    // 2. Reticle Decrowding
-    val validCandidates = mutableListOf<Pair<CatalogObject, Offset>>()
-    for ((obj, pt) in sorted) {
-        if (pt.x < -20f || pt.x > viewportWidth + 20f || pt.y < -20f || pt.y > viewportHeight + 20f) continue
+    // 2. Reticle & Circular Disc Decrowding
+    val validCandidates = ArrayList<CatalogCandidate>(sorted.size)
+    val placedDiscs = ArrayList<CatalogCandidate>(2)
+    for (cand in sorted) {
+        val obj = cand.obj
+        val pt = cand.pt
+        val discRadius = cand.discRadiusPx
+        val cullMargin = discRadius + 20f
+        if (pt.x < -cullMargin || pt.x > viewportWidth + cullMargin ||
+            pt.y < -cullMargin || pt.y > viewportHeight + cullMargin
+        ) continue
 
         val isTarget = isTargetObj(obj)
+        val isSolarDisc = discRadius > 0f || obj.isSunObject() || obj.isMoonObject()
 
-        val radius = if (isTarget) 20f * uiScale else 12f * uiScale
-        val reticleBox = Rect(pt.x - radius, pt.y - radius, pt.x + radius, pt.y + radius)
+        val baseRadius = if (isTarget) 20f * uiScale else 12f * uiScale
+        val reticleBox = Rect(
+            pt.x - baseRadius,
+            pt.y - baseRadius,
+            pt.x + baseRadius,
+            pt.y + baseRadius
+        )
 
-        val collides = placedReticles.any { it.overlaps(reticleBox) } || placedLabels.any {
-            it.overlaps(reticleBox)
+        val inPlacedDisc = placedDiscs.any { disc ->
+            val dx = pt.x - disc.pt.x
+            val dy = pt.y - disc.pt.y
+            dx * dx + dy * dy < disc.discRadiusPx * disc.discRadiusPx
         }
-        if (!collides || isTarget) {
+        val collides = inPlacedDisc ||
+                placedReticles.any { it.overlaps(reticleBox) } ||
+                placedLabels.any { it.overlaps(reticleBox) }
+
+        if (!collides || isTarget || isSolarDisc) {
             placedReticles.add(reticleBox)
-            validCandidates.add(obj to pt)
+            if (discRadius > 0f) {
+                placedDiscs.add(cand)
+            }
+            validCandidates.add(cand)
         }
     }
 
@@ -343,7 +387,17 @@ fun layoutCatalogItems(
     val targetLabelDist = 26f * uiScale
     val pad = 4f * uiScale
 
-    for ((obj, pt) in validCandidates) {
+    fun labelClear(inflated: Rect): Boolean =
+        !placedLabels.any { it.overlaps(inflated) } &&
+                !placedReticles.any { it.overlaps(inflated) } &&
+                !placedDiscs.any { d ->
+                    circleOverlapsRect(d.pt.x, d.pt.y, d.discRadiusPx, inflated)
+                }
+
+    for (cand in validCandidates) {
+        val obj = cand.obj
+        val pt = cand.pt
+        val discRadius = cand.discRadiusPx
         val isTarget = isTargetObj(obj)
 
         var acceptedOffset: Offset? = null
@@ -366,7 +420,8 @@ fun layoutCatalogItems(
             )
             textW = textLayout.size.width.toFloat()
             textH = textLayout.size.height.toFloat()
-            val dist = if (isTarget) targetLabelDist else labelDist
+            val baseDist = if (isTarget) targetLabelDist else labelDist
+            val dist = maxOf(baseDist, discRadius + 8f * uiScale)
 
             // Try 4 cardinal slots without heap list allocations:
             // 0: Right, 1: Left, 2: Bottom, 3: Top
@@ -389,11 +444,7 @@ fun layoutCatalogItems(
                 ) continue
 
                 val inflated = candRect.inflate(pad)
-                if (!placedLabels.any { it.overlaps(inflated) } && !placedReticles.any {
-                        it.overlaps(
-                            inflated
-                        )
-                    }) {
+                if (labelClear(inflated)) {
                     acceptedRect = candRect
                     break
                 }
@@ -417,11 +468,7 @@ fun layoutCatalogItems(
                     val candRect = Rect(clampLeft, clampTop, clampLeft + textW, clampTop + textH)
                     val inflated = candRect.inflate(pad)
 
-                    if (!placedLabels.any { it.overlaps(inflated) } && !placedReticles.any {
-                            it.overlaps(
-                                inflated
-                            )
-                        }) {
+                    if (labelClear(inflated)) {
                         acceptedRect = candRect
                         break
                     }
@@ -442,6 +489,7 @@ fun layoutCatalogItems(
                 screenX = pt.x,
                 screenY = pt.y,
                 isTarget = isTarget,
+                discRadiusPx = discRadius,
                 labelOffset = acceptedOffset,
                 labelWidth = textW,
                 labelHeight = textH,
@@ -459,9 +507,10 @@ fun layoutCatalogItems(
  *
  * Priority order:
  * 1. Direct hit on an inflated catalog label rect.
- * 2. Nearest catalog item or star within [maxHitRadiusPx], granting catalog icons an [iconBiasPx]
- *    cushion so background stars behind a DSO icon do not hijack taps on the icon while nearby
- *    unlabeled bright stars (e.g. Polaris next to SaA 8 "Diamond Ring") remain directly tappable.
+ * 2. Nearest catalog item or star within hit radius (expanded to [PlacedCatalogItem.discRadiusPx]
+ *    for extended discs like the Moon), granting catalog icons an [iconBiasPx] cushion so
+ *    background stars behind a DSO icon do not hijack taps on the icon while nearby unlabeled
+ *    bright stars (e.g. Polaris next to SaA 8 "Diamond Ring") remain directly tappable.
  *
  * Excludes the Sun to prevent accidental solar selection.
  */
@@ -475,24 +524,24 @@ fun findTappedSkyObject(
     iconBiasPx: Float = 0f,
     labelInflatePx: Float = 12f
 ): CatalogObject? {
-    fun isSun(obj: CatalogObject): Boolean =
-        obj.objectType == "Sun" || obj.displayName == "Sun" || obj.catalogEntry == "Sun"
-
     // 1. Direct hit on inflated label text
     for (item in items) {
-        if (isSun(item.obj)) continue
+        if (item.obj.isSunObject()) continue
         if (item.labelRect?.inflate(labelInflatePx)?.contains(tapOffset) == true) {
             return item.obj
         }
     }
 
-    // 2. Nearest catalog icon center within hit radius
+    // 2. Nearest catalog icon/disc within hit radius (direct tap inside an extended disc wins)
     var closestCat: CatalogObject? = null
-    var minCatDist = maxHitRadiusPx
+    var minCatDist = Float.POSITIVE_INFINITY
     for (item in items) {
-        if (isSun(item.obj)) continue
+        if (item.obj.isSunObject()) continue
         val dist = hypot(item.screenX - tapOffset.x, item.screenY - tapOffset.y)
-        if (dist < minCatDist) {
+        if (item.discRadiusPx > 0f && dist <= item.discRadiusPx) {
+            return item.obj
+        }
+        if (dist < maxHitRadiusPx && dist < minCatDist) {
             minCatDist = dist
             closestCat = item.obj
         }

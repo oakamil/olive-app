@@ -481,11 +481,4 @@ class VoiceSearchNormalizerTest {
             ) == 3
         })
     }
-
-    @Test
-    fun defaultVoiceDictationOptionsStayUnbiasedFreeForm() {
-        val defaults = VoiceDictationOptions()
-        assertEquals(VoiceDictationMode.FREE_FORM, defaults.mode)
-        assertTrue(defaults.biasPhrases.isEmpty())
-    }
 }

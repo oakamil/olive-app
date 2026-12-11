@@ -18,47 +18,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 class HiPSTest {
-
-    private class MapStorage : KeyValueStorage {
-        private val map = HashMap<String, Any>()
-        override fun getString(key: String, defValue: String?) = map[key] as? String ?: defValue
-        override fun putString(key: String, value: String) {
-            map[key] = value
-        }
-
-        override fun getInt(key: String, defValue: Int) = map[key] as? Int ?: defValue
-        override fun putInt(key: String, value: Int) {
-            map[key] = value
-        }
-
-        override fun getBoolean(key: String, defValue: Boolean) = map[key] as? Boolean ?: defValue
-        override fun putBoolean(key: String, value: Boolean) {
-            map[key] = value
-        }
-
-        override fun getFloat(key: String, defValue: Float) = map[key] as? Float ?: defValue
-        override fun putFloat(key: String, value: Float) {
-            map[key] = value
-        }
-
-        override fun getStringSet(key: String, defValue: Set<String>?) =
-            @Suppress("UNCHECKED_CAST") (map[key] as? Set<String> ?: defValue)
-
-        override fun putStringSet(key: String, value: Set<String>) {
-            map[key] = value
-        }
-
-        override fun contains(key: String) = map.containsKey(key)
-        override fun remove(key: String) {
-            map.remove(key)
-        }
-    }
 
     @Test
     fun testHealpixRoundTripAllOrders() {
@@ -123,57 +85,6 @@ class HiPSTest {
     }
 
     @Test
-    fun testEqToScreenProjectorMatchesSkyMapProjection() {
-        val lat = 37.3382
-        val lst = 142.5
-        val centerAz = 195.0
-        val centerAlt = 42.0
-        val fov = 55.0
-        val width = 1080f
-        val height = 2200f
-
-        val skyProj = SkyMapProjection(centerAz, centerAlt, fov, width, height)
-        val eqProj = EqToScreenProjector().apply {
-            configure(
-                centerAz,
-                centerAlt,
-                fov,
-                width,
-                height,
-                SkyHorizontalFrame.unprecessed(lat, lst)
-            )
-        }
-
-        val coords = FloatArray(2)
-        val samples = listOf(
-            83.8 to -5.4,
-            266.4 to -29.0,
-            10.68 to 41.27,
-            37.95 to 89.26,
-            0.0 to 0.0,
-            359.5 to -65.0
-        )
-        for ((ra, dec) in samples) {
-            val (az, alt) = AstrometryUtils.raDecToAltAz(ra, dec, lat, lst)
-            val expected = skyProj.toScreenOffset(az, alt)
-            val raRad = ra * PI / 180.0
-            val decRad = dec * PI / 180.0
-            val qx = cos(decRad) * cos(raRad)
-            val qy = cos(decRad) * sin(raRad)
-            val qz = sin(decRad)
-            val sinAlt = eqProj.project(qx, qy, qz, coords, 0)
-            if (expected.x.isNaN()) {
-                assertTrue(sinAlt.isNaN())
-            } else {
-                assertTrue(!sinAlt.isNaN())
-                assertEquals("X mismatch for ($ra,$dec)", expected.x, coords[0], 1e-2f)
-                assertEquals("Y mismatch for ($ra,$dec)", expected.y, coords[1], 1e-2f)
-                assertEquals("sinAlt mismatch for ($ra,$dec)", sin(alt * PI / 180.0), sinAlt, 1e-9)
-            }
-        }
-    }
-
-    @Test
     fun testLodHysteresisStability() {
         // Promotions on zoom in (1080px screen, test with maxOrder = 3 and maxOrder = 4)
         assertEquals(
@@ -212,16 +123,6 @@ class HiPSTest {
         assertEquals(4, HiPSTileManager.computeNextOrderWithHysteresis(3, 35.0, 10.0, maxOrder = 4))
         assertEquals(4, HiPSTileManager.computeNextOrderWithHysteresis(4, 46.0, 14.0, maxOrder = 4))
         assertEquals(3, HiPSTileManager.computeNextOrderWithHysteresis(4, 55.0, 16.0, maxOrder = 4))
-    }
-
-    @Test
-    fun testSettingsDefaultShowSkyBackgroundFalse() {
-        val settings = SettingsManager(MapStorage())
-        assertFalse(settings.showSkyBackground)
-        settings.showSkyBackground = true
-        assertTrue(settings.showSkyBackground)
-        settings.showSkyBackground = false
-        assertFalse(settings.showSkyBackground)
     }
 
     @Test

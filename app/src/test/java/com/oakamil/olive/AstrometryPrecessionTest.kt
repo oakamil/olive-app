@@ -3,11 +3,13 @@
 
 package com.oakamil.olive
 
+import androidx.compose.ui.geometry.Offset
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -173,8 +175,10 @@ class AstrometryPrecessionTest {
     }
 
     @Test
-    fun eqToScreenProjectorMatchesPrecessedSkyHorizontalFrameWithNonZeroEz() {
+    fun eqToScreenProjectorMatchesSkyHorizontalFrameAcrossEpochs() {
+        val j2000Ms = utcEpochMs(2000, 1, 1, 12, 0)
         val epochs = listOf(
+            j2000Ms,
             utcEpochMs(1900, 1, 15, 4, 0),
             utcEpochMs(2050, 7, 15, 22, 0)
         )
@@ -193,7 +197,9 @@ class AstrometryPrecessionTest {
 
         for (epochMs in epochs) {
             val frame = AstrometryUtils.horizontalFrame(37.3382, -121.8863, epochMs)
-            assertTrue("Expected non-zero precessed ez at $epochMs", abs(frame.ez) > 1e-4)
+            if (epochMs != j2000Ms) {
+                assertTrue("Expected non-zero precessed ez at $epochMs", abs(frame.ez) > 1e-4)
+            }
 
             for ((centerAz, centerAlt) in listOf(35.0 to 25.0, 195.0 to 42.0, 290.0 to 65.0)) {
                 val skyProj = SkyMapProjection(centerAz, centerAlt, fov, width, height)
@@ -226,5 +232,49 @@ class AstrometryPrecessionTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun moonAppearanceCoversPhasesAndFlipsOrientationBetweenHemispheres() {
+        val equinoxMs = utcEpochMs(2026, 3, 20, 14, 46)
+        val (sunRa, sunDec) = AstrometryUtils.getSunCoordinates(equinoxMs)
+
+        assertEquals(
+            0.0,
+            AstrometryUtils.getMoonAppearance(
+                equinoxMs,
+                (sunRa + 180.0) % 360.0,
+                -sunDec
+            ).phaseAngleRad,
+            1e-4
+        )
+        assertEquals(
+            PI,
+            AstrometryUtils.getMoonAppearance(equinoxMs, sunRa, sunDec).phaseAngleRad,
+            1e-4
+        )
+
+        val quarter = AstrometryUtils.getMoonAppearance(equinoxMs, 90.0, 0.0)
+        assertEquals(PI * 0.5, quarter.phaseAngleRad, 0.02)
+        val stepSun = quarter.sunStepRaDec
+        val stepNorth = quarter.northStepRaDec
+        assertNotNull(stepSun)
+        assertNotNull(stepNorth)
+
+        fun projectSteps(latDeg: Double): Pair<Offset, Offset> {
+            val frame = SkyHorizontalFrame.unprecessed(latDeg = latDeg, lstDeg = 90.0)
+            val (az, alt) = frame.raDecToAltAz(90.0, 0.0)
+            val proj =
+                SkyMapProjection(az, alt, fov = 10.0, viewportWidth = 1000f, viewportHeight = 1000f)
+            val center = proj.toScreenRaDecOffset(90.0, 0.0, frame)
+            return (proj.toScreenRaDecOffset(stepSun!!.first, stepSun.second, frame) - center) to
+                    (proj.toScreenRaDecOffset(stepNorth!!.first, stepNorth.second, frame) - center)
+        }
+
+        val (northSunDelta, northPoleDelta) = projectSteps(latDeg = 40.0)
+        assertTrue(northSunDelta.x > 0f && northPoleDelta.y < 0f)
+
+        val (southSunDelta, southPoleDelta) = projectSteps(latDeg = -35.0)
+        assertTrue(southSunDelta.x < 0f && southPoleDelta.y > 0f)
     }
 }

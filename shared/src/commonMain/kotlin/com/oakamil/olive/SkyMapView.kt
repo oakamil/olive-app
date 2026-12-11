@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
@@ -112,8 +111,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import org.jetbrains.compose.resources.imageResource
 import kotlin.math.abs
 import kotlin.math.atan
+import kotlin.math.atan2
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -144,6 +145,7 @@ object SkyMapTuning {
 
     // Visual Controls
     const val MAX_DSO_LABELS = 25
+    val MIN_SOLAR_DISC_RADIUS_DP = 9.dp // 18.dp min diameter so Sun/Moon stay readable at wide FOVs
 
     // Star Preload & Bright-Star Alignment Fallback
     const val TIER1_STAR_MAG_LIMIT = 5.0
@@ -344,9 +346,12 @@ fun SkyMapView(
 
     val textMeasurer = rememberTextMeasurer(cacheSize = 256)
     val catalogPainters = rememberCatalogPainters()
+    val moonBitmap = imageResource(Res.drawable.moon_full)
+    val moonMesh = remember(moonBitmap) { MoonMeshState(moonBitmap) }
 
     // Solar system ephemeris: load asynchronously off the main thread and refresh on time/location/comet updates
     var solPlanets by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
+    var solEpochMs by remember { mutableLongStateOf(effectiveTimeMs) }
     var solComets by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
     var solAsteroids by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
     LaunchedEffect(lat, lon, hasValidLocation, viewModel.cometsRefreshVersion) {
@@ -372,6 +377,7 @@ fun SkyMapView(
                 }
                 currentCoroutineContext().ensureActive()
                 solPlanets = planets
+                solEpochMs = epochMs
 
                 val comets = withContext(Dispatchers.IO) {
                     viewModel.getComets(lat, lon, epochMs)
@@ -611,14 +617,27 @@ fun SkyMapView(
     val targetRa = stats.targetRa
     val targetDec = stats.targetDec
 
-    val sunEpochBucket = effectiveTimeMs / 60_000L
+    val activeSolEpochMs = if (solPlanets.isNotEmpty()) {
+        solEpochMs
+    } else {
+        (effectiveTimeMs / 60_000L) * 60_000L
+    }
+    val moonAppearance = remember(solPlanets, activeSolEpochMs) {
+        solPlanets.firstOrNull { it.isMoonObject() }?.let { moon ->
+            AstrometryUtils.getMoonAppearance(
+                epochMs = activeSolEpochMs,
+                moonRaDeg = moon.ra,
+                moonDecDeg = moon.dec
+            )
+        }
+    }
 
     // Pre-filter, sort, and partition candidates outside the Canvas draw loop to avoid allocations at 60fps
     val (visibleNonStarCandidates, visibleStarCandidates) = remember(
         solPlanets, solComets, solAsteroids,
         tier1Dso, tier1Stars, dynamicCatalogObjects, dynamicStars,
         currentTypeFilters, currentMagLimit, isAllTypes, effectiveMagLimit, isDeepFov,
-        targetRa, targetDec, hasValidLocation, sunEpochBucket
+        targetRa, targetDec, hasValidLocation, activeSolEpochMs
     ) {
         val nonStars = mutableListOf<CatalogObject>()
         val stars = mutableListOf<CatalogObject>()
@@ -630,7 +649,7 @@ fun SkyMapView(
 
         // 1. Solar System
         if (hasValidLocation) {
-            val sunObj = AstrometryUtils.getSun(sunEpochBucket * 60_000L)
+            val sunObj = AstrometryUtils.getSun(activeSolEpochMs)
             if (isAllTypes || "Planet" in currentTypeFilters) {
                 nonStars.add(sunObj)
             }
@@ -755,8 +774,10 @@ fun SkyMapView(
     val placedStarXs = remember { mutableListOf<Float>() }
     val placedStarYs = remember { mutableListOf<Float>() }
     val placedCatalogObjIds = remember { hashSetOf<Int>() }
-    val catalogCandidates = remember { mutableListOf<Pair<CatalogObject, Offset>>() }
+    val catalogCandidates = remember { mutableListOf<CatalogCandidate>() }
     val lastCatalogLayoutKey = remember { arrayOfNulls<Any>(1) }
+    val solarLayoutIndices = remember { IntArray(2) { -1 } }
+    val moonLayoutAngles = remember { FloatArray(2) }
 
     // Reusable Path and Array buffers to eliminate per-frame 60 FPS draw allocations
     val horizonPath = remember { Path() }
@@ -977,6 +998,7 @@ fun SkyMapView(
             placedReticleRects.clear()
 
             // 0. Sky Background
+            val isNightVision = viewModel.currentTheme != "blue"
             if (viewModel.showSkyBackground && hipsTileManager != null) {
                 hipsRenderState.render(
                     drawScope = this,
@@ -984,7 +1006,7 @@ fun SkyMapView(
                     projection = projection,
                     frame = currentFrame,
                     hasValidLocation = hasValidLocation,
-                    isNightVision = viewModel.currentTheme != "blue"
+                    isNightVision = isNightVision
                 )
             }
 
@@ -1324,6 +1346,7 @@ fun SkyMapView(
                 currentFrame,
                 visibleNonStarCandidates,
                 visibleStarCandidates,
+                moonAppearance,
                 currentTypeFilters,
                 targetRa,
                 targetDec,
@@ -1393,6 +1416,7 @@ fun SkyMapView(
                 }
 
                 // Pass 1: Catalog Objects with labels (DSOs, Planets, Comets, Asteroids + Eligible Stars)
+                val minSolarDiscRadiusPx = SkyMapTuning.MIN_SOLAR_DISC_RADIUS_DP.toPx()
                 for (i in 0 until visibleNonStarCandidates.size) {
                     val obj = visibleNonStarCandidates[i]
                     val pt = projectCandidate(
@@ -1401,8 +1425,24 @@ fun SkyMapView(
                         obj.ra,
                         obj.dec
                     )
-                    if (pt.isSpecified && pt.x in -20f..(size.width + 20f) && pt.y in -20f..(size.height + 20f)) {
-                        catalogCandidates.add(obj to pt)
+                    if (pt.isUnspecified) continue
+
+                    val diameterDeg = when {
+                        obj.isSunObject() -> AstrometryUtils.SUN_MEAN_DIAMETER_DEG
+                        obj.isMoonObject() -> AstrometryUtils.MOON_MEAN_DIAMETER_DEG
+                        else -> 0.0
+                    }
+                    val discRadius = if (diameterDeg > 0.0) {
+                        (projection.projectAngularCircle(pt, diameterDeg)?.radiusPx ?: 0f)
+                            .coerceAtLeast(minSolarDiscRadiusPx)
+                    } else {
+                        0f
+                    }
+                    val cullMargin = discRadius + 20f
+                    if (pt.x in -cullMargin..(size.width + cullMargin) &&
+                        pt.y in -cullMargin..(size.height + cullMargin)
+                    ) {
+                        catalogCandidates.add(CatalogCandidate(obj, pt, discRadius))
                     }
                 }
                 for (i in 0 until visibleStarCandidates.size) {
@@ -1429,7 +1469,7 @@ fun SkyMapView(
                             star.dec
                         )
                         if (pt.isSpecified && pt.x in -20f..(size.width + 20f) && pt.y in -20f..(size.height + 20f)) {
-                            catalogCandidates.add(star to pt)
+                            catalogCandidates.add(CatalogCandidate(star, pt))
                         }
                     }
                 }
@@ -1449,14 +1489,42 @@ fun SkyMapView(
                     extendedColors = extColors
                 )
                 placedCatalogItems.addAll(computedCatalogItems)
+                var sunIdx = -1
+                var moonIdx = -1
                 for (i in 0 until placedCatalogItems.size) {
                     val item = placedCatalogItems[i]
                     placedCatalogObjIds.add(item.obj.id)
+                    if (item.obj.isSunObject()) {
+                        sunIdx = i
+                    } else if (item.obj.isMoonObject()) {
+                        moonIdx = i
+                    }
                     val isAbove = !hasValidLocation || currentFrame.isAboveHorizon(
                         item.obj.ra,
                         item.obj.dec
                     )
                     placedCatalogIsAbove.add(isAbove)
+                }
+                solarLayoutIndices[0] = sunIdx
+                solarLayoutIndices[1] = moonIdx
+                if (moonIdx >= 0 && moonAppearance != null) {
+                    val moonObj = placedCatalogItems[moonIdx].obj
+                    val moonBaseScreen =
+                        projection.toScreenRaDecOffset(moonObj.ra, moonObj.dec, currentFrame)
+
+                    fun skyStepAngleDeg(step: Pair<Double, Double>?): Float {
+                        if (step == null || moonBaseScreen.isUnspecified) return 0f
+                        val stepPt =
+                            projection.toScreenRaDecOffset(step.first, step.second, currentFrame)
+                        if (stepPt.isUnspecified) return 0f
+                        val dx = stepPt.x - moonBaseScreen.x
+                        val dy = stepPt.y - moonBaseScreen.y
+                        if (dx * dx + dy * dy < 1e-8f) return 0f
+                        return Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    }
+
+                    moonLayoutAngles[0] = skyStepAngleDeg(moonAppearance.northStepRaDec)
+                    moonLayoutAngles[1] = skyStepAngleDeg(moonAppearance.sunStepRaDec)
                 }
 
                 // Pass 2: Starfield Dots decrowding
@@ -1477,6 +1545,28 @@ fun SkyMapView(
                     val isMultipleStarIcon =
                         shouldDrawMultipleStarIcon(obj, fov, isAllTypes, currentTypeFilters)
                     if (isPlacedCatalogStar && isMultipleStarIcon) continue
+
+                    // Cull stars physically occulted behind the Sun or Moon disc.
+                    if (!isPlacedCatalogStar) {
+                        var occulted = false
+                        if (sunIdx >= 0) {
+                            val sItem = placedCatalogItems[sunIdx]
+                            val dx = screenPt.x - sItem.screenX
+                            val dy = screenPt.y - sItem.screenY
+                            if (dx * dx + dy * dy < sItem.discRadiusPx * sItem.discRadiusPx) {
+                                occulted = true
+                            }
+                        }
+                        if (!occulted && moonIdx >= 0) {
+                            val mItem = placedCatalogItems[moonIdx]
+                            val dx = screenPt.x - mItem.screenX
+                            val dy = screenPt.y - mItem.screenY
+                            if (dx * dx + dy * dy < mItem.discRadiusPx * mItem.discRadiusPx) {
+                                occulted = true
+                            }
+                        }
+                        if (occulted) continue
+                    }
 
                     // Decrowding: skip faint star dots under placed catalog reticles, while always
                     // preserving bright Str alignment stars (e.g. Polaris next to SaA 8 "Diamond Ring").
@@ -1516,53 +1606,7 @@ fun SkyMapView(
                 }
             }
 
-            // Draw Pass 1: Placed Catalog Items & Labels
-            for (i in 0 until placedCatalogItems.size) {
-                val item = placedCatalogItems[i]
-                val isAbove = placedCatalogIsAbove[i]
-                val (iconVector, themedColor) = item.obj.getIconAndColor(extColors)
-                val baseColor =
-                    if (isAbove) themedColor else extColors.skyBelowHorizon
-
-                val isMultipleStar =
-                    item.obj.objectType == "Multiple Star" || item.obj.objectType == "Double Star"
-                val isStarDot = item.obj.objectType == "Star" ||
-                        (isMultipleStar && !shouldDrawMultipleStarIcon(
-                            item.obj,
-                            fov,
-                            isAllTypes,
-                            currentTypeFilters
-                        ))
-                val isMoon = item.obj.displayName == "Moon" || item.obj.catalogEntry == "Moon"
-                val effectiveIcon = if (isMoon) Icons.Filled.Bedtime else iconVector
-                val painter = if (!isStarDot) catalogPainters[effectiveIcon] else null
-
-                if (painter != null) {
-                    translate(
-                        left = item.screenX - iconSize / 2f,
-                        top = item.screenY - iconSize / 2f
-                    ) {
-                        with(painter) {
-                            draw(
-                                size = Size(iconSize, iconSize),
-                                colorFilter = ColorFilter.tint(baseColor)
-                            )
-                        }
-                    }
-                }
-
-                val labelRect = item.labelRect
-                val textLayout = item.textLayout
-                if (labelRect != null && textLayout != null) {
-                    drawText(
-                        textLayout,
-                        color = baseColor,
-                        topLeft = Offset(labelRect.left, labelRect.top)
-                    )
-                }
-            }
-
-            // Draw Pass 2: Decrowded Starfield Dots & Multiple Star Icons
+            // Draw Pass 1: Decrowded Starfield Dots & Multiple Star Icons
             for (i in 0 until drawnStars.size) {
                 val obj = drawnStars[i]
                 val sx = placedStarXs[i]
@@ -1596,6 +1640,78 @@ fun SkyMapView(
                         color = baseColor,
                         radius = radius,
                         center = Offset(sx, sy)
+                    )
+                }
+            }
+
+            // Draw Pass 2: True-Size Sun & Moon Discs (Sun first, then Moon on top for eclipses/occultations)
+            val sunItemIndex = solarLayoutIndices[0]
+            val moonItemIndex = solarLayoutIndices[1]
+            if (sunItemIndex in 0 until placedCatalogItems.size) {
+                val sunItem = placedCatalogItems[sunItemIndex]
+                drawSunDisc(
+                    center = Offset(sunItem.screenX, sunItem.screenY),
+                    radiusPx = sunItem.discRadiusPx,
+                    isNightVision = isNightVision,
+                    isAboveHorizon = placedCatalogIsAbove[sunItemIndex]
+                )
+            }
+            if (moonItemIndex in 0 until placedCatalogItems.size && moonAppearance != null) {
+                val moonItem = placedCatalogItems[moonItemIndex]
+                drawMoonDisc(
+                    moonMesh = moonMesh,
+                    center = Offset(moonItem.screenX, moonItem.screenY),
+                    radiusPx = moonItem.discRadiusPx,
+                    phaseAngleRad = moonAppearance.phaseAngleRad,
+                    lunarNorthAngleDeg = moonLayoutAngles[0],
+                    brightLimbAngleDeg = moonLayoutAngles[1],
+                    isNightVision = isNightVision,
+                    isAboveHorizon = placedCatalogIsAbove[moonItemIndex],
+                    skyBackground = extColors.skyBackground
+                )
+            }
+
+            // Draw Pass 3: Placed Catalog Icons & Labels
+            for (i in 0 until placedCatalogItems.size) {
+                val item = placedCatalogItems[i]
+                val isAbove = placedCatalogIsAbove[i]
+                val (iconVector, themedColor) = item.obj.getIconAndColor(extColors)
+                val baseColor =
+                    if (isAbove) themedColor else extColors.skyBelowHorizon
+
+                val isMultipleStar =
+                    item.obj.objectType == "Multiple Star" || item.obj.objectType == "Double Star"
+                val isStarDot = item.obj.objectType == "Star" ||
+                        (isMultipleStar && !shouldDrawMultipleStarIcon(
+                            item.obj,
+                            fov,
+                            isAllTypes,
+                            currentTypeFilters
+                        ))
+                val isSolarDisc = item.obj.isSunObject() || item.obj.isMoonObject()
+                val painter = if (!isStarDot && !isSolarDisc) catalogPainters[iconVector] else null
+
+                if (painter != null) {
+                    translate(
+                        left = item.screenX - iconSize / 2f,
+                        top = item.screenY - iconSize / 2f
+                    ) {
+                        with(painter) {
+                            draw(
+                                size = Size(iconSize, iconSize),
+                                colorFilter = ColorFilter.tint(baseColor)
+                            )
+                        }
+                    }
+                }
+
+                val labelRect = item.labelRect
+                val textLayout = item.textLayout
+                if (labelRect != null && textLayout != null) {
+                    drawText(
+                        textLayout,
+                        color = baseColor,
+                        topLeft = Offset(labelRect.left, labelRect.top)
                     )
                 }
             }
@@ -1764,11 +1880,27 @@ fun SkyMapView(
             // 10. Selected Object Highlight Ring
             val selObj = selectedObject
             if (selObj != null) {
-                val sPt = projection.toScreenRaDecOffset(selObj.ra, selObj.dec, currentFrame)
+                var selItem: PlacedCatalogItem? = null
+                for (i in 0 until placedCatalogItems.size) {
+                    val item = placedCatalogItems[i]
+                    if (item.obj.id == selObj.id &&
+                        item.obj.catalogLabel == selObj.catalogLabel &&
+                        item.obj.catalogEntry == selObj.catalogEntry
+                    ) {
+                        selItem = item
+                        break
+                    }
+                }
+                val sPt = if (selItem != null) {
+                    Offset(selItem.screenX, selItem.screenY)
+                } else {
+                    projection.toScreenRaDecOffset(selObj.ra, selObj.dec, currentFrame)
+                }
                 if (sPt.isSpecified) {
+                    val ringRadius = maxOf(22f, (selItem?.discRadiusPx ?: 0f) + 4.dp.toPx())
                     drawCircle(
                         color = extColors.selectedRing,
-                        radius = 22f,
+                        radius = ringRadius,
                         center = sPt,
                         style = strokeSelectionCircle
                     )
