@@ -14,6 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -239,23 +241,58 @@ class AstrometryPrecessionTest {
         val equinoxMs = utcEpochMs(2026, 3, 20, 14, 46)
         val (sunRa, sunDec) = AstrometryUtils.getSunCoordinates(equinoxMs)
 
-        assertEquals(
-            0.0,
-            AstrometryUtils.getMoonAppearance(
-                equinoxMs,
-                (sunRa + 180.0) % 360.0,
-                -sunDec
-            ).phaseAngleRad,
-            1e-4
-        )
-        assertEquals(
-            PI,
-            AstrometryUtils.getMoonAppearance(equinoxMs, sunRa, sunDec).phaseAngleRad,
-            1e-4
-        )
+        val full = AstrometryUtils.getMoonAppearance(equinoxMs, (sunRa + 180.0) % 360.0, -sunDec)
+        assertEquals(0.0, full.phaseAngleRad, 1e-4)
+        assertEquals(100.0, full.illuminationPercent, 1e-3)
+        assertEquals(-12.73, full.magnitude, 0.01)
+        assertEquals(MoonPhase.FULL_MOON, full.phase)
+
+        val newMoon = AstrometryUtils.getMoonAppearance(equinoxMs, sunRa, sunDec)
+        assertEquals(PI, newMoon.phaseAngleRad, 1e-4)
+        assertEquals(0.0, newMoon.illuminationPercent, 1e-3)
+        assertEquals(-3.85, newMoon.magnitude, 0.01)
+        assertEquals(MoonPhase.NEW_MOON, newMoon.phase)
 
         val quarter = AstrometryUtils.getMoonAppearance(equinoxMs, 90.0, 0.0)
         assertEquals(PI * 0.5, quarter.phaseAngleRad, 0.02)
+        assertEquals(50.0, quarter.illuminationPercent, 1.0)
+        assertEquals(-10.13, quarter.magnitude, 0.05)
+        assertEquals(MoonPhase.FIRST_QUARTER, quarter.phase)
+
+        // Inclined orbit (beta = +5.14 deg) exercises J2000 obliquity rotation, 360-deg wrap, and 6.1-deg boundaries
+        val eps = 23.4392911 * PI / 180.0
+        val sunRaRad = sunRa * PI / 180.0
+        val sunDecRad = sunDec * PI / 180.0
+        val sunLonDeg = atan2(
+            cos(sunDecRad) * sin(sunRaRad) * cos(eps) + sin(sunDecRad) * sin(eps),
+            cos(sunDecRad) * cos(sunRaRad)
+        ) * 180.0 / PI
+
+        fun moonAtEcliptic(deltaLonDeg: Double, betaDeg: Double = 5.14): MoonAppearance {
+            val l = (sunLonDeg + deltaLonDeg) * PI / 180.0
+            val b = betaDeg * PI / 180.0
+            val xEcl = cos(b) * cos(l)
+            val yEcl = cos(b) * sin(l)
+            val zEcl = sin(b)
+            val raDeg =
+                ((atan2(yEcl * cos(eps) - zEcl * sin(eps), xEcl) * 180.0 / PI) + 360.0) % 360.0
+            val decDeg = asin((yEcl * sin(eps) + zEcl * cos(eps)).coerceIn(-1.0, 1.0)) * 180.0 / PI
+            return AstrometryUtils.getMoonAppearance(equinoxMs, raDeg, decDeg)
+        }
+
+        val inclinedNew = moonAtEcliptic(0.0)
+        assertEquals(MoonPhase.NEW_MOON, inclinedNew.phase)
+        assertTrue(inclinedNew.illuminationPercent in 0.1..0.3)
+        for ((deltaLon, expectedPhase) in listOf(
+            6.5 to MoonPhase.WAXING_CRESCENT, // dRA is ~3.9 deg (< 6.1 deg), catching obliquity sign or dRA bugs
+            135.0 to MoonPhase.WAXING_GIBBOUS,
+            225.0 to MoonPhase.WANING_GIBBOUS,
+            270.0 to MoonPhase.LAST_QUARTER,
+            353.5 to MoonPhase.WANING_CRESCENT
+        )) {
+            assertEquals("deltaLon=$deltaLon", expectedPhase, moonAtEcliptic(deltaLon).phase)
+        }
+
         val stepSun = quarter.sunStepRaDec
         val stepNorth = quarter.northStepRaDec
         assertNotNull(stepSun)

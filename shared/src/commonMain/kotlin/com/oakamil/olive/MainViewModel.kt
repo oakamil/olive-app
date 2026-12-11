@@ -2681,7 +2681,17 @@ open class MainViewModel(
         val json = engine.getPlanets(bspPath, timeMs, lat, lon)
         if (json.isBlank() || json == "[]") return emptyList()
 
-        return parseCatalogObjectsFromJson(json)
+        return parseCatalogObjectsFromJson(json).map { obj ->
+            if (obj.isMoonObject()) {
+                val appearance = AstrometryUtils.getMoonAppearance(timeMs, obj.ra, obj.dec)
+                obj.copy(
+                    magnitude = obj.magnitude ?: appearance.magnitude,
+                    moonAppearance = appearance
+                )
+            } else {
+                obj
+            }
+        }
     }
 
     fun getAsteroids(

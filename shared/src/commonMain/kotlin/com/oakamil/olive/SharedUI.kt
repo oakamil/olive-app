@@ -641,27 +641,28 @@ fun ObjectInfoPopup(
 ) {
     val extColors = LocalOliveExtendedColors.current
     val coroutineScope = rememberCoroutineScope()
-    var coLocated by remember(catalogObject) { mutableStateOf<List<CatalogObject>>(emptyList()) }
-    var coLocatedReady by remember(catalogObject) {
+    val objectIdentity = catalogObject?.let { it.catalogLabel to it.catalogEntry } ?: coords
+    var coLocated by remember(objectIdentity) { mutableStateOf<List<CatalogObject>>(emptyList()) }
+    var coLocatedReady by remember(objectIdentity) {
         mutableStateOf(
             catalogObject == null ||
                     CatalogDatabase.isDynamicObject(catalogObject) ||
                     HiPSObjectPlanner.parseExtentArcmin(catalogObject.angularSize) != null
         )
     }
-    var notesExpanded by remember(catalogObject) { mutableStateOf(false) }
-    var listsExpanded by remember(catalogObject) { mutableStateOf(false) }
-    var observationsExpanded by remember(catalogObject, initialObservationsExpanded) {
+    var notesExpanded by remember(objectIdentity) { mutableStateOf(false) }
+    var listsExpanded by remember(objectIdentity) { mutableStateOf(false) }
+    var observationsExpanded by remember(objectIdentity, initialObservationsExpanded) {
         mutableStateOf(initialObservationsExpanded)
     }
-    var showAlignConfirm by remember(coords, catalogObject) { mutableStateOf(false) }
+    var showAlignConfirm by remember(objectIdentity) { mutableStateOf(false) }
     var showListPicker by remember { mutableStateOf(false) }
     var showCreateListPrompt by remember { mutableStateOf(false) }
     var showLogObservationDialog by remember { mutableStateOf(false) }
     var editingObservation by remember { mutableStateOf<ObservationRecord?>(null) }
     var deletingObservation by remember { mutableStateOf<ObservationRecord?>(null) }
-    var memberListIds by remember(coords, catalogObject) { mutableStateOf<Set<Long>>(emptySet()) }
-    var targetObservations by remember(coords, catalogObject) {
+    var memberListIds by remember(objectIdentity) { mutableStateOf<Set<Long>>(emptySet()) }
+    var targetObservations by remember(objectIdentity) {
         mutableStateOf<List<ObservationRecord>>(emptyList())
     }
 
@@ -838,6 +839,19 @@ fun ObjectInfoPopup(
                 val magValue = catalogObject.magnitude?.let { String.format("%.2f", it) }
                     ?: stringResource(Res.string.value_not_available)
                 LabeledValueRow(infoLabel(Res.string.label_magnitude), magValue)
+                catalogObject.moonAppearance?.let { moon ->
+                    LabeledValueRow(
+                        infoLabel(Res.string.label_phase),
+                        localizedMoonPhase(moon.phase),
+                    )
+                    LabeledValueRow(
+                        infoLabel(Res.string.label_illumination),
+                        stringResource(
+                            Res.string.format_illumination_percent,
+                            String.format("%.1f", moon.illuminationPercent),
+                        ),
+                    )
+                }
                 metadata.surfaceBrightness?.let { sb ->
                     LabeledValueRow(
                         infoLabel(Res.string.label_surface_brightness),
@@ -1381,6 +1395,20 @@ fun formatObserverCoordinate(latDeg: Double, lonDeg: Double): String {
         lonDir
     )
 }
+
+@Composable
+private fun localizedMoonPhase(phase: MoonPhase): String = stringResource(
+    when (phase) {
+        MoonPhase.NEW_MOON -> Res.string.moon_phase_new_moon
+        MoonPhase.WAXING_CRESCENT -> Res.string.moon_phase_waxing_crescent
+        MoonPhase.FIRST_QUARTER -> Res.string.moon_phase_first_quarter
+        MoonPhase.WAXING_GIBBOUS -> Res.string.moon_phase_waxing_gibbous
+        MoonPhase.FULL_MOON -> Res.string.moon_phase_full_moon
+        MoonPhase.WANING_GIBBOUS -> Res.string.moon_phase_waning_gibbous
+        MoonPhase.LAST_QUARTER -> Res.string.moon_phase_last_quarter
+        MoonPhase.WANING_CRESCENT -> Res.string.moon_phase_waning_crescent
+    }
+)
 
 @Composable
 internal fun infoLabel(res: StringResource): String =

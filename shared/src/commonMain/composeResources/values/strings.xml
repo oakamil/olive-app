@@ -246,6 +246,16 @@
     <string name="label_also_known_as">Also Known As</string>
     <string name="label_type">Type</string>
     <string name="label_magnitude">Magnitude</string>
+    <string name="label_phase">Phase</string>
+    <string name="label_illumination">Illumination</string>
+    <string name="moon_phase_new_moon">New Moon</string>
+    <string name="moon_phase_waxing_crescent">Waxing Crescent</string>
+    <string name="moon_phase_first_quarter">First Quarter</string>
+    <string name="moon_phase_waxing_gibbous">Waxing Gibbous</string>
+    <string name="moon_phase_full_moon">Full Moon</string>
+    <string name="moon_phase_waning_gibbous">Waning Gibbous</string>
+    <string name="moon_phase_last_quarter">Last Quarter</string>
+    <string name="moon_phase_waning_crescent">Waning Crescent</string>
     <string name="label_surface_brightness">Surface Brightness</string>
     <string name="label_angular_size">Angular Size</string>
     <string name="label_constellation">Constellation</string>
@@ -260,6 +270,7 @@
     <string name="format_arcmin">%1$s\'</string>
     <string name="format_dimensions">%1$s × %2$s</string>
     <string name="format_surface_brightness">%1$s mag/arcmin²</string>
+    <string name="format_illumination_percent">%1$s%%</string>
     <string name="format_alt_az">%1$s° / %2$s° (%3$s)</string>
     <string name="stat_ip_address">IP Address</string>
     <string name="msg_confirm_alignment">Are you sure you want to sync the telescope's coordinates to %1$s?</string>

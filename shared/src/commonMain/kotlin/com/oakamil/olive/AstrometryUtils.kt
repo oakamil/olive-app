@@ -21,6 +21,10 @@ private const val DEG_TO_RAD = PI / 180.0
 private const val RAD_TO_DEG = 180.0 / PI
 private const val ARCSEC_TO_RAD = PI / (180.0 * 3600.0)
 private const val J2000_EPOCH_MS = 946_728_000_000L
+private const val OBLIQUITY_J2000_RAD = 23.4392911 * DEG_TO_RAD
+private val COS_OBLIQUITY_J2000 = cos(OBLIQUITY_J2000_RAD)
+private val SIN_OBLIQUITY_J2000 = sin(OBLIQUITY_J2000_RAD)
+private const val PRINCIPAL_PHASE_HALF_WINDOW_DEG = 6.1
 
 private fun normalizeDeg360(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
 
@@ -39,12 +43,54 @@ private fun vectorToRaDec(x: Double, y: Double, z: Double): Pair<Double, Double>
 
 data class AltAz(val alt: Double, val az: Double)
 
-/** Ephemeris geometry needed to render the Moon's phase and on-sky orientation. */
+/** Eight standard astronomical lunar phases ordered across a synodic cycle. */
+enum class MoonPhase {
+    NEW_MOON,
+    WAXING_CRESCENT,
+    FIRST_QUARTER,
+    WAXING_GIBBOUS,
+    FULL_MOON,
+    WANING_GIBBOUS,
+    LAST_QUARTER,
+    WANING_CRESCENT
+}
+
+/** Ephemeris geometry needed to render the Moon's phase, orientation, and brightness. */
 data class MoonAppearance(
     val phaseAngleRad: Double,
+    val elongationDeg: Double,
     val northStepRaDec: Pair<Double, Double>?,
     val sunStepRaDec: Pair<Double, Double>?
-)
+) {
+    /** Illuminated disc fraction in percent (`0.0..100.0`). */
+    val illuminationPercent: Double
+        get() = (50.0 * (1.0 + cos(phaseAngleRad))).coerceIn(0.0, 100.0)
+
+    /** Apparent visual magnitude via Allen / Krisciunas-Schaefer lunar phase curve. */
+    val magnitude: Double
+        get() {
+            val g = (phaseAngleRad * RAD_TO_DEG).coerceIn(0.0, 180.0)
+            val g2 = g * g
+            return -12.73 + 0.026 * g + 4.0e-9 * g2 * g2
+        }
+
+    /** Astronomical lunar phase derived from ecliptic longitude elongation (`0°..360°`). */
+    val phase: MoonPhase
+        get() {
+            val e = normalizeDeg360(elongationDeg)
+            val w = PRINCIPAL_PHASE_HALF_WINDOW_DEG
+            return when {
+                e <= w || e >= 360.0 - w -> MoonPhase.NEW_MOON
+                e < 90.0 - w -> MoonPhase.WAXING_CRESCENT
+                e <= 90.0 + w -> MoonPhase.FIRST_QUARTER
+                e < 180.0 - w -> MoonPhase.WAXING_GIBBOUS
+                e <= 180.0 + w -> MoonPhase.FULL_MOON
+                e < 270.0 - w -> MoonPhase.WANING_GIBBOUS
+                e <= 270.0 + w -> MoonPhase.LAST_QUARTER
+                else -> MoonPhase.WANING_CRESCENT
+            }
+        }
+}
 
 /**
  * Orthogonal 3x3 IAU 1976 / Lieske (Meeus Ch. 21) equatorial precession matrix `P`
@@ -441,6 +487,9 @@ object AstrometryUtils {
         val (sx, sy, sz) = raDecToVector(sunRa, sunDec)
         val cosPsi = (mx * sx + my * sy + mz * sz).coerceIn(-1.0, 1.0)
         val phaseAngleRad = PI - acos(cosPsi)
+        val sunLonDeg = atan2(sy * COS_OBLIQUITY_J2000 + sz * SIN_OBLIQUITY_J2000, sx) * RAD_TO_DEG
+        val moonLonDeg = atan2(my * COS_OBLIQUITY_J2000 + mz * SIN_OBLIQUITY_J2000, mx) * RAD_TO_DEG
+        val elongationDeg = normalizeDeg360(moonLonDeg - sunLonDeg)
 
         // IAU 2015 J2000 lunar north pole with primary 18.6-year nodal precession term.
         val omegaRad = normalizeDeg360(125.045 - 0.0529538083 * d) * DEG_TO_RAD
@@ -449,6 +498,7 @@ object AstrometryUtils {
 
         return MoonAppearance(
             phaseAngleRad = phaseAngleRad,
+            elongationDeg = elongationDeg,
             northStepRaDec = stepTowardRaDec(moonRaDeg, moonDecDeg, poleRaDeg, poleDecDeg),
             sunStepRaDec = stepTowardRaDec(moonRaDeg, moonDecDeg, sunRa, sunDec)
         )

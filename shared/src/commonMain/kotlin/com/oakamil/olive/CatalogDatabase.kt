@@ -30,7 +30,8 @@ data class CatalogObject(
     val commonName: String?,
     val description: String?,
     val copyright: String?,
-    val distance: String? = null
+    val distance: String? = null,
+    val moonAppearance: MoonAppearance? = null
 ) {
     val designation: String = formatDesignation(catalogLabel, catalogEntry)
 

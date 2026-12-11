@@ -622,14 +622,8 @@ fun SkyMapView(
     } else {
         (effectiveTimeMs / 60_000L) * 60_000L
     }
-    val moonAppearance = remember(solPlanets, activeSolEpochMs) {
-        solPlanets.firstOrNull { it.isMoonObject() }?.let { moon ->
-            AstrometryUtils.getMoonAppearance(
-                epochMs = activeSolEpochMs,
-                moonRaDeg = moon.ra,
-                moonDecDeg = moon.dec
-            )
-        }
+    val moonAppearance = remember(solPlanets) {
+        solPlanets.firstOrNull { it.isMoonObject() }?.moonAppearance
     }
 
     // Pre-filter, sort, and partition candidates outside the Canvas draw loop to avoid allocations at 60fps
@@ -2528,7 +2522,9 @@ fun SkyMapView(
         }
 
         // Selected Object Info Popup
-        val obj = selectedObject
+        val obj = selectedObject?.let { sel ->
+            if (sel.isMoonObject()) solPlanets.firstOrNull { it.isMoonObject() } ?: sel else sel
+        }
         if (obj != null) {
             ObjectInfoPopup(
                 coords = obj.ra to obj.dec,
