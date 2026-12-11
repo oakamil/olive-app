@@ -483,8 +483,8 @@ private fun TelemetryStrip(
         )
 
         stats.isImuEstimate -> Triple(
-            Icons.Outlined.Loop,
-            stringResource(Res.string.status_imu),
+            stats.estimateIcon,
+            stringResource(if (stats.mountState.isEnabled) Res.string.status_mount else Res.string.status_imu),
             extColors.fovBoxEstimate
         )
 

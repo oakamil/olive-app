@@ -199,6 +199,88 @@ open class MainViewModel(
 
     val settingsManager = SettingsManager(storage, capabilities.defaultFocus)
 
+    private val _mountControlEnabled = mutableStateOf(settingsManager.mountControlEnabled)
+    var mountControlEnabled: Boolean
+        get() = MOUNT_CONTROL_AVAILABLE && _mountControlEnabled.value
+        set(value) {
+            if (!MOUNT_CONTROL_AVAILABLE || _mountControlEnabled.value == value) return
+            _mountControlEnabled.value = value
+            settingsManager.mountControlEnabled = value
+            if (!value) {
+                abortMountSlew()
+                disconnectMount()
+            }
+        }
+
+    private val _mountManualSpeed = mutableIntStateOf(settingsManager.mountManualSpeed)
+    var mountManualSpeed: Int
+        get() = _mountManualSpeed.intValue
+        set(value) {
+            val clamped = value.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+            if (_mountManualSpeed.intValue == clamped) return
+            _mountManualSpeed.intValue = clamped
+            settingsManager.mountManualSpeed = clamped
+        }
+
+    var activeMountEndpoint by mutableStateOf<Pair<String, Int>?>(null)
+        private set
+
+    var activeMountType by mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
+        private set
+
+    var activeMountKeepTargetCentered by mutableStateOf(settingsManager.mountKeepTargetCentered)
+        private set
+
+    val effectiveMountState: MountUiState
+        get() = if (!engineStats.mountState.isEnabled && activeMountEndpoint != null) {
+            MountUiState.CONNECTING
+        } else {
+            engineStats.mountState
+        }
+
+    val isMountActiveOrPending: Boolean
+        get() = mountControlEnabled && effectiveMountState.isEnabled
+
+    val canTriggerGoToNow: Boolean
+        get() = canTriggerGoTo(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasPendingConnect = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canModifyMountNow: Boolean
+        get() = canModifyConnectedMount(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canGotoZeroNow: Boolean
+        get() = canGotoMountZeroPosition(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canSearchZeroNow: Boolean
+        get() = canSearchMountZeroPosition(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
+    val canSetZeroNow: Boolean
+        get() = canSetMountZeroPosition(
+            isEngineRunning = isEngineRunning,
+            stats = engineStats,
+            hasActiveEndpoint = activeMountEndpoint != null,
+            mountControlEnabled = mountControlEnabled
+        )
+
     private val _currentTheme = mutableStateOf(settingsManager.appTheme)
     var currentTheme: String
         get() = _currentTheme.value
@@ -1738,48 +1820,14 @@ open class MainViewModel(
         val json = engine.getEngineStats()
         return try {
             val obj = JSONObject(json)
-            val parsedMirrored =
-                if (obj.isNull("is_mirrored")) null else obj.getBoolean("is_mirrored")
-            if (parsedMirrored != lastLoggedMirrored) {
-                lastLoggedMirrored = parsedMirrored
+            val stats = EngineStats.fromJson(obj)
+            if (stats.isMirrored != lastLoggedMirrored) {
+                lastLoggedMirrored = stats.isMirrored
                 Log.i(
                     "MainViewModel",
-                    "Engine mirroring state updated: is_mirrored=$parsedMirrored"
+                    "Engine mirroring state updated: is_mirrored=${stats.isMirrored}"
                 )
             }
-
-            val calibratedFocus =
-                if (obj.isNull("focus")) null else obj.getDouble("focus").toFloat()
-            val stats = EngineStats(
-                status = obj.optString("status", EngineStatus.IDLE.rawValue),
-                ra = if (obj.isNull("ra")) null else obj.getDouble("ra"),
-                dec = if (obj.isNull("dec")) null else obj.getDouble("dec"),
-                centerRa = if (obj.isNull("center_ra")) null else obj.getDouble("center_ra"),
-                centerDec = if (obj.isNull("center_dec")) null else obj.getDouble("center_dec"),
-                roll = if (obj.isNull("roll")) null else obj.getDouble("roll"),
-                fov = if (obj.isNull("fov")) null else obj.getDouble("fov"),
-                centroidCount = obj.optInt("centroids", 0),
-                exposureMs = obj.optInt("exposure_us", 0).toDouble() / 1000.0,
-                postProcessMs = obj.optDouble("post_process_ms", 0.0),
-                extractMs = obj.optDouble("extract_ms", 0.0),
-                solveMs = obj.optDouble("solve_ms", 0.0),
-                solveRateHz = obj.optDouble("solve_rate_hz", 0.0),
-                offsetRa = if (obj.isNull("offset_ra")) null else obj.getDouble("offset_ra"),
-                offsetDec = if (obj.isNull("offset_dec")) null else obj.getDouble("offset_dec"),
-                offsetAz = if (obj.isNull("offset_az")) null else obj.getDouble("offset_az"),
-                offsetAlt = if (obj.isNull("offset_alt")) null else obj.getDouble("offset_alt"),
-                offsetAngle = if (obj.isNull("offset_angle")) null else obj.getDouble("offset_angle"),
-                hfr = obj.optDouble("hfr", 0.0),
-                targetRa = if (obj.isNull("target_ra")) null else obj.getDouble("target_ra"),
-                targetDec = if (obj.isNull("target_dec")) null else obj.getDouble("target_dec"),
-                isImuEstimate = obj.optBoolean("is_imu_estimate", false),
-                isMirrored = parsedMirrored,
-                solvedCrop = if (obj.isNull("solved_crop")) null else obj.getString("solved_crop"),
-                targetPixelX = if (obj.isNull("target_pixel_x")) null else obj.getDouble("target_pixel_x"),
-                targetPixelY = if (obj.isNull("target_pixel_y")) null else obj.getDouble("target_pixel_y"),
-                distortion = if (obj.isNull("distortion")) null else obj.getDouble("distortion"),
-                focus = calibratedFocus
-            )
             val currentSigma =
                 if (obj.isNull("current_sigma")) null else obj.getDouble("current_sigma").toFloat()
             StatsSnapshot(stats, currentSigma)
@@ -1925,6 +1973,11 @@ open class MainViewModel(
         activeFrameJob?.cancelAndJoin()
     }
 
+    private fun resetMountSessionState() {
+        engineSessionGeneration++
+        activeMountEndpoint = null
+    }
+
     private fun resetEngineUiState() {
         engineMode = EngineMode.STOPPED
         isAutoEngineSession = false
@@ -1937,10 +1990,12 @@ open class MainViewModel(
         isCameraStuck = false
         lastFrameTimestamp = 0L
         lastCalibratedFocus = null
+        resetMountSessionState()
     }
 
     private fun prepareStartUiState(lat: Double, lon: Double, initialZoom: Float) {
         resetSimulatedTime()
+        resetMountSessionState()
         latestFrame = null
         latestFrameAspect = DEFAULT_CAMERA_ASPECT
         lastFrameTimestamp = 0L
@@ -2403,11 +2458,14 @@ open class MainViewModel(
     // --- GoTo Target, Telescope Sync & Alignment ---
 
     fun setGoToTarget(ra: Double, dec: Double, epoch: Double = 2000.0) {
-        if (isEngineRunning) {
+        if (canTriggerGoToNow) {
             engine.setGoToTarget(ra, dec, epoch)
             Log.i("MainViewModel", "GoTo Target set: RA=$ra, Dec=$dec, Epoch=$epoch")
         } else {
-            Log.w("MainViewModel", "Engine not running, cannot set GoTo Target: RA=$ra, Dec=$dec")
+            Log.w(
+                "MainViewModel",
+                "GoTo Target unavailable (running=$isEngineRunning, mountState=${engineStats.mountState}, gotoReady=${engineStats.mountGotoReady})"
+            )
         }
     }
 
@@ -2417,6 +2475,116 @@ open class MainViewModel(
             Log.i("MainViewModel", "GoTo Target cleared")
         } else {
             Log.w("MainViewModel", "Engine not running, cannot clear GoTo Target")
+        }
+    }
+
+    private val mountCommandDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    @Volatile
+    private var engineSessionGeneration = 0L
+
+    fun connectMount(
+        mount: SupportedMount,
+        host: String,
+        port: Int,
+        keepTargetCentered: Boolean
+    ) {
+        if (!mountControlEnabled || !isEngineRunning) return
+        val validHost = validateMountHost(host) ?: return
+        if (port !in MOUNT_PORT_RANGE) return
+        val targetEndpoint = validHost to port
+        if (!engineStats.mountState.isEnabled || activeMountType != mount || activeMountEndpoint != targetEndpoint) {
+            clearGoToTarget()
+        }
+        settingsManager.mountType = mount.id
+        settingsManager.setMountHost(mount, validHost)
+        settingsManager.setMountPort(mount, port)
+        settingsManager.mountKeepTargetCentered = keepTargetCentered
+        activeMountType = mount
+        activeMountEndpoint = targetEndpoint
+        activeMountKeepTargetCentered = keepTargetCentered
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.configureMount(mount.id, validHost, port, keepTargetCentered)
+        }
+    }
+
+    fun updateMountKeepTargetCentered(enabled: Boolean) {
+        val endpoint = activeMountEndpoint ?: return
+        if (!canModifyMountNow) return
+        val mount = activeMountType
+        settingsManager.mountKeepTargetCentered = enabled
+        activeMountKeepTargetCentered = enabled
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.configureMount(mount.id, endpoint.first, endpoint.second, enabled)
+        }
+    }
+
+    fun disconnectMount() {
+        val shouldNotifyEngine = isEngineRunning || engineStats.mountState.isEnabled
+        stopManualMountSlew()
+        activeMountEndpoint = null
+        if (!shouldNotifyEngine) return
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.disconnectMount()
+        }
+    }
+
+    fun abortMountSlew() {
+        if (!isEngineRunning || !engineStats.mountState.isEnabled) return
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.abortMountSlew()
+        }
+    }
+
+    private inline fun dispatchZeroPositionCommand(
+        allowed: Boolean,
+        crossinline command: () -> Unit
+    ) {
+        if (!allowed) return
+        // Always clear any pending/active celestial target unconditionally so a queued GoTo
+        // not yet reflected in engineStats cannot override this zero-position command.
+        clearGoToTarget()
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            command()
+        }
+    }
+
+    fun setMountZeroPosition() {
+        dispatchZeroPositionCommand(canSetZeroNow) { engine.setMountZeroPosition() }
+    }
+
+    fun gotoMountZeroPosition() {
+        dispatchZeroPositionCommand(canGotoZeroNow) { engine.gotoMountZeroPosition() }
+    }
+
+    fun searchMountZeroPosition() {
+        dispatchZeroPositionCommand(canSearchZeroNow) { engine.searchMountZeroPosition() }
+    }
+
+    fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int = mountManualSpeed) {
+        if (!mountControlEnabled || !isEngineRunning || !engineStats.mountState.isAvailableForManualSlew) {
+            return
+        }
+        engine.manualMountSlew(
+            axis1Dir.coerceIn(-1, 1),
+            axis2Dir.coerceIn(-1, 1),
+            speed.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+        )
+    }
+
+    fun stopManualMountSlew() {
+        if (isEngineRunning) {
+            engine.stopManualMountSlew()
         }
     }
 
@@ -2570,19 +2738,11 @@ open class MainViewModel(
 
     private suspend fun stopEngineInternalLocked() {
         stopPollingAndJoin()
-        val wasRunning = withContext(Dispatchers.Main) {
-            val running = isEngineRunning
+        withContext(Dispatchers.Main) {
             resetEngineUiState()
-            running
         }
-        withContext(Dispatchers.IO) {
-            if (wasRunning) {
-                engine.clearGoToTarget()
-                Log.i("MainViewModel", "GoTo Target cleared")
-            }
-            engine.stopEngine()
-            uvcWrapper?.release()
-            uvcWrapper = null
+        withContext(NonCancellable + Dispatchers.IO) {
+            stopEngineNativeSync()
         }
     }
 
@@ -2600,21 +2760,15 @@ open class MainViewModel(
     }
 
     // Main-thread pre-teardown for non-suspending Android lifecycle hooks such as onDestroy().
-    fun cancelAndResetForDestroy(): Boolean {
+    fun cancelAndResetForDestroy() {
         engineStartJob?.cancel()
         engineStartJob = null
         stopPolling()
-        val wasRunning = isEngineRunning
         resetEngineUiState()
-        return wasRunning
     }
 
     // Blocking IO teardown paired with cancelAndResetForDestroy() inside MainActivity.onDestroy().
-    fun stopEngineNativeSync(clearGoTo: Boolean) {
-        if (clearGoTo) {
-            engine.clearGoToTarget()
-            Log.i("MainViewModel", "GoTo Target cleared")
-        }
+    fun stopEngineNativeSync() {
         engine.stopEngine()
         uvcWrapper?.release()
         uvcWrapper = null

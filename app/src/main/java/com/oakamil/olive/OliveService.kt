@@ -14,7 +14,9 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.system.Os
@@ -33,7 +35,8 @@ import java.net.InetSocketAddress
  * Lifecycle:
  * - Promotes to a `FOREGROUND_SERVICE_TYPE_CAMERA` foreground service for `NATIVE`/`UVC` modes
  *   (requires `CAMERA` permission); `DEMO` mode runs without foreground promotion.
- * - Holds a partial wake lock and (when Wi-Fi is available) a multicast lock for Alpaca UDP discovery.
+ * - Holds a partial wake lock and (when Wi-Fi is available) a multicast lock for Alpaca UDP discovery
+ *   (low-latency Wi-Fi lock for mount control is managed lazily by [OliveEngine] only while a mount is active).
  * - Accepts TCP connections for LX200 (port 4030) and ASCOM Alpaca (port 11111, IPv4 & IPv6) via
  *   `android.system.Os` sockets so accepted Alpaca fds can be detached and handed off to Rust.
  */
@@ -48,6 +51,9 @@ class OliveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private val channelId = "OliveServiceChannel"
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var latestStartId: Int = 0
+    private var taskRemovalInProgress: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -73,6 +79,8 @@ class OliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        taskRemovalInProgress = false
         val mode = intent?.getStringExtra(EXTRA_ENGINE_MODE) ?: "NATIVE"
         val promoteForeground =
             intent?.getBooleanExtra(EXTRA_PROMOTE_FOREGROUND, mode != "DEMO") ?: (mode != "DEMO")
@@ -125,19 +133,54 @@ class OliveService : Service() {
             "Foreground service onTimeout received (fgsType=$fgsType, startId=$startId). Stopping engine and service gracefully."
         )
         sendBroadcast(Intent(ACTION_ENGINE_TIMED_OUT).setPackage(packageName))
-        Thread {
+        Thread({
             try {
                 OliveEngine.stopEngine()
             } catch (e: Exception) {
                 Log.w("OliveService", "Error stopping native engine on FGS timeout", e)
             }
-        }.start()
+        }, "OliveTimeoutShutdown").start()
         releaseWakeLock()
+        releaseWifiLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
+    // Swiping Olive out of Recents shuts down the native engine, mount socket, and foreground service cleanly.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (taskRemovalInProgress) return
+        taskRemovalInProgress = true
+        val capturedStartId = latestStartId
+        Log.i("OliveService", "Task removed from Recents; shutting down engine and service.")
+        Thread({
+            try {
+                OliveEngine.stopEngine()
+            } catch (e: Exception) {
+                Log.w("OliveService", "Error stopping native engine on task removal", e)
+            } finally {
+                mainHandler.post {
+                    if (latestStartId == capturedStartId) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        if (capturedStartId != 0) {
+                            stopSelf(capturedStartId)
+                        } else {
+                            stopSelf()
+                        }
+                    }
+                }
+            }
+        }, "OliveTaskRemovedShutdown").start()
+    }
+
     override fun onDestroy() {
+        releaseWifiLocks()
+        releaseWakeLock()
+        stopServers()
+        super.onDestroy()
+    }
+
+    private fun releaseWifiLocks() {
         multicastLock?.let { lock ->
             try {
                 if (lock.isHeld) {
@@ -148,9 +191,7 @@ class OliveService : Service() {
             }
         }
         multicastLock = null
-        releaseWakeLock()
-        stopServers()
-        super.onDestroy()
+        OliveEngine.releaseMountWifiLock()
     }
 
     override fun onBind(intent: Intent?): IBinder? {

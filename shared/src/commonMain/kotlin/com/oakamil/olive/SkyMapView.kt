@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Loop
@@ -143,7 +144,36 @@ object SkyMapTuning {
 
     // Visual Controls
     const val MAX_DSO_LABELS = 25
+
+    // Star Preload & Bright-Star Alignment Fallback
+    const val TIER1_STAR_MAG_LIMIT = 5.0
+
+    fun dsoScaleForFov(fov: Double): Float = when {
+        fov < 10.0 -> DSO_SCALE_DEEP
+        fov < 45.0 -> DSO_SCALE_MID
+        else -> DSO_SCALE_WIDE
+    }
 }
+
+fun isStarTypeFilterMatched(
+    obj: CatalogObject,
+    isAllTypes: Boolean,
+    typeFilters: Set<String>
+): Boolean = isAllTypes || obj.objectType in typeFilters || obj.broadCategory in typeFilters
+
+fun isBrightStarFallback(obj: CatalogObject): Boolean =
+    obj.catalogLabel == "Str" &&
+            obj.magnitude != null &&
+            obj.magnitude <= SkyMapTuning.TIER1_STAR_MAG_LIMIT
+
+fun shouldDrawMultipleStarIcon(
+    obj: CatalogObject,
+    fov: Double,
+    isAllTypes: Boolean,
+    typeFilters: Set<String>
+): Boolean = (obj.objectType == "Multiple Star" || obj.objectType == "Double Star") &&
+        fov <= 15.0 &&
+        isStarTypeFilterMatched(obj, isAllTypes, typeFilters)
 
 private data class SkyQueryKey(
     val azGrid: Int,
@@ -524,7 +554,7 @@ fun SkyMapView(
         val (stars, dso) = withContext(Dispatchers.IO) {
             val loadedStars = viewModel.catalogDb.searchObjects(
                 starFilter = true,
-                magLimit = 5.0,
+                magLimit = SkyMapTuning.TIER1_STAR_MAG_LIMIT,
                 visibilityFilter = "Any",
                 sortBy = "brightness",
                 limit = 2000
@@ -561,7 +591,11 @@ fun SkyMapView(
         derivedStateOf {
             val currentFov = viewModel.skyMapFov
             when {
-                currentFov > 60.0 -> minOf(5.0, currentMagLimit ?: 5.0)
+                currentFov > 60.0 -> minOf(
+                    SkyMapTuning.TIER1_STAR_MAG_LIMIT,
+                    currentMagLimit ?: SkyMapTuning.TIER1_STAR_MAG_LIMIT
+                )
+
                 currentFov > 30.0 -> minOf(6.5, currentMagLimit ?: 6.5)
                 currentFov > 15.0 -> minOf(8.0, currentMagLimit ?: 8.0)
                 currentFov > 10.0 -> minOf(11.0, currentMagLimit ?: 11.0)
@@ -637,18 +671,19 @@ fun SkyMapView(
                 .distinctBy { it.id }
         )
 
-        // 3. Stars & Multiple Stars: all star-types, including Messier multiple stars (M40)
+        // 3. Stars & Multiple Stars: all star-types, including Messier multiple stars (M40),
+        // plus bright Str fallback dots when star filters are deselected
         stars.addAll(
             (tier1Stars + dynamicStars + tier1Dso.filter { it.objectType.contains("Star") })
                 .filter { obj ->
                     if (isCurrentTarget(obj)) return@filter true
-                    val typeMatches =
-                        isAllTypes || obj.objectType in currentTypeFilters || obj.broadCategory in currentTypeFilters
-                    val magMatches = when {
+                    if (!isStarTypeFilterMatched(obj, isAllTypes, currentTypeFilters)) {
+                        return@filter isBrightStarFallback(obj)
+                    }
+                    when {
                         obj.magnitude != null -> obj.magnitude <= effectiveMagLimit
                         else -> isDeepFov
                     }
-                    typeMatches && magMatches
                 }
                 .distinctBy { it.id }
         )
@@ -771,8 +806,6 @@ fun SkyMapView(
                 .map { round(it * 10.0) / 10.0 }
         }
     }
-
-    val hitRadiusPx = with(LocalDensity.current) { 36.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -912,15 +945,16 @@ fun SkyMapView(
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { tapOffset ->
-                        val tapped =
-                            findTappedCatalogItem(placedCatalogItems, tapOffset, hitRadiusPx)
-                                ?: findTappedStar(
-                                    drawnStars,
-                                    placedStarXs,
-                                    placedStarYs,
-                                    tapOffset,
-                                    hitRadiusPx
-                                )
+                        val tapDsoScale = SkyMapTuning.dsoScaleForFov(viewModel.skyMapFov)
+                        val tapped = findTappedSkyObject(
+                            items = placedCatalogItems,
+                            stars = drawnStars,
+                            starXs = placedStarXs,
+                            starYs = placedStarYs,
+                            tapOffset = tapOffset,
+                            maxHitRadiusPx = 36.dp.toPx(),
+                            iconBiasPx = (SkyMapTuning.BASE_DSO_ICON_SIZE_DP * tapDsoScale * 0.75f).toPx()
+                        )
                         if (tapped != null) {
                             selectedObject = tapped
                         }
@@ -1188,11 +1222,7 @@ fun SkyMapView(
             val camCenterRa = stats.centerRa ?: camRa
             val camCenterDec = stats.centerDec ?: camDec
 
-            val dsoScale = when {
-                fov < 10.0 -> SkyMapTuning.DSO_SCALE_DEEP
-                fov < 45.0 -> SkyMapTuning.DSO_SCALE_MID
-                else -> SkyMapTuning.DSO_SCALE_WIDE
-            }
+            val dsoScale = SkyMapTuning.dsoScaleForFov(fov)
             val baseFontSize = SkyMapTuning.BASE_DSO_LABEL_FONT_SIZE_SP * textScale
             val iconSize = (SkyMapTuning.BASE_DSO_ICON_SIZE_DP * dsoScale).toPx()
 
@@ -1294,6 +1324,7 @@ fun SkyMapView(
                 currentFrame,
                 visibleNonStarCandidates,
                 visibleStarCandidates,
+                currentTypeFilters,
                 targetRa,
                 targetDec,
                 camBoxActive,
@@ -1376,7 +1407,17 @@ fun SkyMapView(
                 }
                 for (i in 0 until visibleStarCandidates.size) {
                     val star = visibleStarCandidates[i]
-                    val isEligible = star.catalogLabel == "M" ||
+                    val isStarTarget = stats.isTargetMatch(star.ra, star.dec)
+                    if (!isStarTarget && !isStarTypeFilterMatched(
+                            star,
+                            isAllTypes,
+                            currentTypeFilters
+                        )
+                    ) {
+                        continue
+                    }
+                    val isEligible = isStarTarget ||
+                            star.catalogLabel == "M" ||
                             (!star.commonName.isNullOrBlank() && !star.isFakeCommonName) ||
                             (star.magnitude != null && star.magnitude <= starLabelMagLimit) ||
                             (star.magnitude == null && fov <= 15.0)
@@ -1433,19 +1474,23 @@ fun SkyMapView(
                     ) continue
 
                     val isPlacedCatalogStar = obj.id in placedCatalogObjIds
-                    val isMultipleStarIcon = obj.objectType != "Star" && fov <= 15.0
+                    val isMultipleStarIcon =
+                        shouldDrawMultipleStarIcon(obj, fov, isAllTypes, currentTypeFilters)
                     if (isPlacedCatalogStar && isMultipleStarIcon) continue
 
-                    // Decrowding: skip star dot if an icon is already placed here or another star is within minStarDistPx
+                    // Decrowding: skip faint star dots under placed catalog reticles, while always
+                    // preserving bright Str alignment stars (e.g. Polaris next to SaA 8 "Diamond Ring").
                     if (!isPlacedCatalogStar) {
-                        var inReticle = false
-                        for (rIdx in 0 until placedReticleRects.size) {
-                            if (placedReticleRects[rIdx].contains(screenPt)) {
-                                inReticle = true
-                                break
+                        if (!isBrightStarFallback(obj)) {
+                            var inReticle = false
+                            for (rIdx in 0 until placedReticleRects.size) {
+                                if (placedReticleRects[rIdx].contains(screenPt)) {
+                                    inReticle = true
+                                    break
+                                }
                             }
+                            if (inReticle) continue
                         }
-                        if (inReticle) continue
 
                         var tooClose = false
                         val numPoints = placedStarXs.size
@@ -1481,7 +1526,13 @@ fun SkyMapView(
 
                 val isMultipleStar =
                     item.obj.objectType == "Multiple Star" || item.obj.objectType == "Double Star"
-                val isStarDot = item.obj.objectType == "Star" || (isMultipleStar && fov > 15.0)
+                val isStarDot = item.obj.objectType == "Star" ||
+                        (isMultipleStar && !shouldDrawMultipleStarIcon(
+                            item.obj,
+                            fov,
+                            isAllTypes,
+                            currentTypeFilters
+                        ))
                 val isMoon = item.obj.displayName == "Moon" || item.obj.catalogEntry == "Moon"
                 val effectiveIcon = if (isMoon) Icons.Filled.Bedtime else iconVector
                 val painter = if (!isStarDot) catalogPainters[effectiveIcon] else null
@@ -1519,7 +1570,8 @@ fun SkyMapView(
                 val isAbove = drawnStarIsAbove[i]
                 val baseColor =
                     if (isAbove) extColors.starAboveHorizon else extColors.skyBelowHorizon
-                val isMultipleStarIcon = obj.objectType != "Star" && fov <= 15.0
+                val isMultipleStarIcon =
+                    shouldDrawMultipleStarIcon(obj, fov, isAllTypes, currentTypeFilters)
 
                 if (isMultipleStarIcon) {
                     val (iconVector, _) = obj.getIconAndColor(extColors)
@@ -1891,10 +1943,12 @@ fun SkyMapView(
                         ) {
                             val currentStats = viewModel.engineStats
                             val isGoodSolve = currentStats.hasValidSolve
-                            val statusIcon =
-                                if (currentStats.isCalibrating) Icons.Outlined.Loop
-                                else if (isGoodSolve) Icons.Outlined.Check
-                                else Icons.Outlined.ErrorOutline
+                            val statusIcon = when {
+                                currentStats.isCalibrating -> Icons.Outlined.Loop
+                                isGoodSolve -> Icons.Outlined.Check
+                                currentStats.isImuEstimate -> currentStats.estimateIcon
+                                else -> Icons.Outlined.ErrorOutline
+                            }
                             Icon(
                                 imageVector = statusIcon,
                                 contentDescription = stringResource(Res.string.cd_solve_status),
@@ -2111,8 +2165,19 @@ fun SkyMapView(
             }
         }
 
-        // Overlay Bottom Zoom +/- Controls
-        Column(
+        // Overlay Bottom Zoom +/- Controls (+ Manual Mount Slew toggle & overlay when connected)
+        val canShowManualSlew = viewModel.mountControlEnabled &&
+                viewModel.isEngineRunning &&
+                !viewModel.isLowPowerMode &&
+                stats.mountState.isAvailableForManualSlew
+        var showManualSlewOverlay by remember { mutableStateOf(false) }
+        LaunchedEffect(canShowManualSlew) {
+            if (!canShowManualSlew) {
+                showManualSlewOverlay = false
+            }
+        }
+        val showManualOverlay = canShowManualSlew && showManualSlewOverlay
+        Row(
             modifier = Modifier
                 .align(if (isReversed) Alignment.BottomStart else Alignment.BottomEnd)
                 .padding(
@@ -2120,41 +2185,72 @@ fun SkyMapView(
                     end = if (isReversed) 0.dp else hudEnd,
                     bottom = hudBottom
                 ),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom
         ) {
-            OutlinedIconButton(
-                onClick = {
-                    viewModel.skyMapFov = (viewModel.skyMapFov / 1.4).coerceIn(0.5, 180.0)
-                },
-                border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                colors = IconButtonDefaults.outlinedIconButtonColors(
-                    containerColor = extColors.mapOverlaySurface
-                ),
-                shape = CircleShape,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = stringResource(Res.string.cd_zoom_in),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
+            if (!isReversed && showManualOverlay) {
+                MountManualSlewOverlay(viewModel = viewModel)
             }
-            OutlinedIconButton(
-                onClick = {
-                    viewModel.skyMapFov = (viewModel.skyMapFov * 1.4).coerceIn(0.5, 180.0)
-                },
-                border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                colors = IconButtonDefaults.outlinedIconButtonColors(
-                    containerColor = extColors.mapOverlaySurface
-                ),
-                shape = CircleShape,
-                modifier = Modifier.size(40.dp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    Icons.Default.Remove,
-                    contentDescription = stringResource(Res.string.cd_zoom_out),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
+                if (canShowManualSlew) {
+                    OutlinedIconButton(
+                        onClick = { showManualSlewOverlay = !showManualSlewOverlay },
+                        border = BorderStroke(
+                            1.dp,
+                            if (showManualOverlay) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder
+                        ),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(
+                            containerColor = extColors.mapOverlaySurface
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.ControlCamera,
+                            contentDescription = stringResource(Res.string.cd_mount_manual_slew),
+                            tint = if (showManualOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                OutlinedIconButton(
+                    onClick = {
+                        viewModel.skyMapFov = (viewModel.skyMapFov / 1.4).coerceIn(0.5, 180.0)
+                    },
+                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                        containerColor = extColors.mapOverlaySurface
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = stringResource(Res.string.cd_zoom_in),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                OutlinedIconButton(
+                    onClick = {
+                        viewModel.skyMapFov = (viewModel.skyMapFov * 1.4).coerceIn(0.5, 180.0)
+                    },
+                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                        containerColor = extColors.mapOverlaySurface
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Remove,
+                        contentDescription = stringResource(Res.string.cd_zoom_out),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            if (isReversed && showManualOverlay) {
+                MountManualSlewOverlay(viewModel = viewModel)
             }
         }
 

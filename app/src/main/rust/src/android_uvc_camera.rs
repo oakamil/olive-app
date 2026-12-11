@@ -318,7 +318,7 @@ impl CameraTrait for AndroidUvcCamera {
     ) -> Option<Arc<Image>> {
         let mut lock = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if !self.is_running.load(Ordering::Relaxed) {
+            if !self.is_running.load(Ordering::Acquire) {
                 return None;
             }
             if let Some(img) = &*lock {
@@ -332,10 +332,10 @@ impl CameraTrait for AndroidUvcCamera {
                     .wait_timeout(lock, duration)
                     .unwrap_or_else(|e| e.into_inner());
                 lock = new_lock;
+                if !self.is_running.load(Ordering::Acquire) {
+                    return None;
+                }
                 if result.timed_out() {
-                    if !self.is_running.load(Ordering::Relaxed) {
-                        return None;
-                    }
                     if let Some(img) = &*lock {
                         if last_timestamp.is_none() || Some(img.timestamp) != last_timestamp {
                             return Some(img.clone());
@@ -407,10 +407,13 @@ impl CameraTrait for AndroidUvcCamera {
         self.exposure_us.store(exposure_us, Ordering::Relaxed);
     }
     fn start_capture(&mut self) -> Result<(), String> {
+        let _guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_running.store(true, Ordering::Release);
         Ok(())
     }
     fn stop_capture(&self) {
-        self.is_running.store(false, Ordering::Relaxed);
+        let _guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
+        self.is_running.store(false, Ordering::Release);
         self.image_cvar.notify_all();
     }
     fn adjust_sensitivity(&self, _factor: f64) -> bool {

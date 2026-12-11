@@ -3,6 +3,15 @@
 
 package com.oakamil.olive
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.annotation.Keep
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import java.nio.ByteBuffer
@@ -12,13 +21,126 @@ import java.nio.ByteOrder
  * JNI bridge to the native Rust engine (`libolive_jni.so`, implemented in `app/src/main/rust/src/lib.rs`).
  *
  * Exposes engine/camera lifecycle, Camera2 and UVC controls, direct-ByteBuffer frame transfer,
- * LX200/ASCOM Alpaca telescope protocol handoff, and JPL ephemeris queries.
+ * LX200/ASCOM Alpaca telescope protocol handoff, Wi-Fi mount control, and JPL ephemeris queries.
  */
 object OliveEngine : EngineBridge {
     init {
         System.loadLibrary("olive_jni")
     }
 
+    private const val MAX_ADDRS_PER_NETWORK = 2
+    private const val MOUNT_WIFI_LOCK_TAG = "OliveMountLowLatencyWifiLock"
+
+    private val wifiLockMutex = Any()
+    private var mountWifiLock: WifiManager.WifiLock? = null
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun initAppContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun acquireMountWifiLock() {
+        val ctx = appContext ?: return
+        if (!ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) return
+        synchronized(wifiLockMutex) {
+            val existing = mountWifiLock
+            if (existing != null) {
+                if (!existing.isHeld) {
+                    runCatching { existing.acquire() }
+                        .onFailure { Log.w("OliveEngine", "Unable to acquire low-latency Wi-Fi lock", it) }
+                }
+                return
+            }
+            val wifiManager = ctx.getSystemService(WifiManager::class.java) ?: return
+            try {
+                mountWifiLock = wifiManager.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                    MOUNT_WIFI_LOCK_TAG
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (e: Exception) {
+                Log.w("OliveEngine", "Unable to acquire low-latency Wi-Fi lock", e)
+                mountWifiLock = null
+            }
+        }
+    }
+
+    internal fun releaseMountWifiLock() {
+        synchronized(wifiLockMutex) {
+            mountWifiLock?.let { lock ->
+                try {
+                    if (lock.isHeld) {
+                        lock.release()
+                    }
+                } catch (e: Exception) {
+                    Log.w("OliveEngine", "Error releasing low-latency Wi-Fi lock", e)
+                }
+            }
+            mountWifiLock = null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun activePhysicalLanNetworks(cm: ConnectivityManager): List<Network> =
+        cm.allNetworks.filter { network ->
+            val caps = cm.getNetworkCapabilities(network) ?: return@filter false
+            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+
+    /**
+     * Resolves [host] on active physical (non-VPN) Wi-Fi / Ethernet networks.
+     * Returns `null` when no physical LAN network is active, or `"<networkHandle>|<ip>"` entries
+     * (empty if DNS failed on the active LAN network).
+     */
+    @Keep
+    @Suppress("unused")
+    @JvmStatic
+    fun resolveWifiTargets(host: String): Array<String>? {
+        val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return null
+        val lanNetworks = activePhysicalLanNetworks(cm)
+        if (lanNetworks.isEmpty()) return null
+
+        val results = mutableListOf<String>()
+        for (network in lanNetworks) {
+            val addresses = runCatching { network.getAllByName(host) }.getOrNull() ?: continue
+            val handle = network.networkHandle
+            for (addr in addresses.take(MAX_ADDRS_PER_NETWORK)) {
+                val ip = addr.hostAddress ?: continue
+                results.add("$handle|$ip")
+            }
+        }
+        return results.toTypedArray()
+    }
+
+    /**
+     * Binds a Rust-owned socket [fd] to the physical Wi-Fi / Ethernet network identified by [netHandle].
+     * Uses `adoptFd` + `detachFd` in `finally` so `fdsan` and `CloseGuard` never close [fd].
+     */
+    @Keep
+    @Suppress("unused")
+    @JvmStatic
+    fun bindFdToWifiNetwork(netHandle: Long, fd: Int): Boolean {
+        val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = activePhysicalLanNetworks(cm).firstOrNull { it.networkHandle == netHandle }
+            ?: return false
+        val pfd = ParcelFileDescriptor.adoptFd(fd)
+        return try {
+            network.bindSocket(pfd.fileDescriptor)
+            true
+        } finally {
+            pfd.detachFd()
+        }
+    }
+
+    // Must remain an instance method on `object OliveEngine` (do not add `@JvmStatic`) so JNI
+    // receives `OliveEngine.INSTANCE` and caches `OliveEngine.class` via `get_object_class`.
     external fun initJni(filesDir: String)
 
     external override fun startNativeCameraEngine(
@@ -57,7 +179,15 @@ object OliveEngine : EngineBridge {
     external fun disableUvcStatusCallback(nativePtr: Long): Boolean
     external fun quiesceUvcStream(nativePtr: Long): Boolean
 
-    external override fun stopEngine()
+    private external fun nativeStopEngine()
+
+    override fun stopEngine() {
+        try {
+            nativeStopEngine()
+        } finally {
+            releaseMountWifiLock()
+        }
+    }
     external override fun getEngineStats(): String
     external override fun setNativeCameraExposure(exposureUs: Int)
     external override fun setNativeCameraGain(gain: Float)
@@ -148,4 +278,38 @@ object OliveEngine : EngineBridge {
     external override fun clearAlignTargetPixel()
     external override fun syncTelescope()
     external override fun syncTelescopeToTarget(ra: Double, dec: Double)
+    private external fun nativeConfigureMount(
+        protocol: String,
+        host: String,
+        port: Int,
+        keepTargetCentered: Boolean
+    ): Boolean
+
+    private external fun nativeDisconnectMount()
+
+    override fun configureMount(
+        protocol: String,
+        host: String,
+        port: Int,
+        keepTargetCentered: Boolean
+    ) {
+        acquireMountWifiLock()
+        if (!nativeConfigureMount(protocol, host, port, keepTargetCentered)) {
+            releaseMountWifiLock()
+        }
+    }
+
+    override fun disconnectMount() {
+        try {
+            nativeDisconnectMount()
+        } finally {
+            releaseMountWifiLock()
+        }
+    }
+    external override fun abortMountSlew()
+    external override fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)
+    external override fun stopManualMountSlew()
+    external override fun setMountZeroPosition()
+    external override fun gotoMountZeroPosition()
+    external override fun searchMountZeroPosition()
 }

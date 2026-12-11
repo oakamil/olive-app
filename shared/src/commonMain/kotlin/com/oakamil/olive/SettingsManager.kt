@@ -246,6 +246,53 @@ SettingsManager(
         get() = storage.getFloat("sky_map_fov", 60.0f).toDouble().coerceIn(0.5, 180.0)
         set(value) = storage.putFloat("sky_map_fov", value.toFloat())
 
+    var mountControlEnabled: Boolean
+        get() = storage.getBoolean("mount_control_enabled", false)
+        set(value) = storage.putBoolean("mount_control_enabled", value)
+
+    var mountType: String
+        get() = SupportedMount.fromId(
+            storage.getString("mount_type", SupportedMount.IOPTRON_WIFI.id)
+        ).id
+        set(value) = storage.putString("mount_type", SupportedMount.fromId(value).id)
+
+    fun getMountHost(mount: SupportedMount): String =
+        storage.getString("mount_host_${mount.id}", null)
+            ?.let(::validateMountHost)
+            ?: mount.defaultHost
+
+    fun setMountHost(mount: SupportedMount, host: String) {
+        val valid = validateMountHost(host) ?: mount.defaultHost
+        storage.putString("mount_host_${mount.id}", valid)
+    }
+
+    fun getMountPort(mount: SupportedMount): Int {
+        val key = "mount_port_${mount.id}"
+        val raw = if (storage.contains(key)) {
+            storage.getInt(key, mount.defaultPort)
+        } else {
+            mount.defaultPort
+        }
+        return raw.takeIf { it in MOUNT_PORT_RANGE } ?: mount.defaultPort
+    }
+
+    fun setMountPort(mount: SupportedMount, port: Int) {
+        val valid = port.takeIf { it in MOUNT_PORT_RANGE } ?: mount.defaultPort
+        storage.putInt("mount_port_${mount.id}", valid)
+    }
+
+    var mountKeepTargetCentered: Boolean
+        get() = storage.getBoolean("mount_keep_target_centered", true)
+        set(value) = storage.putBoolean("mount_keep_target_centered", value)
+
+    var mountManualSpeed: Int
+        get() = storage.getInt("mount_manual_speed", MOUNT_DEFAULT_MANUAL_SPEED)
+            .takeIf { it in MOUNT_MANUAL_SPEED_RANGE } ?: MOUNT_DEFAULT_MANUAL_SPEED
+        set(value) = storage.putInt(
+            "mount_manual_speed",
+            value.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+        )
+
     /* Native layer callbacks (JNI / FFI); ignores phone IMU calibration keys when an external USB camera is selected */
     @Keep
     fun getString(key: String): String? {

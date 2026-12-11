@@ -46,6 +46,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.SettingsInputAntenna
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,6 +106,9 @@ import kotlin.math.roundToInt
 /** Callback invoked on pointer activity inside modal dialogs to reset `MainScreen`'s low-power idle timer. */
 val LocalOnUserInteraction = compositionLocalOf { {} }
 
+val EngineStats.estimateIcon: ImageVector
+    get() = if (mountState.isEnabled) Icons.Outlined.SettingsInputAntenna else Icons.Outlined.Sensors
+
 fun Modifier.notifyUserInteraction(onUserInteraction: () -> Unit): Modifier =
     pointerInput(onUserInteraction) {
         awaitPointerEventScope {
@@ -124,7 +129,8 @@ fun IconBarItem(
     isLoading: Boolean = false,
     iconSize: Dp = 28.dp,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
-    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    singleLine: Boolean = !label.contains(" ")
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -152,7 +158,6 @@ fun IconBarItem(
         Spacer(modifier = Modifier.height(4.dp))
         ProvideUnscaledText {
             val baseStyle = LocalTextStyle.current.merge(MaterialTheme.typography.labelSmall)
-            val forceSingleLine = !label.contains(" ")
 
             BasicText(
                 text = label,
@@ -162,8 +167,8 @@ fun IconBarItem(
                     ),
                     textAlign = TextAlign.Center
                 ),
-                minLines = if (forceSingleLine) 1 else 2,
-                maxLines = if (forceSingleLine) 1 else 2,
+                minLines = 1,
+                maxLines = if (singleLine) 1 else 2,
                 modifier = Modifier
                     .wrapContentHeight(Alignment.CenterVertically),
                 autoSize = TextAutoSize.StepBased(
@@ -693,7 +698,11 @@ fun ObjectInfoPopup(
     val isRunning = viewModel.isEngineRunning
     val isAbove = altAz == null || altAz.alt >= 0.0
     val isSelectedTarget = isRunning && stats.isTargetMatch(coords.first, coords.second)
-    val canGoTo = isAbove && isRunning && stats.ra != null && stats.dec != null && !isSelectedTarget
+    val isMountActiveOrPending = viewModel.isMountActiveOrPending
+    val showGoToButton = isAbove && isRunning &&
+            if (isMountActiveOrPending) !(isSelectedTarget && stats.mountState.isSlewActive)
+            else !isSelectedTarget && stats.ra != null && stats.dec != null
+    val isGoToEnabled = viewModel.canTriggerGoToNow
     val canAlign = isAbove && isRunning && stats.isCoordInCameraView(coords.first, coords.second)
 
     InfoPopup(
@@ -717,14 +726,18 @@ fun ObjectInfoPopup(
                         onCloseToMap()
                     },
                 )
-                if (canGoTo) {
+                if (showGoToButton) {
                     IconBarItem(
                         modifier = itemModifier,
                         icon = Icons.Default.GpsFixed,
-                        label = stringResource(Res.string.btn_goto),
+                        label = stringResource(
+                            if (isMountActiveOrPending) Res.string.btn_goto else Res.string.btn_push_to
+                        ),
+                        enabled = isGoToEnabled,
                         iconSize = 24.dp,
                         iconTint = MaterialTheme.colorScheme.primary,
                         labelColor = MaterialTheme.colorScheme.primary,
+                        singleLine = true,
                         onClick = {
                             viewModel.setGoToTarget(coords.first, coords.second)
                             onCloseToMap()
@@ -744,7 +757,10 @@ fun ObjectInfoPopup(
                     IconBarItem(
                         modifier = itemModifier,
                         icon = Icons.Default.Stop,
-                        label = stringResource(Res.string.btn_stop),
+                        label = stringResource(
+                            if (stats.mountState.isSlewActive) Res.string.btn_abort_slew
+                            else Res.string.btn_stop
+                        ),
                         iconSize = 24.dp,
                         iconTint = extColors.ctaStop,
                         labelColor = extColors.ctaStop,
@@ -855,6 +871,9 @@ fun ObjectInfoPopup(
                     infoLabel(Res.string.label_alt_az),
                     formatAltAz(it.alt, it.az),
                 )
+            }
+            if (isSelectedTarget && stats.mountState.isEnabled) {
+                MountStatusRows(stats = stats)
             }
             metadata?.notes?.let { notes ->
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1363,7 +1382,7 @@ fun formatObserverCoordinate(latDeg: Double, lonDeg: Double): String {
 }
 
 @Composable
-private fun infoLabel(res: StringResource): String =
+internal fun infoLabel(res: StringResource): String =
     stringResource(Res.string.format_info_label, stringResource(res))
 
 @Composable
@@ -1538,6 +1557,11 @@ fun StatsDisplay(
             value = solvedCropLabel(stats.solvedCrop)
         )
 
+        if (stats.mountState.isEnabled) {
+            Spacer(modifier = Modifier.height(8.dp))
+            MountStatusRows(stats = stats, useColon = false)
+        }
+
         if (detectedIpAddress.isNotEmpty()) {
             Spacer(modifier = Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1564,6 +1588,42 @@ fun StatsDisplay(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun mountStateLabel(state: MountUiState): String = when (state) {
+    MountUiState.DISABLED -> stringResource(Res.string.mount_state_disabled)
+    MountUiState.CONNECTING -> stringResource(Res.string.mount_state_connecting)
+    MountUiState.CONNECTED -> stringResource(Res.string.mount_state_connected)
+    MountUiState.NEEDS_CALIBRATION -> stringResource(Res.string.mount_state_needs_calibration)
+    MountUiState.CALIBRATING -> stringResource(Res.string.mount_state_calibrating)
+    MountUiState.AT_ZERO -> stringResource(Res.string.mount_state_at_zero)
+    MountUiState.PARKED -> stringResource(Res.string.mount_state_parked)
+    MountUiState.SLEWING -> stringResource(Res.string.mount_state_slewing)
+    MountUiState.CENTERING -> stringResource(Res.string.mount_state_centering)
+    MountUiState.TRACKING -> stringResource(Res.string.mount_state_tracking)
+    MountUiState.TRACKING_NO_SOLVE -> stringResource(Res.string.mount_state_tracking_no_solve)
+    MountUiState.RECONNECTING -> stringResource(Res.string.mount_state_reconnecting)
+}
+
+@Composable
+fun MountStatusRows(stats: EngineStats, useColon: Boolean = true) {
+    val extColors = LocalOliveExtendedColors.current
+    val stateText = mountStateLabel(stats.mountState)
+    val summary = stats.mountModel?.let { model ->
+        stringResource(Res.string.format_mount_summary, model, stateText)
+    } ?: stateText
+    LabeledValueRow(
+        label = if (useColon) infoLabel(Res.string.stat_mount) else stringResource(Res.string.stat_mount),
+        value = summary
+    )
+    stats.mountNotice?.let { notice ->
+        Text(
+            text = notice,
+            style = MaterialTheme.typography.bodySmall,
+            color = extColors.ctaStop
+        )
     }
 }
 

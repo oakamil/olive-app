@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Add
@@ -42,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +58,8 @@ import kotlin.math.round
 @Composable
 fun SkyMapSettingsDialog(
     viewModel: MainViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRequestEnableMountControl: () -> Unit = {}
 ) {
     val windowController = LocalPlatformWindowController.current
     val capabilities = LocalPlatformCapabilities.current
@@ -539,6 +543,36 @@ fun SkyMapSettingsDialog(
                     modifier = Modifier.padding(start = 4.dp, end = 20.dp),
                     color = MaterialTheme.colorScheme.onBackground
                 )
+            }
+
+            // Enable Mount Control
+            if (MOUNT_CONTROL_AVAILABLE) {
+                Text(
+                    text = stringResource(Res.string.label_enable_mount_control),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                ) {
+                    SettingsRadioOption(
+                        selected = viewModel.mountControlEnabled,
+                        label = stringResource(Res.string.value_on),
+                        onClick = {
+                            if (!viewModel.mountControlEnabled) {
+                                onRequestEnableMountControl()
+                            }
+                        }
+                    )
+                    SettingsRadioOption(
+                        selected = !viewModel.mountControlEnabled,
+                        label = stringResource(Res.string.value_off),
+                        onClick = { viewModel.mountControlEnabled = false }
+                    )
+                }
             }
 
             // Sliders (Text Size, Screen Brightness, Low Power Timeout, Zoom, Star Sensitivity, Exposure / Stacking)
@@ -1203,5 +1237,38 @@ private fun HiPSStorageStatusRow(
         TextButton(onClick = onRemove) {
             Text(text = stringResource(Res.string.hips_action_remove))
         }
+    }
+}
+
+@Composable
+private fun SettingsRadioOption(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .padding(end = 20.dp)
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            modifier = Modifier.padding(12.dp),
+            colors = RadioButtonDefaults.colors(
+                selectedColor = MaterialTheme.colorScheme.primary,
+                unselectedColor = MaterialTheme.colorScheme.onBackground
+            )
+        )
+        Text(
+            text = label,
+            modifier = Modifier.padding(start = 4.dp),
+            color = MaterialTheme.colorScheme.onBackground
+        )
     }
 }

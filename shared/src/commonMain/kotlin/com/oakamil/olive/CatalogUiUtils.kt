@@ -455,46 +455,52 @@ fun layoutCatalogItems(
 }
 
 /**
- * Hit-tests a sky-map tap against placed catalog items, preferring inflated label bounds over
- * icon proximity. Excludes the Sun to prevent accidental solar GoTo selection.
+ * Hit-tests a sky-map tap against placed catalog items and drawn stars.
+ *
+ * Priority order:
+ * 1. Direct hit on an inflated catalog label rect.
+ * 2. Nearest catalog item or star within [maxHitRadiusPx], granting catalog icons an [iconBiasPx]
+ *    cushion so background stars behind a DSO icon do not hijack taps on the icon while nearby
+ *    unlabeled bright stars (e.g. Polaris next to SaA 8 "Diamond Ring") remain directly tappable.
+ *
+ * Excludes the Sun to prevent accidental solar selection.
  */
-fun findTappedCatalogItem(
+fun findTappedSkyObject(
     items: List<PlacedCatalogItem>,
+    stars: List<CatalogObject>,
+    starXs: List<Float>,
+    starYs: List<Float>,
     tapOffset: Offset,
     maxHitRadiusPx: Float,
+    iconBiasPx: Float = 0f,
     labelInflatePx: Float = 12f
 ): CatalogObject? {
+    fun isSun(obj: CatalogObject): Boolean =
+        obj.objectType == "Sun" || obj.displayName == "Sun" || obj.catalogEntry == "Sun"
+
     // 1. Direct hit on inflated label text
     for (item in items) {
-        if (item.obj.objectType == "Sun" || item.obj.displayName == "Sun" || item.obj.catalogEntry == "Sun") continue
+        if (isSun(item.obj)) continue
         if (item.labelRect?.inflate(labelInflatePx)?.contains(tapOffset) == true) {
             return item.obj
         }
     }
 
-    // 2. Nearest icon center within hit radius
-    var closest: CatalogObject? = null
-    var minDist = maxHitRadiusPx
+    // 2. Nearest catalog icon center within hit radius
+    var closestCat: CatalogObject? = null
+    var minCatDist = maxHitRadiusPx
     for (item in items) {
-        if (item.obj.objectType == "Sun" || item.obj.displayName == "Sun" || item.obj.catalogEntry == "Sun") continue
+        if (isSun(item.obj)) continue
         val dist = hypot(item.screenX - tapOffset.x, item.screenY - tapOffset.y)
-        if (dist < minDist) {
-            minDist = dist
-            closest = item.obj
+        if (dist < minCatDist) {
+            minCatDist = dist
+            closestCat = item.obj
         }
     }
-    return closest
-}
 
-fun findTappedStar(
-    stars: List<CatalogObject>,
-    starXs: List<Float>,
-    starYs: List<Float>,
-    tapOffset: Offset,
-    maxHitRadiusPx: Float
-): CatalogObject? {
-    var closest: CatalogObject? = null
-    var minDist = maxHitRadiusPx
+    // 3. Nearest drawn star within hit radius
+    var closestStar: CatalogObject? = null
+    var minStarDist = maxHitRadiusPx
     val maxHitRadiusSq = maxHitRadiusPx * maxHitRadiusPx
     val n = minOf(stars.size, starXs.size, starYs.size)
     for (i in 0 until n) {
@@ -503,12 +509,19 @@ fun findTappedStar(
         val distSq = dx * dx + dy * dy
         if (distSq < maxHitRadiusSq) {
             val dist = sqrt(distSq)
-            if (dist < minDist) {
-                minDist = dist
-                closest = stars[i]
+            if (dist < minStarDist) {
+                minStarDist = dist
+                closestStar = stars[i]
             }
         }
     }
-    return closest
+
+    return when {
+        closestCat != null && closestStar != null ->
+            if (minStarDist + iconBiasPx < minCatDist) closestStar else closestCat
+
+        closestCat != null -> closestCat
+        else -> closestStar
+    }
 }
 

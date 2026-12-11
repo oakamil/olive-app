@@ -76,6 +76,7 @@ pub struct AppleCamera {
     hardware_max_gain: AtomicU32,
     last_image: Mutex<Option<Arc<Image>>>,
     image_cvar: Condvar,
+    stopped: AtomicBool,
     saved_state: Mutex<Option<(i32, f32, f32)>>,
     // Stacking, cold-start settle flush, and manual brightness offset
     stack_count: AtomicUsize,
@@ -129,6 +130,7 @@ impl AppleCamera {
             hardware_max_gain: AtomicU32::new(3200.0f32.to_bits()),
             last_image: Mutex::new(None),
             image_cvar: Condvar::new(),
+            stopped: AtomicBool::new(false),
             saved_state: Mutex::new(None),
             stack_count: AtomicUsize::new(1),
             is_ae: AtomicBool::new(false),
@@ -341,12 +343,16 @@ impl CameraTrait for AppleCamera {
     }
 
     fn start_capture(&mut self) -> Result<(), String> {
+        let _guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
+        self.stopped.store(false, Ordering::Release);
         info!("AppleCamera capture started");
         Ok(())
     }
 
     fn stop_capture(&self) {
         info!("AppleCamera capture stopped");
+        let _guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
+        self.stopped.store(true, Ordering::Release);
         self.image_cvar.notify_all();
     }
 
@@ -414,9 +420,12 @@ impl CameraTrait for AppleCamera {
         last_timestamp: Option<SystemTime>,
         timeout: Option<Duration>,
     ) -> Option<Arc<Image>> {
-        let mut guard = self.last_image.lock().unwrap();
+        let mut guard = self.last_image.lock().unwrap_or_else(|e| e.into_inner());
         let start = Instant::now();
         loop {
+            if self.stopped.load(Ordering::Acquire) {
+                return None;
+            }
             if let Some(ref img) = *guard {
                 if last_timestamp.map_or(true, |t| img.timestamp > t) {
                     return Some(Arc::clone(img));
@@ -432,8 +441,14 @@ impl CameraTrait for AppleCamera {
                 }
                 None => Duration::from_millis(1500),
             };
-            let (new_guard, wait_res) = self.image_cvar.wait_timeout(guard, remaining).unwrap();
+            let (new_guard, wait_res) = self
+                .image_cvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
             guard = new_guard;
+            if self.stopped.load(Ordering::Acquire) {
+                return None;
+            }
             if wait_res.timed_out() && timeout.is_some() {
                 // Final check before returning None
                 if let Some(ref img) = *guard {

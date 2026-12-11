@@ -3,7 +3,10 @@
 
 package com.oakamil.olive
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,7 +16,9 @@ class CatalogObjectLabelTest {
         catalogLabel: String = "Col",
         catalogEntry: String = "399",
         objectType: String = "Asterism",
-        commonName: String? = null
+        commonName: String? = null,
+        magnitude: Double? = 3.6,
+        broadCategory: String = "DSO"
     ) = CatalogObject(
         id = 1,
         catalogLabel = catalogLabel,
@@ -22,8 +27,8 @@ class CatalogObjectLabelTest {
         dec = 0.0,
         constellation = "Vul",
         objectType = objectType,
-        broadCategory = "DSO",
-        magnitude = 3.6,
+        broadCategory = broadCategory,
+        magnitude = magnitude,
         surfaceBrightness = null,
         angularSize = null,
         commonName = commonName,
@@ -174,5 +179,147 @@ class CatalogObjectLabelTest {
         assertTrue(nlPlaceholder.isFakeCommonName)
         assertEquals("Col62", nlPlaceholder.displayName)
         assertEquals("Col62", nlPlaceholder.skyMapLabel)
+    }
+
+    @Test
+    fun brightStarFallbackAndMultipleStarIconRespectPreloadLimitAndFilters() {
+        val vega = catalogObj(
+            catalogLabel = "Str",
+            catalogEntry = "Alpha Lyrae",
+            objectType = "Multiple Star",
+            commonName = "Vega",
+            magnitude = 0.03,
+            broadCategory = "star"
+        )
+        val dimStar = catalogObj(
+            catalogLabel = "Str",
+            catalogEntry = "HR 9999",
+            objectType = "Star",
+            magnitude = SkyMapTuning.TIER1_STAR_MAG_LIMIT + 0.1,
+            broadCategory = "star"
+        )
+        val edgeStar = dimStar.copy(magnitude = SkyMapTuning.TIER1_STAR_MAG_LIMIT)
+        val sarDuplicate = vega.copy(catalogLabel = "SaR", catalogEntry = "228")
+
+        assertTrue(isBrightStarFallback(vega))
+        assertTrue(isBrightStarFallback(edgeStar))
+        assertFalse(isBrightStarFallback(dimStar))
+        assertFalse(isBrightStarFallback(sarDuplicate))
+        assertFalse(isBrightStarFallback(vega.copy(magnitude = null)))
+
+        val galaxiesOnly = setOf("Galaxy")
+        val starsOnly = setOf("Star")
+        val multipleStarsOnly = setOf("Multiple Star")
+
+        assertTrue(
+            shouldDrawMultipleStarIcon(
+                vega,
+                fov = 10.0,
+                isAllTypes = true,
+                typeFilters = emptySet()
+            )
+        )
+        assertTrue(
+            shouldDrawMultipleStarIcon(
+                vega,
+                fov = 15.0,
+                isAllTypes = false,
+                typeFilters = multipleStarsOnly
+            )
+        )
+        assertFalse(
+            shouldDrawMultipleStarIcon(
+                vega,
+                fov = 15.1,
+                isAllTypes = true,
+                typeFilters = emptySet()
+            )
+        )
+        assertFalse(
+            shouldDrawMultipleStarIcon(
+                vega,
+                fov = 10.0,
+                isAllTypes = false,
+                typeFilters = galaxiesOnly
+            )
+        )
+        assertFalse(
+            shouldDrawMultipleStarIcon(
+                vega,
+                fov = 10.0,
+                isAllTypes = false,
+                typeFilters = starsOnly
+            )
+        )
+        assertFalse(
+            shouldDrawMultipleStarIcon(
+                edgeStar,
+                fov = 10.0,
+                isAllTypes = true,
+                typeFilters = emptySet()
+            )
+        )
+        val galaxy = catalogObj(catalogLabel = "M", catalogEntry = "31", objectType = "Galaxy")
+        assertFalse(
+            shouldDrawMultipleStarIcon(
+                galaxy,
+                fov = 10.0,
+                isAllTypes = true,
+                typeFilters = emptySet()
+            )
+        )
+
+        val polaris = catalogObj(
+            catalogLabel = "Str",
+            catalogEntry = "Alpha Ursae Minoris",
+            objectType = "Multiple Star",
+            commonName = "Polaris",
+            magnitude = 2.02,
+            broadCategory = "star"
+        )
+        val diamondRing = catalogObj(
+            catalogLabel = "SaA",
+            catalogEntry = "8",
+            objectType = "Asterism",
+            commonName = "Diamond Ring",
+            magnitude = 2.0
+        )
+        val placedDiamondRing = PlacedCatalogItem(
+            obj = diamondRing,
+            screenX = 100f,
+            screenY = 130f,
+            isTarget = false,
+            labelOffset = Offset(20f, -8f),
+            labelWidth = 80f,
+            labelHeight = 16f,
+            labelRect = Rect(120f, 122f, 200f, 138f),
+            textLayout = null
+        )
+        // Tapping directly on Polaris (100, 100) 30px away from Diamond Ring (100, 130) selects Polaris.
+        assertEquals(
+            polaris,
+            findTappedSkyObject(
+                items = listOf(placedDiamondRing),
+                stars = listOf(polaris),
+                starXs = listOf(100f),
+                starYs = listOf(100f),
+                tapOffset = Offset(100f, 100f),
+                maxHitRadiusPx = 95f,
+                iconBiasPx = 20f
+            )
+        )
+        // Tapping on Diamond Ring's icon (100, 128) keeps icon-bias protection over a background star.
+        assertEquals(
+            diamondRing,
+            findTappedSkyObject(
+                items = listOf(placedDiamondRing),
+                stars = listOf(polaris),
+                starXs = listOf(100f),
+                starYs = listOf(124f),
+                tapOffset = Offset(100f, 128f),
+                maxHitRadiusPx = 95f,
+                iconBiasPx = 20f
+            )
+        )
     }
 }

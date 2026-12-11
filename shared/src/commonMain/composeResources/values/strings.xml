@@ -27,7 +27,8 @@
     <string name="dec_j2000_label">Dec (J2000)</string>
 
     <!-- GoTo RA/Dec Dialog -->
-    <string name="title_goto_ra_dec">GoTo RA/Dec</string>
+    <string name="title_goto_ra_dec">Go To RA/Dec</string>
+    <string name="title_push_to_ra_dec">Push To RA/Dec</string>
     <string name="label_ra_dec">RA/Dec</string>
     <string name="label_epoch">Epoch</string>
     <string name="label_j2000">J2000</string>
@@ -41,6 +42,7 @@
     <string name="hint_tap_image_to_align">Tap on the image to align</string>
     <string name="hint_confirm_align">Tap Align to confirm</string>
     <string name="status_imu">IMU</string>
+    <string name="status_mount">Mount</string>
 
     <!-- Buttons -->
     <string name="btn_camera_mode">Camera Mode</string>
@@ -151,7 +153,8 @@
     <string name="cat_nearest_objects">Nearest Objects</string>
     <string name="cat_solar_system">Solar System</string>
     <string name="cat_bright_stars">Bright Stars</string>
-    <string name="btn_goto">GoTo</string>
+    <string name="btn_goto">Go To</string>
+    <string name="btn_push_to">Push To</string>
     <string name="btn_align">Align</string>
     <string name="btn_reset">Reset</string>
     <string name="btn_confirm">Confirm</string>
@@ -278,6 +281,7 @@
     <string name="label_low_power_wake_hint">Low-Power Mode · Tap anywhere to wake</string>
     <string name="cd_next">Next</string>
     <string name="cd_imu_estimate">IMU Estimate</string>
+    <string name="cd_mount_estimate">Mount Estimate</string>
     <string name="cd_plate_solving">Plate Solving</string>
 
     <!-- Location Section -->
@@ -494,4 +498,71 @@
     <string name="format_simulated_sky_time">Sky time: %1$s</string>
     <string name="error_sky_time_range">Supported years: %1$d–%2$d</string>
     <string name="error_invalid_date_time">Enter a valid date and time</string>
+
+    <!-- GoTo Mount Control -->
+    <string name="btn_mount">Mount</string>
+    <string name="title_mount_control">Mount Control</string>
+    <string name="label_enable_mount_control">Enable Mount Control</string>
+    <string name="title_mount_disclaimer">Mount Control Disclaimer</string>
+    <string name="msg_mount_disclaimer">Motorized mount control is provided as-is with no warranty of any kind. Use is entirely at your own risk. The authors and contributors of Olive Finder cannot be held responsible for any damage to your telescope, mount, camera, or other equipment. Always supervise your mount during slews and keep cables clear.\n\nType I ACCEPT below to enable mount control.</string>
+    <string name="label_mount_disclaimer_input">Type I ACCEPT</string>
+    <string name="btn_enable">Enable</string>
+    <string name="label_select_mount">Select Supported Mount</string>
+    <string name="mount_ioptron_wifi">iOptron (Wi-Fi)</string>
+    <string name="mount_ioptron_wifi_desc">HAZ, AZ Mount Pro, CEM, GEM (TCP 8899)</string>
+    <string name="mount_celestron_wifi">Celestron NexStar (Wi-Fi)</string>
+    <string name="mount_celestron_wifi_desc">Evolution, SkyPortal AUX (TCP 2000)</string>
+    <string name="mount_skywatcher_wifi">Sky-Watcher SynScan (Wi-Fi)</string>
+    <string name="mount_skywatcher_wifi_desc">SynScan Wi-Fi Motor Controller (UDP 11880)</string>
+    <string name="label_mount_host">Host / IP</string>
+    <string name="label_mount_port">Port</string>
+    <string name="label_keep_target_centered">Keep Target Centered</string>
+    <string name="label_keep_target_centered_desc">Automatically re-center the GoTo target if it drifts while tracking.</string>
+    <string name="label_zero_position">Zero Position</string>
+    <string name="label_zero_position_desc_goto_only">Slew the mount back to its Zero Position.</string>
+    <string name="label_zero_position_desc_search">Find mechanical Zero Position using mount sensors or return to zero.</string>
+    <string name="label_zero_position_desc_set">Return to zero or save the current orientation as Zero Position.</string>
+    <string name="btn_search_zero_position">Search Zero Position</string>
+    <string name="btn_goto_zero_position">Go to Zero Position</string>
+    <string name="btn_set_zero_position">Set Current Position as Zero</string>
+    <string name="title_confirm_set_zero">Set Zero Position?</string>
+    <string name="msg_confirm_set_zero">Only confirm if the telescope is physically positioned at its mechanical Zero Position. Setting an incorrect Zero Position can cause subsequent slews to hit the tripod.</string>
+    <string name="btn_confirm_set_zero">Set Zero</string>
+    <string name="label_mount_wifi_hint">Connect your device to the mount\'s Wi-Fi network before connecting.</string>
+    <string name="msg_mount_local_network_permission_required">Nearby devices / Local network permission is required to connect to a Wi-Fi mount. Allow it when prompted or enable it in App Settings, then try again.</string>
+    <string name="label_mount_goto_hint">Tap Go To on any catalog or sky map object (or from SkySafari/Stellarium) to slew automatically.</string>
+    <string name="label_mount_solve_hint">Point at clear sky (use the manual slew pad on the sky map if needed) to acquire an initial plate solve before GoTo.</string>
+    <string name="label_mount_address">Address</string>
+    <string name="label_mount_goto_readiness">GoTo</string>
+    <string name="mount_goto_ready">Ready</string>
+    <string name="mount_goto_waiting_solve">Waiting for plate solve…</string>
+    <string name="btn_connect">Connect</string>
+    <string name="btn_disconnect">Disconnect</string>
+    <string name="btn_abort_slew">Abort</string>
+    <string name="btn_reset_defaults">Reset defaults</string>
+    <string name="error_invalid_mount_host">Enter a valid IP address or hostname</string>
+    <string name="error_invalid_mount_port">Enter a port between 1 and 65535</string>
+    <string name="stat_mount">Mount</string>
+    <string name="format_mount_summary">%1$s — %2$s</string>
+    <string name="mount_state_disabled">Disconnected</string>
+    <string name="mount_state_connecting">Connecting…</string>
+    <string name="mount_state_connected">Connected</string>
+    <string name="mount_state_needs_calibration">Needs Calibration</string>
+    <string name="mount_state_calibrating">Calibrating…</string>
+    <string name="mount_state_at_zero">At Zero Position</string>
+    <string name="mount_state_parked">Parked</string>
+    <string name="mount_state_slewing">Slewing…</string>
+    <string name="mount_state_centering">Centering…</string>
+    <string name="mount_state_tracking">Tracking</string>
+    <string name="mount_state_tracking_no_solve">Tracking (Open-Loop)</string>
+    <string name="mount_state_reconnecting">Reconnecting…</string>
+    <string name="cd_mount_manual_slew">Manual Slew Controls</string>
+    <string name="cd_slew_up">Slew Up</string>
+    <string name="cd_slew_down">Slew Down</string>
+    <string name="cd_slew_left">Slew Left</string>
+    <string name="cd_slew_right">Slew Right</string>
+    <string name="cd_slew_stop">Stop Slew</string>
+    <string name="cd_speed_decrease">Decrease Slew Speed</string>
+    <string name="cd_speed_increase">Increase Slew Speed</string>
+    <string name="format_slew_speed">Speed %1$d</string>
 </resources>

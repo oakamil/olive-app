@@ -16,6 +16,48 @@ enum class EngineStatus(val rawValue: String) {
     }
 }
 
+/** Connection, calibration, and motion state reported by the native mount controller. */
+enum class MountUiState(val rawValue: String) {
+    DISABLED("Disabled"),
+    CONNECTING("Connecting"),
+    CONNECTED("Connected"),
+    NEEDS_CALIBRATION("NeedsCalibration"),
+    CALIBRATING("Calibrating"),
+    AT_ZERO("AtZero"),
+    PARKED("Parked"),
+    SLEWING("Slewing"),
+    CENTERING("Centering"),
+    TRACKING("Tracking"),
+    TRACKING_NO_SOLVE("TrackingNoSolve"),
+    RECONNECTING("Reconnecting");
+
+    val isEnabled: Boolean
+        get() = this != DISABLED
+
+    val isSlewActive: Boolean
+        get() = this == SLEWING || this == CENTERING || this == CALIBRATING
+
+    val isConnecting: Boolean
+        get() = this == CONNECTING || this == RECONNECTING
+
+    val isWarning: Boolean
+        get() = this == RECONNECTING || this == TRACKING_NO_SOLVE || this == NEEDS_CALIBRATION
+
+    val isAvailableForManualSlew: Boolean
+        get() = this != DISABLED &&
+                this != CONNECTING &&
+                this != RECONNECTING &&
+                this != CALIBRATING
+
+    val canAcceptGoTo: Boolean
+        get() = isAvailableForManualSlew && this != NEEDS_CALIBRATION
+
+    companion object {
+        fun fromRaw(raw: String?): MountUiState =
+            entries.find { it.rawValue == raw } ?: DISABLED
+    }
+}
+
 /**
  * Telemetry snapshot parsed from the native engine's JSON stats payload.
  * Celestial coordinates, FOV, roll, and GoTo offsets are in degrees (J2000 RA/Dec);
@@ -49,7 +91,14 @@ data class EngineStats(
     val targetPixelX: Double? = null,
     val targetPixelY: Double? = null,
     val distortion: Double? = null,
-    val focus: Float? = null
+    val focus: Float? = null,
+    val mountState: MountUiState = MountUiState.DISABLED,
+    val mountModel: String? = null,
+    val mountNotice: String? = null,
+    val mountGotoReady: Boolean = false,
+    val mountCanGotoZero: Boolean = false,
+    val mountCanSearchZero: Boolean = false,
+    val mountCanSetZero: Boolean = false
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -88,5 +137,43 @@ data class EngineStats(
 
     companion object {
         const val CROP_FAILED = "Failed"
+
+        fun fromJson(obj: JSONObject): EngineStats = EngineStats(
+            status = obj.optString("status", EngineStatus.IDLE.rawValue),
+            ra = if (obj.isNull("ra")) null else obj.getDouble("ra"),
+            dec = if (obj.isNull("dec")) null else obj.getDouble("dec"),
+            centerRa = if (obj.isNull("center_ra")) null else obj.getDouble("center_ra"),
+            centerDec = if (obj.isNull("center_dec")) null else obj.getDouble("center_dec"),
+            roll = if (obj.isNull("roll")) null else obj.getDouble("roll"),
+            fov = if (obj.isNull("fov")) null else obj.getDouble("fov"),
+            centroidCount = obj.optInt("centroids", 0),
+            exposureMs = obj.optInt("exposure_us", 0).toDouble() / 1000.0,
+            postProcessMs = obj.optDouble("post_process_ms", 0.0),
+            extractMs = obj.optDouble("extract_ms", 0.0),
+            solveMs = obj.optDouble("solve_ms", 0.0),
+            solveRateHz = obj.optDouble("solve_rate_hz", 0.0),
+            offsetRa = if (obj.isNull("offset_ra")) null else obj.getDouble("offset_ra"),
+            offsetDec = if (obj.isNull("offset_dec")) null else obj.getDouble("offset_dec"),
+            offsetAz = if (obj.isNull("offset_az")) null else obj.getDouble("offset_az"),
+            offsetAlt = if (obj.isNull("offset_alt")) null else obj.getDouble("offset_alt"),
+            offsetAngle = if (obj.isNull("offset_angle")) null else obj.getDouble("offset_angle"),
+            hfr = obj.optDouble("hfr", 0.0),
+            targetRa = if (obj.isNull("target_ra")) null else obj.getDouble("target_ra"),
+            targetDec = if (obj.isNull("target_dec")) null else obj.getDouble("target_dec"),
+            isImuEstimate = obj.optBoolean("is_imu_estimate", false),
+            isMirrored = if (obj.isNull("is_mirrored")) null else obj.getBoolean("is_mirrored"),
+            solvedCrop = if (obj.isNull("solved_crop")) null else obj.getString("solved_crop"),
+            targetPixelX = if (obj.isNull("target_pixel_x")) null else obj.getDouble("target_pixel_x"),
+            targetPixelY = if (obj.isNull("target_pixel_y")) null else obj.getDouble("target_pixel_y"),
+            distortion = if (obj.isNull("distortion")) null else obj.getDouble("distortion"),
+            focus = if (obj.isNull("focus")) null else obj.getDouble("focus").toFloat(),
+            mountState = MountUiState.fromRaw(obj.optString("mount_state")),
+            mountModel = obj.optString("mount_model").takeIf { it.isNotBlank() },
+            mountNotice = obj.optString("mount_notice").takeIf { it.isNotBlank() },
+            mountGotoReady = obj.optBoolean("mount_goto_ready", false),
+            mountCanGotoZero = obj.optBoolean("mount_can_goto_zero", false),
+            mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false),
+            mountCanSetZero = obj.optBoolean("mount_can_set_zero", false)
+        )
     }
 }
