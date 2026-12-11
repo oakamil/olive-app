@@ -182,6 +182,12 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
         }
 
+    private val hasFineLocationPermission: Boolean
+        get() = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
 
     init {
         System.loadLibrary("olive_jni")
@@ -868,22 +874,26 @@ class MainActivity : ComponentActivity() {
     }
 
 
+    private fun eligibleLocationProviders(): List<String> = buildList {
+        if (hasFineLocationPermission) {
+            add(LocationManager.GPS_PROVIDER)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(LocationManager.FUSED_PROVIDER)
+        }
+        add(LocationManager.NETWORK_PROVIDER)
+    }
+
     @SuppressLint("MissingPermission")
     private fun getLastKnownLocation(locationManager: LocationManager): Pair<Double, Double> {
-        return try {
-            val lastGps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val lastNetwork = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val bestLoc = if (lastGps != null && lastNetwork != null) {
-                if (lastGps.time > lastNetwork.time) lastGps else lastNetwork
-            } else {
-                lastGps ?: lastNetwork
+        val bestLoc = eligibleLocationProviders()
+            .mapNotNull { provider ->
+                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
             }
-            if (bestLoc != null) {
-                Pair(bestLoc.latitude, bestLoc.longitude)
-            } else {
-                Pair(MainViewModel.INVALID_COORD, MainViewModel.INVALID_COORD)
-            }
-        } catch (_: Exception) {
+            .maxByOrNull { it.time }
+        return if (bestLoc != null) {
+            Pair(bestLoc.latitude, bestLoc.longitude)
+        } else {
             Pair(MainViewModel.INVALID_COORD, MainViewModel.INVALID_COORD)
         }
     }
@@ -909,12 +919,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val enabledProviders = mutableListOf<String>()
-                if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    enabledProviders.add(LocationManager.GPS_PROVIDER)
-                }
-                if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    enabledProviders.add(LocationManager.NETWORK_PROVIDER)
+                val enabledProviders = eligibleLocationProviders().filter { provider ->
+                    runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
                 }
 
                 if (enabledProviders.isEmpty()) {
