@@ -30,9 +30,14 @@ class ZoomFovTest {
         assertFalse(solved.isCoordInCameraView(100.0, 28.0))
         assertFalse(solved.isTargetVisible)
 
-        // IMU estimate after solve remains active (uses ra/dec)
-        val imuTracking = solved.copy(isImuEstimate = true, solvedCrop = EngineStats.CROP_FAILED)
+        // IMU estimate after solve remains active and checks the camera cone around centerRa/centerDec (not offset ra/dec)
+        val imuTracking = solved.copy(
+            ra = 112.0,
+            isImuEstimate = true,
+            solvedCrop = EngineStats.CROP_FAILED
+        )
         assertTrue(imuTracking.isCoordInCameraView(100.0, 25.0))
+        assertFalse(imuTracking.isCoordInCameraView(112.0, 20.0))
 
         // Failed solve without IMU is stale -> not in camera view
         val stale = solved.copy(isImuEstimate = false, solvedCrop = EngineStats.CROP_FAILED)
@@ -46,6 +51,16 @@ class ZoomFovTest {
         assertTrue(solved.isTargetMatch(150.02, -10.02))
         assertFalse(solved.isTargetMatch(150.2, -10.0))
         assertFalse(EngineStats().isTargetMatch(150.0, -10.0))
+
+        // Sync failure JSON contract (OUT_OF_BOUNDS, SOLVE_FAILED, and null/absent)
+        val oob =
+            EngineStats.fromJson(JSONObject("""{"sync_failure_seq":1,"sync_failure_reason":"OUT_OF_BOUNDS"}"""))
+        assertEquals(1, oob.syncFailureSeq)
+        assertEquals(SyncFailureReason.OUT_OF_BOUNDS, oob.syncFailureReason)
+        val noSolve =
+            EngineStats.fromJson(JSONObject("""{"sync_failure_seq":2,"sync_failure_reason":"SOLVE_FAILED"}"""))
+        assertEquals(SyncFailureReason.SOLVE_FAILED, noSolve.syncFailureReason)
+        assertNull(EngineStats.fromJson(JSONObject("""{"sync_failure_reason":null}""")).syncFailureReason)
     }
 
     @Test

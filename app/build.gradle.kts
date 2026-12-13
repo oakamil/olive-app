@@ -15,8 +15,8 @@ android {
         applicationId = "com.oakamil.olive"
         minSdk = 29
         targetSdk = 36
-        versionCode = 51
-        versionName = "1.2.2"
+        versionCode = 52
+        versionName = "1.2.3"
     }
 
     buildFeatures {

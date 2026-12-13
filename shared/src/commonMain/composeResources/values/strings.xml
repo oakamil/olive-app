@@ -160,6 +160,9 @@
     <string name="btn_confirm">Confirm</string>
     <string name="title_confirm_alignment">Confirm Alignment</string>
     <string name="inst_confirm_alignment">Please ensure that the selected target is centered in your eyepiece before continuing.</string>
+    <string name="title_alignment_failed">Alignment Failed</string>
+    <string name="msg_align_failed_out_of_bounds">The alignment target is outside the camera\'s field of view. Ensure the target is centered in your eyepiece and within the camera\'s view (try 1.0x zoom if zoomed in).</string>
+    <string name="msg_align_failed_no_solve">Could not get a plate solve to complete alignment. Point at a clear star field and try again.</string>
     <string name="title_reset_alignment">Reset Alignment</string>
     <string name="inst_reset_alignment">The alignment will be reset to the center of the camera's field of view.</string>
     <string name="title_reset_calibration">Reset Calibration</string>

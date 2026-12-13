@@ -130,6 +130,12 @@ fun TunerDialog(
         viewModel.fetchRealtimeSettings()
     }
 
+    LaunchedEffect(viewModel.currentZoom) {
+        alignTargetX = null
+        alignTargetY = null
+        showAlignDialog = false
+    }
+
     val onUserInteraction = LocalOnUserInteraction.current
     val extColors = LocalOliveExtendedColors.current
     val windowController = LocalPlatformWindowController.current

@@ -95,14 +95,20 @@ impl AppleCamera {
         height: u32,
         initial_fov: Option<f32>,
         initial_zoom: f32,
+        camera_id: &str,
         is_external: bool,
     ) -> Arc<Self> {
         let (camera_type, model) = if is_external {
             (CameraType::External, "External UVC".to_string())
         } else {
+            let internal_id = if camera_id.is_empty() || camera_id == "0" {
+                "back"
+            } else {
+                camera_id
+            };
             (
                 CameraType::Internal {
-                    id: "back".to_string(),
+                    id: internal_id.to_string(),
                 },
                 "Apple AVFoundation Camera".to_string(),
             )
@@ -622,7 +628,7 @@ mod tests {
 
     #[test]
     fn test_optical_infinity_initial_focus() {
-        let camera = AppleCamera::new(1920, 1080, Some(65.0), 1.0, false);
+        let camera = AppleCamera::new(1920, 1080, Some(65.0), 1.0, "0", false);
         let cfg = camera.get_config().expect("Config should exist");
         assert_eq!(
             cfg.camera_type,
@@ -633,15 +639,23 @@ mod tests {
         let focus = camera.get_focus().expect("Focus should be available");
         assert!((focus - OPTICAL_INFINITY_FOCUS).abs() < 1e-4);
 
-        let ext_camera = AppleCamera::new(1920, 1080, None, 1.0, true);
+        let ext_camera = AppleCamera::new(1920, 1080, None, 1.0, "external", true);
         let ext_cfg = ext_camera.get_config().expect("Config should exist");
         assert_eq!(ext_cfg.camera_type, CameraType::External);
         assert!(ext_camera.get_focus().is_none());
+
+        let secondary_camera = AppleCamera::new(1920, 1080, None, 1.0, "1", false);
+        assert_eq!(
+            secondary_camera.get_config().unwrap().camera_type,
+            CameraType::Internal {
+                id: "1".to_string()
+            }
+        );
     }
 
     #[test]
     fn test_atomic_focus_bits() {
-        let camera = AppleCamera::new(1920, 1080, None, 1.0, false);
+        let camera = AppleCamera::new(1920, 1080, None, 1.0, "0", false);
         camera.set_focus(0.918);
         let f = camera.get_focus().unwrap();
         assert!((f - 0.918).abs() < 1e-4);
@@ -649,7 +663,7 @@ mod tests {
 
     #[test]
     fn test_stride_aware_frame_push() {
-        let camera = AppleCamera::new(4, 2, None, 1.0, false);
+        let camera = AppleCamera::new(4, 2, None, 1.0, "0", false);
         set_active_apple_camera(Some(camera.clone()));
 
         // 4 pixels per row with 2 bytes padding -> stride = 6
@@ -672,7 +686,7 @@ mod tests {
 
     #[test]
     fn test_exposure_range_and_adjustment() {
-        let camera = AppleCamera::new(1920, 1080, None, 1.0, false);
+        let camera = AppleCamera::new(1920, 1080, None, 1.0, "0", false);
         assert_eq!(camera.get_exposure_range(), Some((16_667, 1_000_000)));
 
         camera.set_exposure(500_000);
@@ -694,7 +708,7 @@ mod tests {
 
     #[test]
     fn test_multi_frame_stacking() {
-        let camera = AppleCamera::new(2, 2, None, 1.0, true);
+        let camera = AppleCamera::new(2, 2, None, 1.0, "external", true);
         camera.set_stack_count(2);
 
         // Frame 1
@@ -735,7 +749,7 @@ mod tests {
 
     #[test]
     fn test_external_camera_fixed_gain_and_settle_flush() {
-        let camera = AppleCamera::new(64, 1, None, 1.0, true);
+        let camera = AppleCamera::new(64, 1, None, 1.0, "external", true);
         assert_eq!(camera.get_gain_range(), (100.0, 100.0, 100.0));
         camera.set_gain(800.0);
         assert_eq!(camera.get_gain(), 100.0);
@@ -779,7 +793,7 @@ mod tests {
 
     #[test]
     fn test_software_brightness_and_exposure_sync() {
-        let camera = AppleCamera::new(2, 2, None, 1.0, true);
+        let camera = AppleCamera::new(2, 2, None, 1.0, "external", true);
         // Stacking = 1, delta = 0
         assert_eq!(camera.get_brightness(), 50);
         assert_eq!(camera.get_exposure(), 250_000);

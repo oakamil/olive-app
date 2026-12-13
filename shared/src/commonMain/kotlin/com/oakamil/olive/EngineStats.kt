@@ -58,6 +58,8 @@ enum class MountUiState(val rawValue: String) {
     }
 }
 
+enum class SyncFailureReason { OUT_OF_BOUNDS, SOLVE_FAILED }
+
 /**
  * Telemetry snapshot parsed from the native engine's JSON stats payload.
  * Celestial coordinates, FOV, roll, and GoTo offsets are in degrees (J2000 RA/Dec);
@@ -98,7 +100,9 @@ data class EngineStats(
     val mountGotoReady: Boolean = false,
     val mountCanGotoZero: Boolean = false,
     val mountCanSearchZero: Boolean = false,
-    val mountCanSetZero: Boolean = false
+    val mountCanSetZero: Boolean = false,
+    val syncFailureSeq: Int = 0,
+    val syncFailureReason: SyncFailureReason? = null
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -121,8 +125,8 @@ data class EngineStats(
     fun isCoordInCameraView(objRa: Double, objDec: Double): Boolean {
         val isStale = solvedCrop == CROP_FAILED && !isImuEstimate
         if (fov == null || isStale) return false
-        val projRa = if (isImuEstimate || centerRa == null) ra else centerRa
-        val projDec = if (isImuEstimate || centerDec == null) dec else centerDec
+        val projRa = centerRa ?: ra
+        val projDec = centerDec ?: dec
         if (projRa == null || projDec == null) return false
         // 0.75 * FOV covers the half-diagonal of common sensor aspect ratios (4:3 to 16:9).
         return AstrometryUtils.angularDistance(projRa, projDec, objRa, objDec) < fov * 0.75
@@ -173,7 +177,11 @@ data class EngineStats(
             mountGotoReady = obj.optBoolean("mount_goto_ready", false),
             mountCanGotoZero = obj.optBoolean("mount_can_goto_zero", false),
             mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false),
-            mountCanSetZero = obj.optBoolean("mount_can_set_zero", false)
+            mountCanSetZero = obj.optBoolean("mount_can_set_zero", false),
+            syncFailureSeq = obj.optInt("sync_failure_seq", 0),
+            syncFailureReason = SyncFailureReason.entries.find {
+                it.name == obj.optString("sync_failure_reason")
+            }
         )
     }
 }

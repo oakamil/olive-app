@@ -1803,6 +1803,8 @@ open class MainViewModel(
     )
 
     private var lastCalibratedFocus: Float? = null
+    private var lastSeenSyncFailureSeq = 0
+    var activeSyncFailure by mutableStateOf<SyncFailureReason?>(null)
     private var statsJob: Job? = null
     private var frameJob: Job? = null
 
@@ -1851,6 +1853,10 @@ open class MainViewModel(
             if (isAutoEngineSession) {
                 starSensitivity = 100f * (5.0f - currentSigmaVal) / 3.0f
             }
+        }
+        if (snapshot.stats.syncFailureSeq > lastSeenSyncFailureSeq) {
+            lastSeenSyncFailureSeq = snapshot.stats.syncFailureSeq
+            activeSyncFailure = snapshot.stats.syncFailureReason
         }
     }
 
@@ -1990,6 +1996,8 @@ open class MainViewModel(
         isCameraStuck = false
         lastFrameTimestamp = 0L
         lastCalibratedFocus = null
+        lastSeenSyncFailureSeq = 0
+        activeSyncFailure = null
         resetMountSessionState()
     }
 
@@ -2002,6 +2010,8 @@ open class MainViewModel(
         isCameraStuck = false
         lastFrameReceivedRealtime = getElapsedRealtimeMs()
         lastCalibratedFocus = null
+        lastSeenSyncFailureSeq = 0
+        activeSyncFailure = null
         currentLat = lat
         currentLon = lon
         currentZoom = initialZoom
@@ -2018,16 +2028,16 @@ open class MainViewModel(
         val isDemo = cameraId == "demo"
         val isAutoSettings =
             if (isDemo) false else settingsManager.cameraSettingsMode == "Auto"
-        val initialZoom = if (isDemo) 1.0f else {
-            if (isAutoSettings) {
-                settingsManager.autoZoomRatio.coerceIn(1.0f, 2.0f)
-            } else {
-                settingsManager.manualZoomRatio.coerceAtLeast(1.0f)
-            }
+        val forcedSensorMode = if (isAutoSettings) "Processed" else settingsManager.sensorMode
+        val initialZoom = if (isDemo || forcedSensorMode != "Processed") {
+            1.0f
+        } else if (isAutoSettings) {
+            settingsManager.autoZoomRatio.coerceIn(1.0f, 2.0f)
+        } else {
+            settingsManager.manualZoomRatio.coerceAtLeast(1.0f)
         }
         val downsampling = if (isDemo) 0 else settingsManager.downsampling
         val motionSensorMode = if (isDemo) 0 else settingsManager.motionSensorMode
-        val forcedSensorMode = if (isAutoSettings) "Processed" else settingsManager.sensorMode
         val forcedDownsampling = if (isAutoSettings) {
             if (capabilities.isApple) 1 else 2 // 1 = None (iOS camera outputs 2016x1512 directly), 2 = 2x2 (Android 12MP -> 2000x1500)
         } else {
@@ -2102,10 +2112,12 @@ open class MainViewModel(
                     uvcStacking = 1
                     engine.setEngineSigma(currentSigma)
                 } else if (isAutoSettings) {
-                    val savedFocus = settingsManager.manualFocus
-                    val focusToApply =
-                        if (savedFocus in capabilities.focusRange) savedFocus else capabilities.defaultFocus
-                    setFocus(focusToApply)
+                    if (!capabilities.isApple) {
+                        val savedFocus = settingsManager.manualFocus
+                        val focusToApply =
+                            if (savedFocus in capabilities.focusRange) savedFocus else capabilities.defaultFocus
+                        setFocus(focusToApply)
+                    }
                     starSensitivity = 50f
                     uvcStacking = 1
                     engine.setEngineSigma(currentSigma)

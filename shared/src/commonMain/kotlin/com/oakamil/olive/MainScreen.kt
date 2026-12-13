@@ -612,6 +612,22 @@ fun MainScreen(
                 onRefreshLocation = onRefreshLocation
             )
         }
+
+        val syncFailure = viewModel.activeSyncFailure
+        if (syncFailure != null && viewModel.isEngineRunning) {
+            val failureMsgRes = when (syncFailure) {
+                SyncFailureReason.OUT_OF_BOUNDS -> Res.string.msg_align_failed_out_of_bounds
+                SyncFailureReason.SOLVE_FAILED -> Res.string.msg_align_failed_no_solve
+            }
+            OliveAlertDialog(
+                title = stringResource(Res.string.title_alignment_failed),
+                text = stringResource(failureMsgRes),
+                confirmButtonText = stringResource(Res.string.btn_done),
+                onConfirm = { viewModel.activeSyncFailure = null },
+                dismissButtonText = null,
+                onDismiss = { viewModel.activeSyncFailure = null }
+            )
+        }
     }
 }
 
