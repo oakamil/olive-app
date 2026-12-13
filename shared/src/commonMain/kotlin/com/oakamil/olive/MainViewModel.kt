@@ -2472,6 +2472,8 @@ open class MainViewModel(
     fun setGoToTarget(ra: Double, dec: Double, epoch: Double = 2000.0) {
         if (canTriggerGoToNow) {
             engine.setGoToTarget(ra, dec, epoch)
+            skyMapCenterTarget = null
+            skyMapCameraLocked = true
             Log.i("MainViewModel", "GoTo Target set: RA=$ra, Dec=$dec, Epoch=$epoch")
         } else {
             Log.w(
