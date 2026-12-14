@@ -28,7 +28,6 @@ enum class MountUiState(val rawValue: String) {
     SLEWING("Slewing"),
     CENTERING("Centering"),
     TRACKING("Tracking"),
-    TRACKING_NO_SOLVE("TrackingNoSolve"),
     RECONNECTING("Reconnecting");
 
     val isEnabled: Boolean
@@ -41,7 +40,7 @@ enum class MountUiState(val rawValue: String) {
         get() = this == CONNECTING || this == RECONNECTING
 
     val isWarning: Boolean
-        get() = this == RECONNECTING || this == TRACKING_NO_SOLVE || this == NEEDS_CALIBRATION
+        get() = this == RECONNECTING || this == NEEDS_CALIBRATION
 
     val isAvailableForManualSlew: Boolean
         get() = this != DISABLED &&

@@ -47,7 +47,7 @@ class MountControlTest {
     }
 
     @Test
-    fun mountUiStateParsesAllTwelveEngineVariantsAndFlags() {
+    fun mountUiStateParsesAllElevenEngineVariantsAndFlags() {
         val expected = listOf(
             "Disabled" to MountUiState.DISABLED,
             "Connecting" to MountUiState.CONNECTING,
@@ -59,7 +59,6 @@ class MountControlTest {
             "Slewing" to MountUiState.SLEWING,
             "Centering" to MountUiState.CENTERING,
             "Tracking" to MountUiState.TRACKING,
-            "TrackingNoSolve" to MountUiState.TRACKING_NO_SOLVE,
             "Reconnecting" to MountUiState.RECONNECTING
         )
         assertEquals(MountUiState.entries.size, expected.size)
@@ -74,7 +73,6 @@ class MountControlTest {
         val slewing = setOf(MountUiState.SLEWING, MountUiState.CENTERING, MountUiState.CALIBRATING)
         val warnings = setOf(
             MountUiState.RECONNECTING,
-            MountUiState.TRACKING_NO_SOLVE,
             MountUiState.NEEDS_CALIBRATION
         )
         val manualSlewBlocked = setOf(
@@ -223,8 +221,7 @@ class MountControlTest {
             MountUiState.NEEDS_CALIBRATION,
             MountUiState.AT_ZERO,
             MountUiState.PARKED,
-            MountUiState.TRACKING,
-            MountUiState.TRACKING_NO_SOLVE
+            MountUiState.TRACKING
         )
         for (state in MountUiState.entries) {
             val st = allCaps.copy(mountState = state)

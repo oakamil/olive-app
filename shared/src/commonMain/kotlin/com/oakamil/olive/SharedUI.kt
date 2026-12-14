@@ -1632,7 +1632,6 @@ fun mountStateLabel(state: MountUiState): String = when (state) {
     MountUiState.SLEWING -> stringResource(Res.string.mount_state_slewing)
     MountUiState.CENTERING -> stringResource(Res.string.mount_state_centering)
     MountUiState.TRACKING -> stringResource(Res.string.mount_state_tracking)
-    MountUiState.TRACKING_NO_SOLVE -> stringResource(Res.string.mount_state_tracking_no_solve)
     MountUiState.RECONNECTING -> stringResource(Res.string.mount_state_reconnecting)
 }
 

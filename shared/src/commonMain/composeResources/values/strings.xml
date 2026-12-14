@@ -569,7 +569,6 @@
     <string name="mount_state_slewing">Slewing…</string>
     <string name="mount_state_centering">Centering…</string>
     <string name="mount_state_tracking">Tracking</string>
-    <string name="mount_state_tracking_no_solve">Tracking (Open-Loop)</string>
     <string name="mount_state_reconnecting">Reconnecting…</string>
     <string name="cd_mount_manual_slew">Manual Slew Controls</string>
     <string name="cd_slew_up">Slew Up</string>
