@@ -261,6 +261,7 @@ private val DayVisionColorScheme = darkColorScheme(
 )
 
 enum class OliveTextSize(val key: String, val scale: Float) {
+    EXTRA_SMALL("extra_small", 0.75f),
     SMALL("small", 0.85f),
     NORMAL("normal", 1.0f),
     LARGE("large", 1.15f),

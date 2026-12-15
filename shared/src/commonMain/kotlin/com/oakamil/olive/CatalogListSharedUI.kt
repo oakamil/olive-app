@@ -62,13 +62,14 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
@@ -1119,34 +1120,40 @@ fun CatalogObjectListRow(
     isMountActive: Boolean = false
 ) {
     val extColors = LocalOliveExtendedColors.current
-    ListItem(
-        modifier = modifier.clickable(enabled = !isEditMode, onClick = onClick),
-        colors = if (isBelowHorizon) {
-            ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        } else {
-            ListItemDefaults.colors()
-        },
-        leadingContent = if (isEditMode && showDragHandle) {
-            {
-                Icon(
-                    imageVector = Default.DragHandle,
-                    contentDescription = stringResource(Res.string.cd_reorder),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = dragHandleModifier
-                        .padding(vertical = 8.dp, horizontal = 4.dp)
-                        .size(24.dp)
-                )
-            }
-        } else {
-            null
-        },
-        headlineContent = {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                if (isBelowHorizon) MaterialTheme.colorScheme.surfaceVariant
+                else MaterialTheme.colorScheme.surface
+            )
+            .clickable(enabled = !isEditMode, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isEditMode && showDragHandle) {
+            Icon(
+                imageVector = Default.DragHandle,
+                contentDescription = stringResource(Res.string.cd_reorder),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = dragHandleModifier
+                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                    .size(24.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = obj.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -1160,8 +1167,6 @@ fun CatalogObjectListRow(
                     )
                 }
             }
-        },
-        supportingContent = {
             val localizedType = getLocalizedObjectType(obj.objectType)
             val magText = when {
                 obj.magnitude != null -> stringResource(
@@ -1175,7 +1180,10 @@ fun CatalogObjectListRow(
                     stringResource(Res.string.value_not_available)
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CompositionLocalProvider(
+                LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                LocalTextStyle provides MaterialTheme.typography.bodyMedium
+            ) {
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1214,110 +1222,109 @@ fun CatalogObjectListRow(
                         )
                     }
                 }
-                if (!extraSubtext.isNullOrBlank()) {
-                    Text(
-                        text = extraSubtext,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extColors.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            }
+            if (!extraSubtext.isNullOrBlank()) {
+                Text(
+                    text = extraSubtext,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extColors.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        if (isEditMode) {
+            if (onRemoveClick != null) {
+                IconButton(onClick = onRemoveClick) {
+                    Icon(
+                        imageVector = Outlined.Delete,
+                        contentDescription = stringResource(Res.string.cd_delete),
+                        tint = extColors.ctaStop
                     )
                 }
             }
-        },
-        trailingContent = {
-            if (isEditMode) {
-                if (onRemoveClick != null) {
-                    IconButton(onClick = onRemoveClick) {
-                        Icon(
-                            imageVector = Outlined.Delete,
-                            contentDescription = stringResource(Res.string.cd_delete),
-                            tint = extColors.ctaStop
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isBelowHorizon) {
+                    Text(
+                        stringResource(Res.string.status_below_horizon),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp, start = 4.dp)
+                    )
+                } else {
+                    val hasSolve =
+                        isEngineRunning && telescopeAltAz != null &&
+                                currentRa != null && currentDec != null &&
+                                lat != null && lon != null
+                    if (hasSolve) {
+                        val objAltAz = AstrometryUtils.calculateAltAz(
+                            obj.ra,
+                            obj.dec,
+                            lat,
+                            lon,
+                            currentTimeMs
                         )
-                    }
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isBelowHorizon) {
-                        Text(
-                            stringResource(Res.string.status_below_horizon),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 8.dp, start = 4.dp)
+                        val distance = AstrometryUtils.angularDistance(
+                            currentRa,
+                            currentDec,
+                            obj.ra,
+                            obj.dec
                         )
-                    } else {
-                        val hasSolve =
-                            isEngineRunning && telescopeAltAz != null &&
-                                    currentRa != null && currentDec != null &&
-                                    lat != null && lon != null
-                        if (hasSolve) {
-                            val objAltAz = AstrometryUtils.calculateAltAz(
-                                obj.ra,
-                                obj.dec,
-                                lat,
-                                lon,
-                                currentTimeMs
+                        val bearing = targetBearingAltAz(
+                            telescopeAltAz.az,
+                            telescopeAltAz.alt,
+                            objAltAz.az,
+                            objAltAz.alt
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(
+                                start = 4.dp,
+                                top = 4.dp,
+                                end = 12.dp,
+                                bottom = 4.dp
                             )
-                            val distance = AstrometryUtils.angularDistance(
-                                currentRa,
-                                currentDec,
-                                obj.ra,
-                                obj.dec
+                        ) {
+                            Icon(
+                                imageVector = Default.ArrowUpward,
+                                contentDescription = stringResource(Res.string.cd_direction),
+                                modifier = Modifier
+                                    .rotate(bearing.toFloat())
+                                    .size(24.dp)
                             )
-                            val bearing = targetBearingAltAz(
-                                telescopeAltAz.az,
-                                telescopeAltAz.alt,
-                                objAltAz.az,
-                                objAltAz.alt
+                            Text(
+                                text = stringResource(
+                                    Res.string.format_degree,
+                                    String.format("%.1f", distance)
+                                ),
+                                style = MaterialTheme.typography.labelSmall
                             )
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(
-                                    start = 4.dp,
-                                    top = 4.dp,
-                                    end = 12.dp,
-                                    bottom = 4.dp
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Default.ArrowUpward,
-                                    contentDescription = stringResource(Res.string.cd_direction),
-                                    modifier = Modifier
-                                        .rotate(bearing.toFloat())
-                                        .size(24.dp)
-                                )
-                                Text(
-                                    text = stringResource(
-                                        Res.string.format_degree,
-                                        String.format("%.1f", distance)
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
                         }
                     }
+                }
 
+                IconBarItem(
+                    icon = Default.ZoomInMap,
+                    label = stringResource(Res.string.crop_center),
+                    onClick = onCenter
+                )
+
+                if (!isBelowHorizon && isEngineRunning) {
                     IconBarItem(
-                        icon = Default.ZoomInMap,
-                        label = stringResource(Res.string.crop_center),
-                        onClick = onCenter
+                        icon = Default.GpsFixed,
+                        label = stringResource(
+                            if (isMountActive) Res.string.btn_goto else Res.string.btn_push_to
+                        ),
+                        enabled = canGoTo,
+                        singleLine = true,
+                        onClick = onGoTo
                     )
-
-                    if (!isBelowHorizon && isEngineRunning) {
-                        IconBarItem(
-                            icon = Default.GpsFixed,
-                            label = stringResource(
-                                if (isMountActive) Res.string.btn_goto else Res.string.btn_push_to
-                            ),
-                            enabled = canGoTo,
-                            singleLine = true,
-                            onClick = onGoTo
-                        )
-                    }
                 }
             }
         }
-    )
+    }
 }
 
 // =========================================================================

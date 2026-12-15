@@ -37,7 +37,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -535,16 +534,24 @@ internal fun AddObjectsToListDialog(
                             Unit
                         }
 
-                        ListItem(
-                            modifier = Modifier.clickable(onClick = toggleMembership),
-                            headlineContent = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = toggleMembership)
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = obj.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            },
-                            supportingContent = {
                                 val localizedType = getLocalizedObjectType(obj.objectType)
                                 val details = buildList {
                                     add(localizedType)
@@ -572,37 +579,38 @@ internal fun AddObjectsToListDialog(
                                     )
                                     Text(
                                         text = details,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            },
-                            trailingContent = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { previewObj = obj }) {
-                                        Icon(
-                                            imageVector = Default.Info,
-                                            contentDescription = stringResource(Res.string.cd_info),
-                                            tint = extColors.secondaryText
-                                        )
-                                    }
-                                    IconButton(onClick = toggleMembership) {
-                                        Icon(
-                                            imageVector = if (isAdded) Default.Check else Default.Add,
-                                            contentDescription = stringResource(
-                                                if (isAdded) Res.string.cd_selected
-                                                else Res.string.btn_add_objects
-                                            ),
-                                            tint = if (isAdded) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                    }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { previewObj = obj }) {
+                                    Icon(
+                                        imageVector = Default.Info,
+                                        contentDescription = stringResource(Res.string.cd_info),
+                                        tint = extColors.secondaryText
+                                    )
+                                }
+                                IconButton(onClick = toggleMembership) {
+                                    Icon(
+                                        imageVector = if (isAdded) Default.Check else Default.Add,
+                                        contentDescription = stringResource(
+                                            if (isAdded) Res.string.cd_selected
+                                            else Res.string.btn_add_objects
+                                        ),
+                                        tint = if (isAdded) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
                                 }
                             }
-                        )
+                        }
                         HorizontalDivider()
                     }
 

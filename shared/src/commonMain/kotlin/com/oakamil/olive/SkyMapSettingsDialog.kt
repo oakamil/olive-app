@@ -575,18 +575,19 @@ fun SkyMapSettingsDialog(
                 }
             }
 
-            // Sliders (Text Size, Screen Brightness, Low Power Timeout, Zoom, Star Sensitivity, Exposure / Stacking)
+            // Sliders (Display Size, Screen Brightness, Low Power Timeout, Zoom, Star Sensitivity, Exposure / Stacking)
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 4.dp),
                 color = LocalOliveExtendedColors.current.dialogDivider
             )
 
-            // Text Size
+            // Display Size
             val textSizeOptions = OliveTextSize.entries
             var textSizeSliderIndex by remember(viewModel.textSize) {
                 mutableIntStateOf(textSizeOptions.indexOf(viewModel.textSize).coerceAtLeast(0))
             }
             val textSizeLabelRes = when (textSizeOptions[textSizeSliderIndex]) {
+                OliveTextSize.EXTRA_SMALL -> Res.string.value_text_size_extra_small
                 OliveTextSize.SMALL -> Res.string.value_text_size_small
                 OliveTextSize.NORMAL -> Res.string.value_text_size_normal
                 OliveTextSize.LARGE -> Res.string.value_text_size_large

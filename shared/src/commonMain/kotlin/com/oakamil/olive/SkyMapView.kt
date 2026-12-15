@@ -969,7 +969,8 @@ fun SkyMapView(
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { tapOffset ->
-                        val tapDsoScale = SkyMapTuning.dsoScaleForFov(viewModel.skyMapFov)
+                        val tapDsoScale =
+                            SkyMapTuning.dsoScaleForFov(viewModel.skyMapFov) * viewModel.textSize.scale
                         val tapped = findTappedSkyObject(
                             items = placedCatalogItems,
                             stars = drawnStars,
@@ -1247,8 +1248,7 @@ fun SkyMapView(
             val camCenterRa = stats.centerRa ?: camRa
             val camCenterDec = stats.centerDec ?: camDec
 
-            val dsoScale = SkyMapTuning.dsoScaleForFov(fov)
-            val baseFontSize = SkyMapTuning.BASE_DSO_LABEL_FONT_SIZE_SP * textScale
+            val dsoScale = SkyMapTuning.dsoScaleForFov(fov) * textScale
             val iconSize = (SkyMapTuning.BASE_DSO_ICON_SIZE_DP * dsoScale).toPx()
 
             var boxPath: Path? = null
@@ -1419,7 +1419,8 @@ fun SkyMapView(
                 }
 
                 // Pass 1: Catalog Objects with labels (DSOs, Planets, Comets, Asteroids + Eligible Stars)
-                val minSolarDiscRadiusPx = SkyMapTuning.MIN_SOLAR_DISC_RADIUS_DP.toPx()
+                val minSolarDiscRadiusPx =
+                    (SkyMapTuning.MIN_SOLAR_DISC_RADIUS_DP * textScale).toPx()
                 for (i in 0 until visibleNonStarCandidates.size) {
                     val obj = visibleNonStarCandidates[i]
                     val pt = projectCandidate(
@@ -1486,7 +1487,7 @@ fun SkyMapView(
                     targetDec = targetDec,
                     maxLabels = if (fov < 80.0) SkyMapTuning.MAX_DSO_LABELS else 0,
                     uiScale = dsoScale,
-                    fontSizeSp = baseFontSize,
+                    fontSizeSp = SkyMapTuning.BASE_DSO_LABEL_FONT_SIZE_SP,
                     placedReticles = placedReticleRects,
                     placedLabels = placedLabelRects,
                     extendedColors = extColors
@@ -1812,56 +1813,65 @@ fun SkyMapView(
             if (viewModel.isEngineRunning && targetRa != null && targetDec != null) {
                 val tPt = projection.toScreenRaDecOffset(targetRa, targetDec, currentFrame)
                 if (tPt.isSpecified) {
-                    val s = 14f
+                    var targetDiscRadiusPx = 0f
+                    for (i in 0 until placedCatalogItems.size) {
+                        val item = placedCatalogItems[i]
+                        if (item.isTarget) {
+                            targetDiscRadiusPx = item.discRadiusPx
+                            break
+                        }
+                    }
+                    val s = maxOf(iconSize * 0.65f, targetDiscRadiusPx + 4.dp.toPx())
+                    val arm = (s * 0.5f).coerceAtMost(iconSize * 0.65f)
                     val stroke = 2.dp.toPx()
                     val markerColor = extColors.targetMarker
                     // Corner brackets
                     drawLine(
                         markerColor,
                         Offset(tPt.x - s, tPt.y - s),
-                        Offset(tPt.x - s + 8f, tPt.y - s),
+                        Offset(tPt.x - s + arm, tPt.y - s),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x - s, tPt.y - s),
-                        Offset(tPt.x - s, tPt.y - s + 8f),
+                        Offset(tPt.x - s, tPt.y - s + arm),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x + s, tPt.y - s),
-                        Offset(tPt.x + s - 8f, tPt.y - s),
+                        Offset(tPt.x + s - arm, tPt.y - s),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x + s, tPt.y - s),
-                        Offset(tPt.x + s, tPt.y - s + 8f),
+                        Offset(tPt.x + s, tPt.y - s + arm),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x - s, tPt.y + s),
-                        Offset(tPt.x - s + 8f, tPt.y + s),
+                        Offset(tPt.x - s + arm, tPt.y + s),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x - s, tPt.y + s),
-                        Offset(tPt.x - s, tPt.y + s - 8f),
+                        Offset(tPt.x - s, tPt.y + s - arm),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x + s, tPt.y + s),
-                        Offset(tPt.x + s - 8f, tPt.y + s),
+                        Offset(tPt.x + s - arm, tPt.y + s),
                         strokeWidth = stroke
                     )
                     drawLine(
                         markerColor,
                         Offset(tPt.x + s, tPt.y + s),
-                        Offset(tPt.x + s, tPt.y + s - 8f),
+                        Offset(tPt.x + s, tPt.y + s - arm),
                         strokeWidth = stroke
                     )
 
@@ -1900,7 +1910,8 @@ fun SkyMapView(
                     projection.toScreenRaDecOffset(selObj.ra, selObj.dec, currentFrame)
                 }
                 if (sPt.isSpecified) {
-                    val ringRadius = maxOf(22f, (selItem?.discRadiusPx ?: 0f) + 4.dp.toPx())
+                    val ringRadius =
+                        maxOf(iconSize * 0.75f, (selItem?.discRadiusPx ?: 0f) + 4.dp.toPx())
                     drawCircle(
                         color = extColors.selectedRing,
                         radius = ringRadius,
