@@ -651,6 +651,35 @@ fun MainScreen(
                 onDismiss = { viewModel.activeSyncFailure = null }
             )
         }
+
+        val goToStopped = viewModel.activeGoToStoppedAlert
+        if (goToStopped != null && viewModel.isEngineRunning) {
+            val targetLabel = goToStopped.targetName ?: stringResource(
+                Res.string.format_ra_dec,
+                AstrometryUtils.formatRa(goToStopped.targetRa),
+                AstrometryUtils.formatDec(goToStopped.targetDec)
+            )
+            val dismissAlert = {
+                acknowledgedMountNotice = goToStopped.reason
+                viewModel.activeGoToStoppedAlert = null
+            }
+            val canRetryGoTo = viewModel.canTriggerGoToNow
+            OliveAlertDialog(
+                title = stringResource(Res.string.title_goto_stopped),
+                text = "$targetLabel\n\n${goToStopped.reason}",
+                confirmButtonText = stringResource(
+                    if (canRetryGoTo) Res.string.btn_goto else Res.string.btn_dismiss
+                ),
+                onConfirm = {
+                    dismissAlert()
+                    if (canRetryGoTo) {
+                        viewModel.setGoToTarget(goToStopped.targetRa, goToStopped.targetDec)
+                    }
+                },
+                dismissButtonText = if (canRetryGoTo) stringResource(Res.string.btn_dismiss) else null,
+                onDismiss = dismissAlert
+            )
+        }
     }
 }
 

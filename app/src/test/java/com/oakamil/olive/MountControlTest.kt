@@ -385,4 +385,61 @@ class MountControlTest {
         assertEquals(0 to 1, resolveManualSlewDirection(48f, -40f, dz, 0 to 1))
         assertEquals(1 to 0, resolveManualSlewDirection(60f, -35f, dz, 0 to 1))
     }
+
+    @Test
+    fun detectGoToStoppedAlertFiresOnceOnErrorDrop() {
+        val active = EngineStats(
+            mountState = MountUiState.AUTO_CENTERING,
+            targetRa = 120.5,
+            targetDec = -10.25
+        )
+        val stopped = EngineStats(
+            mountState = MountUiState.TRACKING,
+            mountNotice = "Auto-centering stopped: mount moved > 2° off target"
+        )
+        assertEquals(
+            GoToStoppedAlert(
+                reason = "Auto-centering stopped: mount moved > 2° off target",
+                targetRa = 120.5,
+                targetDec = -10.25,
+                targetName = "Saturn"
+            ),
+            detectGoToStoppedAlert(active, stopped, "Saturn")
+        )
+        assertNull(detectGoToStoppedAlert(stopped, stopped, null))
+    }
+
+    @Test
+    fun detectGoToStoppedAlertIgnoresVoluntaryReconnectAndDisabledStops() {
+        val active = EngineStats(
+            mountState = MountUiState.SLEWING,
+            targetRa = 83.82,
+            targetDec = -5.39
+        )
+        assertNull(detectGoToStoppedAlert(active, EngineStats(mountState = MountUiState.TRACKING)))
+        assertNull(
+            detectGoToStoppedAlert(
+                active,
+                EngineStats(mountState = MountUiState.RECONNECTING, mountNotice = "Reconnecting...")
+            )
+        )
+        assertNull(
+            detectGoToStoppedAlert(
+                active,
+                EngineStats(mountState = MountUiState.DISABLED, mountNotice = "Disconnected")
+            )
+        )
+        assertNull(
+            detectGoToStoppedAlert(
+                active.copy(mountNotice = "Mount rejected sync"),
+                EngineStats(mountState = MountUiState.TRACKING, mountNotice = "Mount rejected sync")
+            )
+        )
+        assertNull(
+            detectGoToStoppedAlert(
+                active.copy(mountState = MountUiState.DISABLED),
+                EngineStats(mountState = MountUiState.TRACKING, mountNotice = "Notice")
+            )
+        )
+    }
 }

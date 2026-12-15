@@ -149,3 +149,26 @@ fun resolveManualSlewDirection(
         if (dy <= 0f) 0 to 1 else 0 to -1
     }
 }
+
+data class GoToStoppedAlert(
+    val reason: String,
+    val targetRa: Double,
+    val targetDec: Double,
+    val targetName: String? = null
+)
+
+fun detectGoToStoppedAlert(
+    prev: EngineStats,
+    next: EngineStats,
+    targetName: String? = null
+): GoToStoppedAlert? {
+    val prevRa = prev.targetRa ?: return null
+    val prevDec = prev.targetDec ?: return null
+    if (!prev.mountState.isEnabled || !next.mountState.isEnabled || next.mountState.isConnecting) {
+        return null
+    }
+    if (next.targetRa != null || next.targetDec != null) return null
+    val reason = next.mountNotice ?: return null
+    if (reason == prev.mountNotice) return null
+    return GoToStoppedAlert(reason, prevRa, prevDec, targetName)
+}

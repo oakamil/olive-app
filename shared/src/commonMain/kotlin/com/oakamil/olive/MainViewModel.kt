@@ -1794,6 +1794,8 @@ open class MainViewModel(
     private var lastCalibratedFocus: Float? = null
     private var lastSeenSyncFailureSeq = 0
     var activeSyncFailure by mutableStateOf<SyncFailureReason?>(null)
+    var activeGoToStoppedAlert by mutableStateOf<GoToStoppedAlert?>(null)
+    internal var activeTargetName: String? = null
     private var statsJob: Job? = null
     private var frameJob: Job? = null
 
@@ -1828,7 +1830,18 @@ open class MainViewModel(
     }
 
     private fun applyStatsSnapshot(snapshot: StatsSnapshot) {
+        val prevStats = engineStats
         engineStats = snapshot.stats
+        if (snapshot.stats.targetRa != null || !snapshot.stats.mountState.isEnabled) {
+            activeGoToStoppedAlert = null
+        } else {
+            detectGoToStoppedAlert(prevStats, snapshot.stats, activeTargetName)?.let {
+                activeGoToStoppedAlert = it
+            }
+        }
+        if (prevStats.targetRa != snapshot.stats.targetRa || prevStats.targetDec != snapshot.stats.targetDec) {
+            activeTargetName = null
+        }
         snapshot.stats.focus?.let { calibratedFocus ->
             if (calibratedFocus != lastCalibratedFocus) {
                 lastCalibratedFocus = calibratedFocus
@@ -1971,6 +1984,8 @@ open class MainViewModel(
     private fun resetMountSessionState() {
         engineSessionGeneration++
         activeMountEndpoint = null
+        activeGoToStoppedAlert = null
+        activeTargetName = null
     }
 
     private fun resetEngineUiState() {

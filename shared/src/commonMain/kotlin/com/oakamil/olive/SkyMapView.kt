@@ -476,6 +476,9 @@ fun SkyMapView(
                     }
                 }
             }
+            if (viewModel.engineStats.targetRa == targetRa && viewModel.engineStats.targetDec == targetDec) {
+                viewModel.activeTargetName = targetObject?.skyMapLabel
+            }
         } else {
             targetObject = null
             showTargetPopup = false
