@@ -109,6 +109,14 @@ fun MainScreen(
     var showCameraAlign by remember { mutableStateOf(false) }
     var showMountControl by remember { mutableStateOf(false) }
     var showMountDisclaimer by remember { mutableStateOf(false) }
+    var acknowledgedMountNotice by remember { mutableStateOf<String?>(null) }
+    val currentMountNotice = viewModel.engineStats.mountNotice
+
+    LaunchedEffect(showMountControl, currentMountNotice) {
+        if (currentMountNotice == null || showMountControl) {
+            acknowledgedMountNotice = currentMountNotice
+        }
+    }
 
     LaunchedEffect(viewModel.isEngineRunning, isStopping, viewModel.mountControlEnabled) {
         if (!viewModel.isEngineRunning || isStopping) {
@@ -263,8 +271,12 @@ fun MainScreen(
                     isStarting = isStarting,
                     isStopping = isStopping
                 )
+                val hasUnseenMountNotice = currentMountNotice != null &&
+                        currentMountNotice != acknowledgedMountNotice &&
+                        !mountState.isSlewActive &&
+                        !mountState.isConnecting
                 val mountAccentColor = when {
-                    mountState.isWarning -> extColors.ctaStop
+                    mountState.isWarning || hasUnseenMountNotice -> extColors.ctaStop
                     mountState.isEnabled -> MaterialTheme.colorScheme.primary
                     else -> null
                 }
@@ -528,7 +540,6 @@ fun MainScreen(
                 MountControlDialog(
                     viewModel = viewModel,
                     onDismiss = {
-                        @Suppress("AssignedValueIsNeverRead")
                         showMountControl = false
                     }
                 )

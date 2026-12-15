@@ -899,8 +899,7 @@ pub extern "C" fn olive_ios_clear_goto_target() {
         state.requested_target_ra = None;
         state.requested_target_dec = None;
         state.requested_target_epoch = None;
-        state.target_ra = None;
-        state.target_dec = None;
+        state.set_target(None);
         state.requested_target_clear = true;
         // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
         // seq strictly follows any GoTo that t2 dispatched before this clear.
@@ -957,13 +956,12 @@ pub extern "C" fn olive_ios_sync_telescope_to_target(ra: f64, dec: f64) {
     }
 }
 
-/// Connects or updates the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`, `port > 0`).
+/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`, `port > 0`).
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_configure_mount(
     protocol: *const c_char,
     host: *const c_char,
     port: u16,
-    keep_target_centered: bool,
 ) {
     if protocol.is_null() || host.is_null() || port == 0 {
         warn!("Ignoring invalid iOS mount config (null protocol/host or port=0)");
@@ -990,13 +988,7 @@ pub extern "C" fn olive_ios_configure_mount(
         warn!("olive_ios_configure_mount called but MOUNT_HANDLE is not initialized");
         return;
     };
-    mount.configure(Some(MountConfig {
-        protocol: parsed_protocol,
-        host: host_str,
-        port,
-        keep_target_centered,
-        gem_meridian_flip: true,
-    }));
+    mount.configure(Some(MountConfig::new(parsed_protocol, host_str, port)));
 }
 
 fn with_mount_handle(f: impl FnOnce(&MountHandle)) {

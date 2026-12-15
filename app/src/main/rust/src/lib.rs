@@ -1405,8 +1405,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_clearGoToTarget(
         state.requested_target_ra = None;
         state.requested_target_dec = None;
         state.requested_target_epoch = None;
-        state.target_ra = None;
-        state.target_dec = None;
+        state.set_target(None);
         state.requested_target_clear = true;
         // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
         // seq strictly follows any GoTo that t2 dispatched before this clear.
@@ -1488,7 +1487,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
     }
 }
 
-/// Connects or updates the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`).
+/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`).
 /// Returns `1` when accepted by an active `MOUNT_HANDLE`, or `0` if rejected/stopped.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
@@ -1497,7 +1496,6 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
     protocol: JString,
     host: JString,
     port: jint,
-    keep_target_centered: jboolean,
 ) -> jboolean {
     let protocol_str = match jstring_to_string(&mut env, &protocol, "mount_protocol") {
         Ok(s) => s,
@@ -1535,13 +1533,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
         warn!("configureMount called but MOUNT_HANDLE is not initialized");
         return 0;
     };
-    mount.configure(Some(MountConfig {
-        protocol: parsed_protocol,
-        host: host_str,
-        port: port_u16,
-        keep_target_centered: keep_target_centered != 0,
-        gem_meridian_flip: true,
-    }));
+    mount.configure(Some(MountConfig::new(parsed_protocol, host_str, port_u16)));
     1
 }
 

@@ -281,10 +281,6 @@ SettingsManager(
         storage.putInt("mount_port_${mount.id}", valid)
     }
 
-    var mountKeepTargetCentered: Boolean
-        get() = storage.getBoolean("mount_keep_target_centered", true)
-        set(value) = storage.putBoolean("mount_keep_target_centered", value)
-
     var mountManualSpeed: Int
         get() = storage.getInt("mount_manual_speed", MOUNT_DEFAULT_MANUAL_SPEED)
             .takeIf { it in MOUNT_MANUAL_SPEED_RANGE } ?: MOUNT_DEFAULT_MANUAL_SPEED

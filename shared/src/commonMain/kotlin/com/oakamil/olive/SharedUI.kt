@@ -1630,8 +1630,8 @@ fun mountStateLabel(state: MountUiState): String = when (state) {
     MountUiState.AT_ZERO -> stringResource(Res.string.mount_state_at_zero)
     MountUiState.PARKED -> stringResource(Res.string.mount_state_parked)
     MountUiState.SLEWING -> stringResource(Res.string.mount_state_slewing)
-    MountUiState.CENTERING -> stringResource(Res.string.mount_state_centering)
     MountUiState.TRACKING -> stringResource(Res.string.mount_state_tracking)
+    MountUiState.AUTO_CENTERING -> stringResource(Res.string.mount_state_auto_centering)
     MountUiState.RECONNECTING -> stringResource(Res.string.mount_state_reconnecting)
 }
 

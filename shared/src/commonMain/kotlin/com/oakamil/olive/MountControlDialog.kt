@@ -47,7 +47,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -85,7 +84,6 @@ private const val MAX_PORT_DIGITS = 5
 private const val DIALOG_BUTTON_CORNER_DP = 8
 private const val SUBTLE_BORDER_WIDTH_DP = 1
 private const val SLEW_PAD_BUTTON_SIZE_DP = 44
-private const val DISABLED_ROW_TEXT_ALPHA = 0.5f
 private const val DISABLED_BUTTON_TEXT_ALPHA = 0.38f
 
 @Composable
@@ -293,9 +291,6 @@ fun MountControlDialog(
     var portValue by remember {
         mutableStateOf(textFieldValueAtEnd(settingsManager.getMountPort(selectedMount).toString()))
     }
-    var keepCenteredDraft by remember {
-        mutableStateOf(viewModel.activeMountKeepTargetCentered)
-    }
     var activeField by remember { mutableStateOf<MountInputField?>(null) }
     var localNetworkPermissionDenied by remember { mutableStateOf(false) }
     var showSetZeroConfirm by remember { mutableStateOf(false) }
@@ -326,11 +321,6 @@ fun MountControlDialog(
     LaunchedEffect(isMountActive) {
         if (isMountActive) {
             hideKeyboard()
-        }
-    }
-    LaunchedEffect(isMountActive, viewModel.activeMountKeepTargetCentered) {
-        if (isMountActive) {
-            keepCenteredDraft = viewModel.activeMountKeepTargetCentered
         }
     }
 
@@ -477,12 +467,6 @@ fun MountControlDialog(
                     )
                 }
 
-                KeepTargetCenteredRow(
-                    checked = keepCenteredDraft,
-                    enabled = true,
-                    onCheckedChange = { keepCenteredDraft = it }
-                )
-
                 val setupNotice = if (localNetworkPermissionDenied) {
                     stringResource(Res.string.msg_mount_local_network_permission_required)
                 } else {
@@ -567,12 +551,6 @@ fun MountControlDialog(
                     MountNoticeBanner(notice = notice)
                 }
 
-                KeepTargetCenteredRow(
-                    checked = viewModel.activeMountKeepTargetCentered,
-                    enabled = viewModel.canModifyMountNow,
-                    onCheckedChange = { viewModel.updateMountKeepTargetCentered(it) }
-                )
-
                 if (stats.mountCanGotoZero || stats.mountCanSearchZero || stats.mountCanSetZero) {
                     ZeroPositionSection(
                         showSearchZero = stats.mountCanSearchZero,
@@ -610,7 +588,6 @@ fun MountControlDialog(
                             val host = validHost ?: return@Button
                             val port = validPort ?: return@Button
                             val mount = selectedMount
-                            val keepCentered = keepCenteredDraft
                             hideKeyboard()
                             requestLocalNetworkPermission { granted ->
                                 if (granted) {
@@ -618,8 +595,7 @@ fun MountControlDialog(
                                     viewModel.connectMount(
                                         mount = mount,
                                         host = host,
-                                        port = port,
-                                        keepTargetCentered = keepCentered
+                                        port = port
                                     )
                                 } else {
                                     localNetworkPermissionDenied = true
@@ -638,7 +614,10 @@ fun MountControlDialog(
                 } else {
                     if (mountState.isSlewActive) {
                         Button(
-                            onClick = { viewModel.abortMountSlew() },
+                            onClick = {
+                                viewModel.clearGoToTarget()
+                                viewModel.abortMountSlew()
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = extColors.ctaStop,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -943,47 +922,6 @@ private fun ManualSlewDirectionButton(
             imageVector = icon,
             contentDescription = null,
             tint = if (isPressed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun KeepTargetCenteredRow(
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val extColors = LocalOliveExtendedColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp)
-        ) {
-            Text(
-                text = stringResource(Res.string.label_keep_target_centered),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ROW_TEXT_ALPHA)
-                }
-            )
-            Text(
-                text = stringResource(Res.string.label_keep_target_centered_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = extColors.secondaryText
-            )
-        }
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange
         )
     }
 }

@@ -91,8 +91,8 @@ interface EngineBridge {
     fun syncTelescope()
     fun syncTelescopeToTarget(ra: Double, dec: Double)
 
-    /** Connects to (or live-updates options on) a Wi-Fi mount using a canonical [SupportedMount.id] `protocol`. */
-    fun configureMount(protocol: String, host: String, port: Int, keepTargetCentered: Boolean)
+    /** Connects to a Wi-Fi mount using a canonical [SupportedMount.id] `protocol`. */
+    fun configureMount(protocol: String, host: String, port: Int)
     fun disconnectMount()
     fun abortMountSlew()
 

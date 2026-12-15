@@ -434,11 +434,10 @@ class IosEngineBridge : EngineBridge {
     override fun configureMount(
         protocol: String,
         host: String,
-        port: Int,
-        keepTargetCentered: Boolean
+        port: Int
     ) {
         if (port !in MOUNT_PORT_RANGE) return
-        olive_ios_configure_mount(protocol, host, port.toUShort(), keepTargetCentered)
+        olive_ios_configure_mount(protocol, host, port.toUShort())
     }
 
     override fun disconnectMount() {

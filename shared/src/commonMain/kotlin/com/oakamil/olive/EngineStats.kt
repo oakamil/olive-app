@@ -26,15 +26,15 @@ enum class MountUiState(val rawValue: String) {
     AT_ZERO("AtZero"),
     PARKED("Parked"),
     SLEWING("Slewing"),
-    CENTERING("Centering"),
     TRACKING("Tracking"),
+    AUTO_CENTERING("AutoCentering"),
     RECONNECTING("Reconnecting");
 
     val isEnabled: Boolean
         get() = this != DISABLED
 
     val isSlewActive: Boolean
-        get() = this == SLEWING || this == CENTERING || this == CALIBRATING
+        get() = this == SLEWING || this == CALIBRATING
 
     val isConnecting: Boolean
         get() = this == CONNECTING || this == RECONNECTING

@@ -531,8 +531,6 @@
     <string name="mount_skywatcher_wifi_desc">SynScan Wi-Fi Motor Controller (UDP 11880)</string>
     <string name="label_mount_host">Host / IP</string>
     <string name="label_mount_port">Port</string>
-    <string name="label_keep_target_centered">Keep Target Centered</string>
-    <string name="label_keep_target_centered_desc">Automatically re-center the GoTo target if it drifts while tracking.</string>
     <string name="label_zero_position">Zero Position</string>
     <string name="label_zero_position_desc_goto_only">Slew the mount back to its Zero Position.</string>
     <string name="label_zero_position_desc_search">Find mechanical Zero Position using mount sensors or return to zero.</string>
@@ -567,8 +565,8 @@
     <string name="mount_state_at_zero">At Zero Position</string>
     <string name="mount_state_parked">Parked</string>
     <string name="mount_state_slewing">Slewing…</string>
-    <string name="mount_state_centering">Centering…</string>
     <string name="mount_state_tracking">Tracking</string>
+    <string name="mount_state_auto_centering">Auto-Centering</string>
     <string name="mount_state_reconnecting">Reconnecting…</string>
     <string name="cd_mount_manual_slew">Manual Slew Controls</string>
     <string name="cd_slew_up">Slew Up</string>

@@ -228,9 +228,6 @@ open class MainViewModel(
     var activeMountType by mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
         private set
 
-    var activeMountKeepTargetCentered by mutableStateOf(settingsManager.mountKeepTargetCentered)
-        private set
-
     val effectiveMountState: MountUiState
         get() = if (!engineStats.mountState.isEnabled && activeMountEndpoint != null) {
             MountUiState.CONNECTING
@@ -246,14 +243,6 @@ open class MainViewModel(
             isEngineRunning = isEngineRunning,
             stats = engineStats,
             hasPendingConnect = activeMountEndpoint != null,
-            mountControlEnabled = mountControlEnabled
-        )
-
-    val canModifyMountNow: Boolean
-        get() = canModifyConnectedMount(
-            isEngineRunning = isEngineRunning,
-            stats = engineStats,
-            hasActiveEndpoint = activeMountEndpoint != null,
             mountControlEnabled = mountControlEnabled
         )
 
@@ -2500,8 +2489,7 @@ open class MainViewModel(
     fun connectMount(
         mount: SupportedMount,
         host: String,
-        port: Int,
-        keepTargetCentered: Boolean
+        port: Int
     ) {
         if (!mountControlEnabled || !isEngineRunning) return
         val validHost = validateMountHost(host) ?: return
@@ -2513,27 +2501,12 @@ open class MainViewModel(
         settingsManager.mountType = mount.id
         settingsManager.setMountHost(mount, validHost)
         settingsManager.setMountPort(mount, port)
-        settingsManager.mountKeepTargetCentered = keepTargetCentered
         activeMountType = mount
         activeMountEndpoint = targetEndpoint
-        activeMountKeepTargetCentered = keepTargetCentered
         val session = engineSessionGeneration
         viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
-            engine.configureMount(mount.id, validHost, port, keepTargetCentered)
-        }
-    }
-
-    fun updateMountKeepTargetCentered(enabled: Boolean) {
-        val endpoint = activeMountEndpoint ?: return
-        if (!canModifyMountNow) return
-        val mount = activeMountType
-        settingsManager.mountKeepTargetCentered = enabled
-        activeMountKeepTargetCentered = enabled
-        val session = engineSessionGeneration
-        viewModelScope.launch(mountCommandDispatcher) {
-            if (engineSessionGeneration != session) return@launch
-            engine.configureMount(mount.id, endpoint.first, endpoint.second, enabled)
+            engine.configureMount(mount.id, validHost, port)
         }
     }
 

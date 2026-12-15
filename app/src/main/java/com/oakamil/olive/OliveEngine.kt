@@ -288,8 +288,7 @@ object OliveEngine : EngineBridge {
     private external fun nativeConfigureMount(
         protocol: String,
         host: String,
-        port: Int,
-        keepTargetCentered: Boolean
+        port: Int
     ): Boolean
 
     private external fun nativeDisconnectMount()
@@ -297,11 +296,10 @@ object OliveEngine : EngineBridge {
     override fun configureMount(
         protocol: String,
         host: String,
-        port: Int,
-        keepTargetCentered: Boolean
+        port: Int
     ) {
         acquireMountWifiLock()
-        if (!nativeConfigureMount(protocol, host, port, keepTargetCentered)) {
+        if (!nativeConfigureMount(protocol, host, port)) {
             releaseMountWifiLock()
         }
     }

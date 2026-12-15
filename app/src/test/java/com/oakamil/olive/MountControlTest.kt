@@ -57,8 +57,8 @@ class MountControlTest {
             "AtZero" to MountUiState.AT_ZERO,
             "Parked" to MountUiState.PARKED,
             "Slewing" to MountUiState.SLEWING,
-            "Centering" to MountUiState.CENTERING,
             "Tracking" to MountUiState.TRACKING,
+            "AutoCentering" to MountUiState.AUTO_CENTERING,
             "Reconnecting" to MountUiState.RECONNECTING
         )
         assertEquals(MountUiState.entries.size, expected.size)
@@ -70,7 +70,7 @@ class MountControlTest {
         }
 
         val connecting = setOf(MountUiState.CONNECTING, MountUiState.RECONNECTING)
-        val slewing = setOf(MountUiState.SLEWING, MountUiState.CENTERING, MountUiState.CALIBRATING)
+        val slewing = setOf(MountUiState.SLEWING, MountUiState.CALIBRATING)
         val warnings = setOf(
             MountUiState.RECONNECTING,
             MountUiState.NEEDS_CALIBRATION
@@ -179,15 +179,12 @@ class MountControlTest {
         assertEquals("192.168.4.1", sm.getMountHost(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
         assertEquals(11880, sm.getMountPort(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
         assertEquals(MOUNT_DEFAULT_MANUAL_SPEED, sm.mountManualSpeed)
-        assertTrue(sm.mountKeepTargetCentered)
 
         sm.mountControlEnabled = true
-        sm.mountKeepTargetCentered = false
         sm.mountType = "celestron"
         sm.setMountHost(SupportedMount.CELESTRON_NEXSTAR_WIFI, "192.168.1.88")
         sm.setMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI, 2001)
         assertTrue(sm.mountControlEnabled)
-        assertFalse(sm.mountKeepTargetCentered)
         assertEquals("celestron", sm.mountType)
         assertEquals("192.168.1.88", sm.getMountHost(SupportedMount.CELESTRON_NEXSTAR_WIFI))
         assertEquals(2001, sm.getMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI))
@@ -221,7 +218,8 @@ class MountControlTest {
             MountUiState.NEEDS_CALIBRATION,
             MountUiState.AT_ZERO,
             MountUiState.PARKED,
-            MountUiState.TRACKING
+            MountUiState.TRACKING,
+            MountUiState.AUTO_CENTERING
         )
         for (state in MountUiState.entries) {
             val st = allCaps.copy(mountState = state)
