@@ -57,6 +57,17 @@ enum class MountUiState(val rawValue: String) {
     }
 }
 
+enum class MountNotice {
+    CONNECTION_ERROR,
+    MOVED_OFF_TARGET,
+    CENTERING_FAILED,
+    TARGET_ALTITUDE_LIMIT,
+    MERIDIAN_LIMIT,
+    TRACKING_STOPPED,
+    COMMAND_REJECTED,
+    CALIBRATION_FAILED
+}
+
 enum class SyncFailureReason { OUT_OF_BOUNDS, SOLVE_FAILED }
 
 /**
@@ -95,7 +106,8 @@ data class EngineStats(
     val focus: Float? = null,
     val mountState: MountUiState = MountUiState.DISABLED,
     val mountModel: String? = null,
-    val mountNotice: String? = null,
+    val mountNotice: MountNotice? = null,
+    val mountNoticeSeq: Int = 0,
     val mountGotoReady: Boolean = false,
     val mountCanGotoZero: Boolean = false,
     val mountCanSearchZero: Boolean = false,
@@ -172,7 +184,10 @@ data class EngineStats(
             focus = if (obj.isNull("focus")) null else obj.getDouble("focus").toFloat(),
             mountState = MountUiState.fromRaw(obj.optString("mount_state")),
             mountModel = obj.optString("mount_model").takeIf { it.isNotBlank() },
-            mountNotice = obj.optString("mount_notice").takeIf { it.isNotBlank() },
+            mountNotice = MountNotice.entries.find {
+                it.name == obj.optString("mount_notice")
+            },
+            mountNoticeSeq = obj.optInt("mount_notice_seq", 0),
             mountGotoReady = obj.optBoolean("mount_goto_ready", false),
             mountCanGotoZero = obj.optBoolean("mount_can_goto_zero", false),
             mountCanSearchZero = obj.optBoolean("mount_can_search_zero", false),

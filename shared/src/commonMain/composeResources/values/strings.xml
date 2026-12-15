@@ -570,6 +570,14 @@
     <string name="mount_state_tracking">Tracking</string>
     <string name="mount_state_auto_centering">Auto-Centering</string>
     <string name="mount_state_reconnecting">Reconnecting…</string>
+    <string name="mount_notice_connection_error">Unable to connect to mount</string>
+    <string name="mount_notice_moved_off_target">Mount moved off target</string>
+    <string name="mount_notice_centering_failed">Unable to reach or center target</string>
+    <string name="mount_notice_target_altitude_limit">Target is outside mount altitude limits</string>
+    <string name="mount_notice_meridian_limit">Meridian limit reached — Go To target to flip</string>
+    <string name="mount_notice_tracking_stopped">Mount tracking stopped</string>
+    <string name="mount_notice_command_rejected">Mount rejected command</string>
+    <string name="mount_notice_calibration_failed">Mount calibration failed — point at a clear sky region away from the horizon or zenith</string>
     <string name="cd_mount_manual_slew">Manual Slew Controls</string>
     <string name="hint_manual_slew_joystick">Press and hold anywhere for joystick control</string>
     <string name="cd_slew_stop">Stop Slew</string>

@@ -110,12 +110,15 @@ fun MainScreen(
     var showCameraAlign by remember { mutableStateOf(false) }
     var showMountControl by remember { mutableStateOf(false) }
     var showMountDisclaimer by remember { mutableStateOf(false) }
-    var acknowledgedMountNotice by remember { mutableStateOf<String?>(null) }
+    var acknowledgedMountNoticeSeq by remember { mutableStateOf(0) }
     val currentMountNotice = viewModel.engineStats.mountNotice
+    val currentMountNoticeSeq = viewModel.engineStats.mountNoticeSeq
 
-    LaunchedEffect(showMountControl, currentMountNotice) {
-        if (currentMountNotice == null || showMountControl) {
-            acknowledgedMountNotice = currentMountNotice
+    LaunchedEffect(showMountControl, currentMountNotice, currentMountNoticeSeq) {
+        if (currentMountNoticeSeq == 0) {
+            acknowledgedMountNoticeSeq = 0
+        } else if (showMountControl && currentMountNotice != null) {
+            acknowledgedMountNoticeSeq = currentMountNoticeSeq
         }
     }
 
@@ -273,7 +276,7 @@ fun MainScreen(
                     isStopping = isStopping
                 )
                 val hasUnseenMountNotice = currentMountNotice != null &&
-                        currentMountNotice != acknowledgedMountNotice &&
+                        currentMountNoticeSeq != acknowledgedMountNoticeSeq &&
                         !mountState.isSlewActive &&
                         !mountState.isConnecting
                 val mountAccentColor = when {
@@ -660,13 +663,14 @@ fun MainScreen(
                 AstrometryUtils.formatDec(goToStopped.targetDec)
             )
             val dismissAlert = {
-                acknowledgedMountNotice = goToStopped.reason
+                acknowledgedMountNoticeSeq =
+                    maxOf(acknowledgedMountNoticeSeq, goToStopped.noticeSeq)
                 viewModel.activeGoToStoppedAlert = null
             }
             val canRetryGoTo = viewModel.canTriggerGoToNow
             OliveAlertDialog(
                 title = stringResource(Res.string.title_goto_stopped),
-                text = "$targetLabel\n\n${goToStopped.reason}",
+                text = "$targetLabel\n\n${mountNoticeLabel(goToStopped.reason)}",
                 confirmButtonText = stringResource(
                     if (canRetryGoTo) Res.string.btn_goto else Res.string.btn_dismiss
                 ),

@@ -330,7 +330,8 @@ class MountControlTest {
                   "dec": -5.39,
                   "mount_state": "Tracking",
                   "mount_model": "HAE43",
-                  "mount_notice": "Initial plate solve required before GoTo",
+                  "mount_notice": "COMMAND_REJECTED",
+                  "mount_notice_seq": 3,
                   "mount_goto_ready": true,
                   "mount_can_goto_zero": true,
                   "mount_can_search_zero": true,
@@ -341,20 +342,22 @@ class MountControlTest {
         )
         assertEquals(MountUiState.TRACKING, populated.mountState)
         assertEquals("HAE43", populated.mountModel)
-        assertEquals("Initial plate solve required before GoTo", populated.mountNotice)
+        assertEquals(MountNotice.COMMAND_REJECTED, populated.mountNotice)
+        assertEquals(3, populated.mountNoticeSeq)
         assertTrue(populated.mountGotoReady)
         assertTrue(populated.mountCanGotoZero)
         assertTrue(populated.mountCanSearchZero)
         assertFalse(populated.mountCanSetZero)
 
         for (emptyPayload in listOf(
-            """{"status":"Idle","mount_state":null,"mount_model":null,"mount_notice":"   ","mount_goto_ready":null}""",
+            """{"status":"Idle","mount_state":null,"mount_model":null,"mount_notice":"UNKNOWN","mount_goto_ready":null}""",
             "{}"
         )) {
             val stats = EngineStats.fromJson(JSONObject(emptyPayload))
             assertEquals(MountUiState.DISABLED, stats.mountState)
             assertNull(stats.mountModel)
             assertNull(stats.mountNotice)
+            assertEquals(0, stats.mountNoticeSeq)
             assertFalse(stats.mountGotoReady)
             assertFalse(stats.mountCanGotoZero)
             assertFalse(stats.mountCanSearchZero)
@@ -391,18 +394,22 @@ class MountControlTest {
         val active = EngineStats(
             mountState = MountUiState.AUTO_CENTERING,
             targetRa = 120.5,
-            targetDec = -10.25
+            targetDec = -10.25,
+            mountNotice = MountNotice.TARGET_ALTITUDE_LIMIT,
+            mountNoticeSeq = 1
         )
         val stopped = EngineStats(
             mountState = MountUiState.TRACKING,
-            mountNotice = "Auto-centering stopped: mount moved > 2° off target"
+            mountNotice = MountNotice.TARGET_ALTITUDE_LIMIT,
+            mountNoticeSeq = 2
         )
         assertEquals(
             GoToStoppedAlert(
-                reason = "Auto-centering stopped: mount moved > 2° off target",
+                reason = MountNotice.TARGET_ALTITUDE_LIMIT,
                 targetRa = 120.5,
                 targetDec = -10.25,
-                targetName = "Saturn"
+                targetName = "Saturn",
+                noticeSeq = 2
             ),
             detectGoToStoppedAlert(active, stopped, "Saturn")
         )
@@ -420,25 +427,41 @@ class MountControlTest {
         assertNull(
             detectGoToStoppedAlert(
                 active,
-                EngineStats(mountState = MountUiState.RECONNECTING, mountNotice = "Reconnecting...")
+                EngineStats(
+                    mountState = MountUiState.RECONNECTING,
+                    mountNotice = MountNotice.CONNECTION_ERROR,
+                    mountNoticeSeq = 1
+                )
             )
         )
         assertNull(
             detectGoToStoppedAlert(
                 active,
-                EngineStats(mountState = MountUiState.DISABLED, mountNotice = "Disconnected")
+                EngineStats(
+                    mountState = MountUiState.DISABLED,
+                    mountNotice = MountNotice.CONNECTION_ERROR,
+                    mountNoticeSeq = 1
+                )
             )
         )
         assertNull(
             detectGoToStoppedAlert(
-                active.copy(mountNotice = "Mount rejected sync"),
-                EngineStats(mountState = MountUiState.TRACKING, mountNotice = "Mount rejected sync")
+                active.copy(mountNotice = MountNotice.COMMAND_REJECTED, mountNoticeSeq = 4),
+                EngineStats(
+                    mountState = MountUiState.TRACKING,
+                    mountNotice = MountNotice.COMMAND_REJECTED,
+                    mountNoticeSeq = 4
+                )
             )
         )
         assertNull(
             detectGoToStoppedAlert(
                 active.copy(mountState = MountUiState.DISABLED),
-                EngineStats(mountState = MountUiState.TRACKING, mountNotice = "Notice")
+                EngineStats(
+                    mountState = MountUiState.TRACKING,
+                    mountNotice = MountNotice.MOVED_OFF_TARGET,
+                    mountNoticeSeq = 1
+                )
             )
         )
     }

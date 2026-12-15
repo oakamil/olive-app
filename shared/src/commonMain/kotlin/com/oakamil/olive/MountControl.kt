@@ -151,10 +151,11 @@ fun resolveManualSlewDirection(
 }
 
 data class GoToStoppedAlert(
-    val reason: String,
+    val reason: MountNotice,
     val targetRa: Double,
     val targetDec: Double,
-    val targetName: String? = null
+    val targetName: String? = null,
+    val noticeSeq: Int = 0
 )
 
 fun detectGoToStoppedAlert(
@@ -169,6 +170,6 @@ fun detectGoToStoppedAlert(
     }
     if (next.targetRa != null || next.targetDec != null) return null
     val reason = next.mountNotice ?: return null
-    if (reason == prev.mountNotice) return null
-    return GoToStoppedAlert(reason, prevRa, prevDec, targetName)
+    if (next.mountNoticeSeq == prev.mountNoticeSeq) return null
+    return GoToStoppedAlert(reason, prevRa, prevDec, targetName, next.mountNoticeSeq)
 }

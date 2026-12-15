@@ -481,13 +481,10 @@ fun MountControlDialog(
                     )
                 }
 
-                val setupNotice = if (localNetworkPermissionDenied) {
-                    stringResource(Res.string.msg_mount_local_network_permission_required)
-                } else {
-                    stats.mountNotice
-                }
-                setupNotice?.let { notice ->
-                    MountNoticeBanner(notice = notice)
+                if (localNetworkPermissionDenied) {
+                    MountNoticeBanner(
+                        notice = stringResource(Res.string.msg_mount_local_network_permission_required)
+                    )
                 }
 
                 Text(
@@ -562,7 +559,7 @@ fun MountControlDialog(
                 }
 
                 stats.mountNotice?.let { notice ->
-                    MountNoticeBanner(notice = notice)
+                    MountNoticeBanner(notice = mountNoticeLabel(notice))
                 }
 
                 if (stats.mountCanGotoZero || stats.mountCanSearchZero || stats.mountCanSetZero) {

@@ -1636,6 +1636,18 @@ fun mountStateLabel(state: MountUiState): String = when (state) {
 }
 
 @Composable
+fun mountNoticeLabel(notice: MountNotice): String = when (notice) {
+    MountNotice.CONNECTION_ERROR -> stringResource(Res.string.mount_notice_connection_error)
+    MountNotice.MOVED_OFF_TARGET -> stringResource(Res.string.mount_notice_moved_off_target)
+    MountNotice.CENTERING_FAILED -> stringResource(Res.string.mount_notice_centering_failed)
+    MountNotice.TARGET_ALTITUDE_LIMIT -> stringResource(Res.string.mount_notice_target_altitude_limit)
+    MountNotice.MERIDIAN_LIMIT -> stringResource(Res.string.mount_notice_meridian_limit)
+    MountNotice.TRACKING_STOPPED -> stringResource(Res.string.mount_notice_tracking_stopped)
+    MountNotice.COMMAND_REJECTED -> stringResource(Res.string.mount_notice_command_rejected)
+    MountNotice.CALIBRATION_FAILED -> stringResource(Res.string.mount_notice_calibration_failed)
+}
+
+@Composable
 fun MountStatusRows(stats: EngineStats, useColon: Boolean = true) {
     val extColors = LocalOliveExtendedColors.current
     val stateText = mountStateLabel(stats.mountState)
@@ -1648,7 +1660,7 @@ fun MountStatusRows(stats: EngineStats, useColon: Boolean = true) {
     )
     stats.mountNotice?.let { notice ->
         Text(
-            text = notice,
+            text = mountNoticeLabel(notice),
             style = MaterialTheme.typography.bodySmall,
             color = extColors.ctaStop
         )
