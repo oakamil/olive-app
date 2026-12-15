@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -81,8 +83,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -211,7 +216,8 @@ fun SkyMapView(
     detectedIpAddress: String = "",
     bottomOverlayInset: Dp = 0.dp,
     endOverlayInset: Dp = 0.dp,
-    onEnterPipMode: (() -> Unit)? = null
+    onEnterPipMode: (() -> Unit)? = null,
+    onManualSlewPointerChange: (PointerId?) -> Unit = {}
 ) {
     val coroutineScope = rememberCoroutineScope()
     var isEnteringPip by remember { mutableStateOf(false) }
@@ -1952,6 +1958,40 @@ fun SkyMapView(
             }
         }
 
+        val canShowManualSlew = viewModel.mountControlEnabled &&
+                viewModel.isEngineRunning &&
+                !viewModel.isLowPowerMode &&
+                stats.mountState.isAvailableForManualSlew
+        val showMountSafetyStop = viewModel.mountControlEnabled &&
+                viewModel.isEngineRunning &&
+                !viewModel.isLowPowerMode &&
+                stats.mountState.isEnabled &&
+                !stats.mountState.isConnecting
+        var showManualSlewOverlay by remember { mutableStateOf(false) }
+        LaunchedEffect(viewModel.mountControlEnabled, viewModel.isEngineRunning) {
+            if (!viewModel.mountControlEnabled || !viewModel.isEngineRunning) {
+                showManualSlewOverlay = false
+            }
+        }
+        val showManualOverlay = canShowManualSlew && showManualSlewOverlay
+        val hasActiveTarget =
+            viewModel.isEngineRunning && stats.targetRa != null && stats.targetDec != null
+
+        if (showManualOverlay) {
+            val liftHintAboveTarget = hasActiveTarget && (maxWidth - safeStart - hudEnd) < 460.dp
+            val edgeClearance = 56.dp
+            val oppositeClearance = if (hasActiveTarget && !liftHintAboveTarget) 168.dp else 12.dp
+            MountManualSlewOverlay(
+                viewModel = viewModel,
+                hintPadding = PaddingValues(
+                    start = safeStart + if (isReversed) edgeClearance else oppositeClearance,
+                    end = hudEnd + if (isReversed) oppositeClearance else edgeClearance,
+                    bottom = if (liftHintAboveTarget) hudBottom + 136.dp else hudBottom + 8.dp
+                ),
+                onActivePointerChange = onManualSlewPointerChange
+            )
+        }
+
         val topControlsY = maxOf(safeTop, 36.dp)
 
         // Overlay Top: Digital Clock (aligned inside display cutout top inset)
@@ -1978,8 +2018,8 @@ fun SkyMapView(
             }
         }
 
-        // Overlay Top: Map Position & Live Stats HUD Cards
-        if (viewModel.showMapPosition || (viewModel.showStats && viewModel.isEngineRunning)) {
+        // Overlay Top: Map Position, Live Stats & Manual Mount Speed Bar
+        if (viewModel.showMapPosition || (viewModel.showStats && viewModel.isEngineRunning) || showManualOverlay) {
             Column(
                 modifier = Modifier
                     .align(if (isReversed) Alignment.TopEnd else Alignment.TopStart)
@@ -2160,6 +2200,10 @@ fun SkyMapView(
                         }
                     }
                 }
+
+                if (showManualOverlay) {
+                    MountManualSlewSpeedBar(viewModel = viewModel)
+                }
             }
         }
 
@@ -2291,19 +2335,9 @@ fun SkyMapView(
             }
         }
 
-        // Overlay Bottom Zoom +/- Controls (+ Manual Mount Slew toggle & overlay when connected)
-        val canShowManualSlew = viewModel.mountControlEnabled &&
-                viewModel.isEngineRunning &&
-                !viewModel.isLowPowerMode &&
-                stats.mountState.isAvailableForManualSlew
-        var showManualSlewOverlay by remember { mutableStateOf(false) }
-        LaunchedEffect(canShowManualSlew) {
-            if (!canShowManualSlew) {
-                showManualSlewOverlay = false
-            }
-        }
-        val showManualOverlay = canShowManualSlew && showManualSlewOverlay
-        Row(
+        // Overlay Bottom Zoom +/- Controls (+ Safety Stop when connected & Manual Mount Slew toggle)
+        val haptic = LocalHapticFeedback.current
+        Column(
             modifier = Modifier
                 .align(if (isReversed) Alignment.BottomStart else Alignment.BottomEnd)
                 .padding(
@@ -2311,77 +2345,87 @@ fun SkyMapView(
                     end = if (isReversed) 0.dp else hudEnd,
                     bottom = hudBottom
                 ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.Bottom
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!isReversed && showManualOverlay) {
-                MountManualSlewOverlay(viewModel = viewModel)
+            if (showMountSafetyStop) {
+                OutlinedIconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        viewModel.stopManualMountSlew()
+                        viewModel.abortMountSlew()
+                    },
+                    border = BorderStroke(1.dp, extColors.ctaStop),
+                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                        containerColor = extColors.mapOverlaySurface
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = stringResource(Res.string.cd_slew_stop),
+                        tint = extColors.ctaStop
+                    )
+                }
             }
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            if (canShowManualSlew) {
+                OutlinedIconButton(
+                    onClick = { showManualSlewOverlay = !showManualSlewOverlay },
+                    border = BorderStroke(
+                        1.dp,
+                        if (showManualOverlay) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder
+                    ),
+                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                        containerColor = extColors.mapOverlaySurface
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.ControlCamera,
+                        contentDescription = stringResource(Res.string.cd_mount_manual_slew),
+                        tint = if (showManualOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            OutlinedIconButton(
+                onClick = {
+                    viewModel.skyMapFov = (viewModel.skyMapFov / 1.4).coerceIn(0.5, 180.0)
+                },
+                border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                colors = IconButtonDefaults.outlinedIconButtonColors(
+                    containerColor = extColors.mapOverlaySurface
+                ),
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp)
             ) {
-                if (canShowManualSlew) {
-                    OutlinedIconButton(
-                        onClick = { showManualSlewOverlay = !showManualSlewOverlay },
-                        border = BorderStroke(
-                            1.dp,
-                            if (showManualOverlay) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder
-                        ),
-                        colors = IconButtonDefaults.outlinedIconButtonColors(
-                            containerColor = extColors.mapOverlaySurface
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.ControlCamera,
-                            contentDescription = stringResource(Res.string.cd_mount_manual_slew),
-                            tint = if (showManualOverlay) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                OutlinedIconButton(
-                    onClick = {
-                        viewModel.skyMapFov = (viewModel.skyMapFov / 1.4).coerceIn(0.5, 180.0)
-                    },
-                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                    colors = IconButtonDefaults.outlinedIconButtonColors(
-                        containerColor = extColors.mapOverlaySurface
-                    ),
-                    shape = CircleShape,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = stringResource(Res.string.cd_zoom_in),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                OutlinedIconButton(
-                    onClick = {
-                        viewModel.skyMapFov = (viewModel.skyMapFov * 1.4).coerceIn(0.5, 180.0)
-                    },
-                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                    colors = IconButtonDefaults.outlinedIconButtonColors(
-                        containerColor = extColors.mapOverlaySurface
-                    ),
-                    shape = CircleShape,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Remove,
-                        contentDescription = stringResource(Res.string.cd_zoom_out),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = stringResource(Res.string.cd_zoom_in),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
-            if (isReversed && showManualOverlay) {
-                MountManualSlewOverlay(viewModel = viewModel)
+            OutlinedIconButton(
+                onClick = {
+                    viewModel.skyMapFov = (viewModel.skyMapFov * 1.4).coerceIn(0.5, 180.0)
+                },
+                border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                colors = IconButtonDefaults.outlinedIconButtonColors(
+                    containerColor = extColors.mapOverlaySurface
+                ),
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    Icons.Default.Remove,
+                    contentDescription = stringResource(Res.string.cd_zoom_out),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
 
         // Overlay Bottom: Target Object Bubble & Mini Guidance Bubble (shown only when a GoTo is active)
-        if (viewModel.isEngineRunning && stats.targetRa != null && stats.targetDec != null) {
+        if (hasActiveTarget) {
             val guidanceWidth = 88.dp * 16f / 9f
             val targetDisplayName = targetObject?.skyMapLabel ?: stringResource(
                 Res.string.format_ra_dec,

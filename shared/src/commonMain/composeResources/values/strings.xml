@@ -569,10 +569,7 @@
     <string name="mount_state_auto_centering">Auto-Centering</string>
     <string name="mount_state_reconnecting">Reconnecting…</string>
     <string name="cd_mount_manual_slew">Manual Slew Controls</string>
-    <string name="cd_slew_up">Slew Up</string>
-    <string name="cd_slew_down">Slew Down</string>
-    <string name="cd_slew_left">Slew Left</string>
-    <string name="cd_slew_right">Slew Right</string>
+    <string name="hint_manual_slew_joystick">Press and hold anywhere for joystick control</string>
     <string name="cd_slew_stop">Stop Slew</string>
     <string name="cd_speed_decrease">Decrease Slew Speed</string>
     <string name="cd_speed_increase">Increase Slew Speed</string>

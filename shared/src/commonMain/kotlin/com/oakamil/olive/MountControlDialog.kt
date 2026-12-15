@@ -4,6 +4,7 @@
 package com.oakamil.olive
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,9 +13,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,21 +27,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
@@ -54,28 +53,39 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.hypot
 
 private enum class MountInputField { HOST, PORT }
 
@@ -83,7 +93,11 @@ private const val MANUAL_SLEW_HEARTBEAT_MS = 250L
 private const val MAX_PORT_DIGITS = 5
 private const val DIALOG_BUTTON_CORNER_DP = 8
 private const val SUBTLE_BORDER_WIDTH_DP = 1
-private const val SLEW_PAD_BUTTON_SIZE_DP = 44
+private const val JOYSTICK_DEADZONE_DP = 44f
+private const val JOYSTICK_VISUAL_TRAVEL_DP = 96f
+private const val JOYSTICK_CHEVRON_OFFSET_DP = 88f
+private const val JOYSTICK_PUCK_RADIUS_DP = 32f
+private val JOYSTICK_CHEVRON_DIRECTIONS = arrayOf(0 to 1, 0 to -1, -1 to 0, 1 to 0)
 private const val DISABLED_BUTTON_TEXT_ALPHA = 0.38f
 
 @Composable
@@ -661,40 +675,127 @@ fun MountControlDialog(
 }
 
 @Composable
-fun MountManualSlewOverlay(
+fun MountManualSlewSpeedBar(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
     val extColors = LocalOliveExtendedColors.current
+    val haptic = LocalHapticFeedback.current
+    val currentSpeed = viewModel.mountManualSpeed
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {},
+        colors = CardDefaults.cardColors(
+            containerColor = extColors.mapOverlaySurface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = BorderStroke(1.dp, extColors.hudCardBorder),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
+            OutlinedIconButton(
+                onClick = {
+                    viewModel.mountManualSpeed =
+                        (viewModel.mountManualSpeed - 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                },
+                enabled = currentSpeed > MOUNT_MANUAL_SPEED_RANGE.first,
+                border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                shape = CircleShape,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Remove,
+                    contentDescription = stringResource(Res.string.cd_speed_decrease),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Text(
+                text = stringResource(Res.string.format_slew_speed, currentSpeed),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+
+            OutlinedIconButton(
+                onClick = {
+                    viewModel.mountManualSpeed =
+                        (viewModel.mountManualSpeed + 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                },
+                enabled = currentSpeed < MOUNT_MANUAL_SPEED_RANGE.last,
+                border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                shape = CircleShape,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = stringResource(Res.string.cd_speed_increase),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MountManualSlewOverlay(
+    viewModel: MainViewModel,
+    hintPadding: PaddingValues,
+    onActivePointerChange: (PointerId?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extColors = LocalOliveExtendedColors.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val windowInfo = LocalWindowInfo.current
     val latestOnUserInteraction by rememberUpdatedState(LocalOnUserInteraction.current)
+    val latestOnActivePointerChange by rememberUpdatedState(onActivePointerChange)
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val contentDesc = stringResource(Res.string.cd_mount_manual_slew)
+
     var activeDirection by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    val currentSpeed = viewModel.mountManualSpeed
+    var origin by remember { mutableStateOf<Offset?>(null) }
+    var thumbOffset by remember { mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+    val heartbeatJob = remember { arrayOfNulls<Job>(1) }
+    val deadzonePx = with(density) { JOYSTICK_DEADZONE_DP.dp.toPx() }
+    val maxTravelPx = with(density) { JOYSTICK_VISUAL_TRAVEL_DP.dp.toPx() }
+    val chevronOffsetPx = with(density) { JOYSTICK_CHEVRON_OFFSET_DP.dp.toPx() }
+    val puckRadiusPx = with(density) { JOYSTICK_PUCK_RADIUS_DP.dp.toPx() }
+
+    val startHeartbeat = { dir: Pair<Int, Int> ->
+        heartbeatJob[0]?.cancel()
+        heartbeatJob[0] = scope.launch {
+            while (isActive) {
+                latestOnUserInteraction()
+                viewModel.manualMountSlew(dir.first, dir.second, viewModel.mountManualSpeed)
+                delay(MANUAL_SLEW_HEARTBEAT_MS)
+            }
+        }
+    }
 
     val cancelHold = {
+        heartbeatJob[0]?.cancel()
+        heartbeatJob[0] = null
+        latestOnActivePointerChange(null)
+        origin = null
+        thumbOffset = Offset.Zero
         if (activeDirection != null) {
             activeDirection = null
             viewModel.stopManualMountSlew()
-        }
-    }
-    val onDirectionPress: (Pair<Int, Int>) -> Unit = { dir ->
-        if (activeDirection == null) {
-            activeDirection = dir
-        }
-    }
-    val onDirectionRelease: (Pair<Int, Int>) -> Unit = { dir ->
-        if (activeDirection == dir) {
-            cancelHold()
-        }
-    }
-
-    LaunchedEffect(activeDirection, currentSpeed) {
-        val dir = activeDirection ?: return@LaunchedEffect
-        while (true) {
-            latestOnUserInteraction()
-            viewModel.manualMountSlew(dir.first, dir.second, currentSpeed)
-            delay(MANUAL_SLEW_HEARTBEAT_MS)
         }
     }
 
@@ -717,212 +818,140 @@ fun MountManualSlewOverlay(
         }
     }
 
-    val shape = RoundedCornerShape(14.dp)
-    Surface(
-        shape = shape,
-        color = extColors.mapOverlaySurface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, extColors.mapButtonBorder),
-        modifier = modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = true)
-                down.consume()
-                do {
-                    val event = awaitPointerEvent()
-                    event.changes.forEach { it.consume() }
-                } while (event.changes.any { it.pressed })
-            }
-        }
-    ) {
-        Column(
-            modifier = Modifier
-                .width(IntrinsicSize.Max)
-                .padding(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ManualSlewDirectionButton(
-                icon = Icons.Default.KeyboardArrowUp,
-                contentDescription = stringResource(Res.string.cd_slew_up),
-                direction = 0 to 1,
-                activeDirection = activeDirection,
-                onPress = onDirectionPress,
-                onRelease = onDirectionRelease
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ManualSlewDirectionButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = stringResource(Res.string.cd_slew_left),
-                    direction = -1 to 0,
-                    activeDirection = activeDirection,
-                    onPress = onDirectionPress,
-                    onRelease = onDirectionRelease
-                )
-
-                OutlinedIconButton(
-                    onClick = {
-                        activeDirection = null
-                        viewModel.stopManualMountSlew()
-                        viewModel.abortMountSlew()
-                    },
-                    border = BorderStroke(1.dp, extColors.ctaStop.copy(alpha = 0.7f)),
-                    colors = IconButtonDefaults.outlinedIconButtonColors(
-                        containerColor = extColors.ctaStop.copy(alpha = 0.2f)
-                    ),
-                    shape = CircleShape,
-                    modifier = Modifier.size(SLEW_PAD_BUTTON_SIZE_DP.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = stringResource(Res.string.cd_slew_stop),
-                        tint = extColors.ctaStop
-                    )
-                }
-
-                ManualSlewDirectionButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = stringResource(Res.string.cd_slew_right),
-                    direction = 1 to 0,
-                    activeDirection = activeDirection,
-                    onPress = onDirectionPress,
-                    onRelease = onDirectionRelease
-                )
-            }
-
-            ManualSlewDirectionButton(
-                icon = Icons.Default.KeyboardArrowDown,
-                contentDescription = stringResource(Res.string.cd_slew_down),
-                direction = 0 to -1,
-                activeDirection = activeDirection,
-                onPress = onDirectionPress,
-                onRelease = onDirectionRelease
-            )
-
-            HorizontalDivider(
-                modifier = Modifier.fillMaxWidth(),
-                color = extColors.subtleBorder
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedIconButton(
-                    onClick = {
-                        viewModel.mountManualSpeed =
-                            (viewModel.mountManualSpeed - 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
-                    },
-                    enabled = currentSpeed > MOUNT_MANUAL_SPEED_RANGE.first,
-                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                    shape = CircleShape,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Remove,
-                        contentDescription = stringResource(Res.string.cd_speed_decrease),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Text(
-                    text = stringResource(Res.string.format_slew_speed, currentSpeed),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                OutlinedIconButton(
-                    onClick = {
-                        viewModel.mountManualSpeed =
-                            (viewModel.mountManualSpeed + 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
-                    },
-                    enabled = currentSpeed < MOUNT_MANUAL_SPEED_RANGE.last,
-                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                    shape = CircleShape,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = stringResource(Res.string.cd_speed_increase),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ManualSlewDirectionButton(
-    icon: ImageVector,
-    contentDescription: String,
-    direction: Pair<Int, Int>,
-    activeDirection: Pair<Int, Int>?,
-    onPress: (Pair<Int, Int>) -> Unit,
-    onRelease: (Pair<Int, Int>) -> Unit
-) {
-    val extColors = LocalOliveExtendedColors.current
-    val isPressed = activeDirection == direction
-    val latestOnPress by rememberUpdatedState(onPress)
-    val latestOnRelease by rememberUpdatedState(onRelease)
-
     Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(SLEW_PAD_BUTTON_SIZE_DP.dp)
-            .semantics {
-                this.contentDescription = contentDescription
-                this.role = Role.Button
-            }
-            .background(
-                color = if (isPressed) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                shape = CircleShape
-            )
-            .border(
-                width = 1.dp,
-                color = if (isPressed) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder,
-                shape = CircleShape
-            )
-            .pointerInput(direction) {
+        modifier = modifier
+            .fillMaxSize()
+            .semantics { this.contentDescription = contentDesc }
+            .pointerInput(deadzonePx, maxTravelPx) {
                 awaitEachGesture {
-                    val down = awaitFirstDown()
+                    val down = awaitFirstDown(requireUnconsumed = true)
                     down.consume()
                     val pointerId = down.id
-                    latestOnPress(direction)
+                    latestOnActivePointerChange(pointerId)
+                    origin = down.position
+                    thumbOffset = Offset.Zero
+                    latestOnUserInteraction()
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                            val pos = change.position
-                            val inBounds = pos.x in 0f..size.width.toFloat() &&
-                                    pos.y in 0f..size.height.toFloat()
-                            if (!change.pressed || change.isConsumed || !inBounds) {
+                            if (!change.pressed || change.isConsumed) {
                                 if (!change.pressed) {
                                     change.consume()
                                 }
                                 break
                             }
                             change.consume()
+                            val currentOrigin = origin ?: break
+                            val dx = change.position.x - currentOrigin.x
+                            val dy = change.position.y - currentOrigin.y
+                            val dist = hypot(dx, dy)
+                            thumbOffset = if (dist > maxTravelPx && dist > 0f) {
+                                Offset(dx * (maxTravelPx / dist), dy * (maxTravelPx / dist))
+                            } else {
+                                Offset(dx, dy)
+                            }
+                            val nextDir = resolveManualSlewDirection(
+                                dx = dx,
+                                dy = dy,
+                                deadzonePx = deadzonePx,
+                                currentDirection = activeDirection
+                            )
+                            if (nextDir != activeDirection) {
+                                val prevDir = activeDirection
+                                activeDirection = nextDir
+                                when {
+                                    prevDir == null && nextDir != null -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                        startHeartbeat(nextDir)
+                                    }
+
+                                    prevDir != null && nextDir != null -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                        startHeartbeat(nextDir)
+                                    }
+
+                                    prevDir != null && nextDir == null -> {
+                                        heartbeatJob[0]?.cancel()
+                                        heartbeatJob[0] = null
+                                        haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                        viewModel.stopManualMountSlew()
+                                    }
+                                }
+                            }
                         }
                     } finally {
-                        latestOnRelease(direction)
+                        cancelHold()
                     }
                 }
             }
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isPressed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        )
+        val activeOrigin = origin
+        if (activeOrigin != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val engaged = activeDirection != null
+                drawCircle(
+                    color = if (engaged) primaryColor.copy(alpha = 0.55f) else onSurfaceColor.copy(
+                        alpha = 0.35f
+                    ),
+                    radius = deadzonePx,
+                    center = activeOrigin,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+
+                val arm = 10.dp.toPx()
+                for (dir in JOYSTICK_CHEVRON_DIRECTIONS) {
+                    val isActiveDir = activeDirection == dir
+                    val color = if (isActiveDir) primaryColor else onSurfaceColor.copy(alpha = 0.3f)
+                    val strokeW = (if (isActiveDir) 3.5.dp else 2.5.dp).toPx()
+                    val sx = dir.first.toFloat()
+                    val sy = -dir.second.toFloat()
+                    val tip = Offset(
+                        activeOrigin.x + sx * chevronOffsetPx,
+                        activeOrigin.y + sy * chevronOffsetPx
+                    )
+                    val leg1 = Offset(tip.x - sx * arm - sy * arm, tip.y - sy * arm + sx * arm)
+                    val leg2 = Offset(tip.x - sx * arm + sy * arm, tip.y - sy * arm - sx * arm)
+                    drawLine(color, leg1, tip, strokeWidth = strokeW, cap = StrokeCap.Round)
+                    drawLine(color, leg2, tip, strokeWidth = strokeW, cap = StrokeCap.Round)
+                }
+
+                val puckCenter = activeOrigin + thumbOffset
+                drawCircle(
+                    color = if (engaged) primaryColor.copy(alpha = 0.22f) else onSurfaceColor.copy(
+                        alpha = 0.12f
+                    ),
+                    radius = puckRadiusPx,
+                    center = puckCenter
+                )
+                drawCircle(
+                    color = if (engaged) primaryColor.copy(alpha = 0.85f) else onSurfaceColor.copy(
+                        alpha = 0.45f
+                    ),
+                    radius = puckRadiusPx,
+                    center = puckCenter,
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = extColors.mapOverlaySurface,
+                border = BorderStroke(1.dp, extColors.subtleBorder),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(hintPadding)
+            ) {
+                Text(
+                    text = stringResource(Res.string.hint_manual_slew_joystick),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = extColors.secondaryText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
 }
 

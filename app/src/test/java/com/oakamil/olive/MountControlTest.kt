@@ -134,20 +134,73 @@ class MountControlTest {
 
     @Test
     fun canOpenMountControlAndCanTriggerGoToGates() {
-        assertTrue(canOpenMountControl(true, isEngineRunning = true, isStarting = false, isStopping = false))
-        assertFalse(canOpenMountControl(false, isEngineRunning = true, isStarting = false, isStopping = false))
-        assertFalse(canOpenMountControl(true, isEngineRunning = false, isStarting = false, isStopping = false))
-        assertFalse(canOpenMountControl(true, isEngineRunning = true, isStarting = true, isStopping = false))
-        assertFalse(canOpenMountControl(true, isEngineRunning = true, isStarting = false, isStopping = true))
+        assertTrue(
+            canOpenMountControl(
+                true,
+                isEngineRunning = true,
+                isStarting = false,
+                isStopping = false
+            )
+        )
+        assertFalse(
+            canOpenMountControl(
+                false,
+                isEngineRunning = true,
+                isStarting = false,
+                isStopping = false
+            )
+        )
+        assertFalse(
+            canOpenMountControl(
+                true,
+                isEngineRunning = false,
+                isStarting = false,
+                isStopping = false
+            )
+        )
+        assertFalse(
+            canOpenMountControl(
+                true,
+                isEngineRunning = true,
+                isStarting = true,
+                isStopping = false
+            )
+        )
+        assertFalse(
+            canOpenMountControl(
+                true,
+                isEngineRunning = true,
+                isStarting = false,
+                isStopping = true
+            )
+        )
 
         val pushTo = EngineStats(mountState = MountUiState.DISABLED, mountGotoReady = false)
         assertFalse(canTriggerGoTo(isEngineRunning = false, stats = pushTo))
-        assertTrue(canTriggerGoTo(isEngineRunning = true, stats = pushTo, mountControlEnabled = false))
-        assertFalse(canTriggerGoTo(isEngineRunning = true, stats = pushTo, hasPendingConnect = true))
+        assertTrue(
+            canTriggerGoTo(
+                isEngineRunning = true,
+                stats = pushTo,
+                mountControlEnabled = false
+            )
+        )
+        assertFalse(
+            canTriggerGoTo(
+                isEngineRunning = true,
+                stats = pushTo,
+                hasPendingConnect = true
+            )
+        )
 
         val trackingReady = EngineStats(mountState = MountUiState.TRACKING, mountGotoReady = true)
         assertTrue(canTriggerGoTo(isEngineRunning = true, stats = trackingReady))
-        assertFalse(canTriggerGoTo(isEngineRunning = true, stats = trackingReady, mountControlEnabled = false))
+        assertFalse(
+            canTriggerGoTo(
+                isEngineRunning = true,
+                stats = trackingReady,
+                mountControlEnabled = false
+            )
+        )
         assertFalse(
             canTriggerGoTo(
                 isEngineRunning = true,
@@ -161,7 +214,10 @@ class MountControlTest {
         )) {
             assertFalse(
                 blocked.name,
-                canTriggerGoTo(isEngineRunning = true, stats = trackingReady.copy(mountState = blocked))
+                canTriggerGoTo(
+                    isEngineRunning = true,
+                    stats = trackingReady.copy(mountState = blocked)
+                )
             )
         }
     }
@@ -211,7 +267,14 @@ class MountControlTest {
         )
         assertFalse(canModifyConnectedMount(false, allCaps, hasActiveEndpoint = true))
         assertFalse(canModifyConnectedMount(true, allCaps, hasActiveEndpoint = false))
-        assertFalse(canModifyConnectedMount(true, allCaps, hasActiveEndpoint = true, mountControlEnabled = false))
+        assertFalse(
+            canModifyConnectedMount(
+                true,
+                allCaps,
+                hasActiveEndpoint = true,
+                mountControlEnabled = false
+            )
+        )
 
         val modifiableStates = setOf(
             MountUiState.CONNECTED,
@@ -297,5 +360,29 @@ class MountControlTest {
             assertFalse(stats.mountCanSearchZero)
             assertFalse(stats.mountCanSetZero)
         }
+    }
+
+    @Test
+    fun resolveManualSlewDirectionHandlesDeadzoneCardinalsAndHysteresis() {
+        val dz = 40f
+        assertNull(resolveManualSlewDirection(0f, 0f, dz, null))
+        assertNull(resolveManualSlewDirection(39f, 0f, dz, null))
+        assertNull(resolveManualSlewDirection(50f, 0f, Float.NaN, null))
+
+        // 4 cardinal engagements (+y is screen down -> axis2 = -1)
+        assertEquals(0 to 1, resolveManualSlewDirection(0f, -50f, dz, null))
+        assertEquals(0 to -1, resolveManualSlewDirection(0f, 50f, dz, null))
+        assertEquals(-1 to 0, resolveManualSlewDirection(-50f, 0f, dz, null))
+        assertEquals(1 to 0, resolveManualSlewDirection(50f, 0f, dz, null))
+
+        // Radial release hysteresis: 0.85x holds, 0.70x releases
+        assertEquals(1 to 0, resolveManualSlewDirection(34f, 0f, dz, 1 to 0))
+        assertNull(resolveManualSlewDirection(28f, 0f, dz, 1 to 0))
+
+        // ±10° angular hysteresis around 45° (both H->V and V->H)
+        assertEquals(1 to 0, resolveManualSlewDirection(40f, -48f, dz, 1 to 0))
+        assertEquals(0 to 1, resolveManualSlewDirection(35f, -60f, dz, 1 to 0))
+        assertEquals(0 to 1, resolveManualSlewDirection(48f, -40f, dz, 0 to 1))
+        assertEquals(1 to 0, resolveManualSlewDirection(60f, -35f, dz, 0 to 1))
     }
 }

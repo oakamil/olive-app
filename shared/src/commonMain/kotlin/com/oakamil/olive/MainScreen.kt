@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeJoin.Companion.Round
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -381,6 +382,7 @@ fun MainScreen(
     val onUserInteraction = remember {
         { lastInteractionTimeMs[0] = Clock.System.now().toEpochMilliseconds() }
     }
+    val activeJoystickPointerId = remember { arrayOfNulls<PointerId>(1) }
 
     CompositionLocalProvider(
         LocalOnUserInteraction provides onUserInteraction
@@ -396,6 +398,15 @@ fun MainScreen(
                             if (viewModel.isLowPowerMode) {
                                 viewModel.isLowPowerMode = false
                                 ev.changes.forEach { it.consume() }
+                            } else {
+                                val joystickId = activeJoystickPointerId[0]
+                                if (joystickId != null) {
+                                    ev.changes.forEach { change ->
+                                        if (change.id != joystickId) {
+                                            change.consume()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -417,7 +428,8 @@ fun MainScreen(
                     detectedIpAddress = detectedIpAddress,
                     bottomOverlayInset = if (isWideLayout) 0.dp else actionBarHeightDp,
                     endOverlayInset = if (isWideLayout) actionBarWidthDp else 0.dp,
-                    onEnterPipMode = if (capabilities.supportsPip) onEnterPipMode else null
+                    onEnterPipMode = if (capabilities.supportsPip) onEnterPipMode else null,
+                    onManualSlewPointerChange = { activeJoystickPointerId[0] = it }
                 )
                 ActionButtons(
                     isVertical = isWideLayout,

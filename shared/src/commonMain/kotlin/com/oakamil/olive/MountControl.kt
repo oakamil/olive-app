@@ -3,6 +3,9 @@
 
 package com.oakamil.olive
 
+import kotlin.math.abs
+import kotlin.math.hypot
+
 /** Compile-time feature gate for GoTo mount control UI across Android and iOS. */
 const val MOUNT_CONTROL_AVAILABLE: Boolean = true
 
@@ -108,3 +111,41 @@ fun canSetMountZeroPosition(
 ): Boolean = stats.mountCanSetZero &&
         stats.mountState != MountUiState.PARKED &&
         canModifyConnectedMount(isEngineRunning, stats, hasActiveEndpoint, mountControlEnabled)
+
+private const val JOYSTICK_RELEASE_DEADZONE_RATIO = 0.75f
+
+// tan(55°) ≈ 1.428: adds ±10° angular hysteresis around the 45° diagonals.
+private const val JOYSTICK_AXIS_SWITCH_RATIO = 1.428f
+
+/**
+ * Maps a touch offset `(dx, dy)` (+x right, +y down) from a floating origin to a 4-way cardinal
+ * mount slew direction `(axis1, axis2)` in `{(-1,0), (1,0), (0,1), (0,-1)}`, or `null` inside the
+ * deadzone, applying radial release hysteresis and ±10° angular hysteresis across 45° boundaries.
+ */
+fun resolveManualSlewDirection(
+    dx: Float,
+    dy: Float,
+    deadzonePx: Float,
+    currentDirection: Pair<Int, Int>?
+): Pair<Int, Int>? {
+    if (!deadzonePx.isFinite() || deadzonePx <= 0f || !dx.isFinite() || !dy.isFinite()) return null
+    val threshold = if (currentDirection == null) {
+        deadzonePx
+    } else {
+        deadzonePx * JOYSTICK_RELEASE_DEADZONE_RATIO
+    }
+    if (hypot(dx, dy) < threshold) return null
+
+    val absX = abs(dx)
+    val absY = abs(dy)
+    val useHorizontal = when {
+        currentDirection == null -> absX >= absY
+        currentDirection.first != 0 -> absY <= absX * JOYSTICK_AXIS_SWITCH_RATIO
+        else -> absX > absY * JOYSTICK_AXIS_SWITCH_RATIO
+    }
+    return if (useHorizontal) {
+        if (dx >= 0f) 1 to 0 else -1 to 0
+    } else {
+        if (dy <= 0f) 0 to 1 else 0 to -1
+    }
+}
