@@ -179,7 +179,7 @@ fun shouldDrawMultipleStarIcon(
     isAllTypes: Boolean,
     typeFilters: Set<String>
 ): Boolean = (obj.objectType == "Multiple Star" || obj.objectType == "Double Star") &&
-        fov <= 15.0 &&
+        fov <= 7.5 &&
         isStarTypeFilterMatched(obj, isAllTypes, typeFilters)
 
 private data class SkyQueryKey(
@@ -1248,7 +1248,8 @@ fun SkyMapView(
             val camCenterRa = stats.centerRa ?: camRa
             val camCenterDec = stats.centerDec ?: camDec
 
-            val dsoScale = SkyMapTuning.dsoScaleForFov(fov) * textScale
+            val fovScale = SkyMapTuning.dsoScaleForFov(fov)
+            val dsoScale = fovScale * textScale
             val iconSize = (SkyMapTuning.BASE_DSO_ICON_SIZE_DP * dsoScale).toPx()
 
             var boxPath: Path? = null
@@ -1487,6 +1488,7 @@ fun SkyMapView(
                     targetDec = targetDec,
                     maxLabels = if (fov < 80.0) SkyMapTuning.MAX_DSO_LABELS else 0,
                     uiScale = dsoScale,
+                    minDecrowdScale = fovScale,
                     fontSizeSp = SkyMapTuning.BASE_DSO_LABEL_FONT_SIZE_SP,
                     placedReticles = placedReticleRects,
                     placedLabels = placedLabelRects,

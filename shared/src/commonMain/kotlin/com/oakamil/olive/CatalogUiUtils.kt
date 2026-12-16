@@ -314,6 +314,7 @@ fun layoutCatalogItems(
     targetDec: Double? = null,
     maxLabels: Int = 20,
     uiScale: Float = 1.0f,
+    minDecrowdScale: Float = uiScale,
     fontSizeSp: Float = 12f,
     placedReticles: MutableList<Rect> = mutableListOf(),
     placedLabels: MutableList<Rect> = mutableListOf(),
@@ -340,6 +341,10 @@ fun layoutCatalogItems(
     )
 
     // 2. Reticle & Circular Disc Decrowding
+    val decrowdScale = maxOf(uiScale, minDecrowdScale)
+    val decrowdBoxes = ArrayList<Rect>(placedReticles.size + sorted.size).apply {
+        addAll(placedReticles)
+    }
     val validCandidates = ArrayList<CatalogCandidate>(sorted.size)
     val placedDiscs = ArrayList<CatalogCandidate>(2)
     for (cand in sorted) {
@@ -361,6 +366,17 @@ fun layoutCatalogItems(
             pt.x + baseRadius,
             pt.y + baseRadius
         )
+        val decrowdBox = if (decrowdScale > uiScale) {
+            val decrowdRadius = if (isTarget) 20f * decrowdScale else 12f * decrowdScale
+            Rect(
+                pt.x - decrowdRadius,
+                pt.y - decrowdRadius,
+                pt.x + decrowdRadius,
+                pt.y + decrowdRadius
+            )
+        } else {
+            reticleBox
+        }
 
         val inPlacedDisc = placedDiscs.any { disc ->
             val dx = pt.x - disc.pt.x
@@ -368,11 +384,12 @@ fun layoutCatalogItems(
             dx * dx + dy * dy < disc.discRadiusPx * disc.discRadiusPx
         }
         val collides = inPlacedDisc ||
-                placedReticles.any { it.overlaps(reticleBox) } ||
+                decrowdBoxes.any { it.overlaps(decrowdBox) } ||
                 placedLabels.any { it.overlaps(reticleBox) }
 
         if (!collides || isTarget || isSolarDisc) {
             placedReticles.add(reticleBox)
+            decrowdBoxes.add(decrowdBox)
             if (discRadius > 0f) {
                 placedDiscs.add(cand)
             }
