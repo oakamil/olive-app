@@ -155,12 +155,19 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         (NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String)
             .orEmpty()
     }
+    val isTestingBuild = remember {
+        val bundle = NSBundle.mainBundle
+        NSProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != null ||
+                bundle.pathForResource("embedded", ofType = "mobileprovision") != null ||
+                bundle.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+    }
     var capabilities by remember {
         mutableStateOf(
             ApplePlatformCapabilities(
                 supportsUsbCamera = isPad,
                 hasInternalCamera = true,
-                appVersion = appVersion
+                appVersion = appVersion,
+                isTestingBuild = isTestingBuild
             )
         )
     }
@@ -239,7 +246,8 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
             val updatedCapabilities = ApplePlatformCapabilities(
                 supportsUsbCamera = isPad,
                 hasInternalCamera = hasInternal,
-                appVersion = appVersion
+                appVersion = appVersion,
+                isTestingBuild = isTestingBuild
             )
             capabilities = updatedCapabilities
             if (hasExt) {

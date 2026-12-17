@@ -16,13 +16,15 @@ interface PlatformCapabilities {
     val focusRange: ClosedFloatingPointRange<Float>
     val exposureRange: ClosedFloatingPointRange<Float>
     val appVersion: String
+    val isTestingBuild: Boolean
 }
 
 open class AndroidPlatformCapabilities(
     override val supportsUsbCamera: Boolean = true,
     override val hasInternalCamera: Boolean = true,
     override val supportsLocation: Boolean = true,
-    override val appVersion: String = ""
+    override val appVersion: String = "",
+    override val isTestingBuild: Boolean = appVersion.trim().endsWith('d')
 ) : PlatformCapabilities {
     override val isApple: Boolean = false
     override val supportsPip: Boolean = true
@@ -39,7 +41,8 @@ open class ApplePlatformCapabilities(
     override val supportsUsbCamera: Boolean = false,
     override val hasInternalCamera: Boolean = true,
     override val supportsLocation: Boolean = true,
-    override val appVersion: String = ""
+    override val appVersion: String = "",
+    override val isTestingBuild: Boolean = false
 ) : PlatformCapabilities {
     override val isApple: Boolean = true
     override val supportsPip: Boolean = false

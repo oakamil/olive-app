@@ -6,9 +6,6 @@ package com.oakamil.olive
 import kotlin.math.abs
 import kotlin.math.hypot
 
-/** Compile-time feature gate for GoTo mount control UI across Android and iOS. */
-const val MOUNT_CONTROL_AVAILABLE: Boolean = true
-
 /** Wi-Fi telescope mount presets and canonical protocol IDs accepted by [EngineBridge.configureMount]. */
 enum class SupportedMount(
     val id: String,

@@ -546,7 +546,7 @@ fun SkyMapSettingsDialog(
             }
 
             // Enable Mount Control
-            if (MOUNT_CONTROL_AVAILABLE) {
+            if (capabilities.isTestingBuild) {
                 Text(
                     text = stringResource(Res.string.label_enable_mount_control),
                     style = MaterialTheme.typography.titleMedium,
