@@ -213,7 +213,7 @@ class CatalogObjectLabelTest {
         assertTrue(
             shouldDrawMultipleStarIcon(
                 vega,
-                fov = 10.0,
+                fov = 5.0,
                 isAllTypes = true,
                 typeFilters = emptySet()
             )
@@ -221,7 +221,7 @@ class CatalogObjectLabelTest {
         assertTrue(
             shouldDrawMultipleStarIcon(
                 vega,
-                fov = 15.0,
+                fov = 7.5,
                 isAllTypes = false,
                 typeFilters = setOf("Multiple Star")
             )
@@ -229,7 +229,7 @@ class CatalogObjectLabelTest {
         assertFalse(
             shouldDrawMultipleStarIcon(
                 vega,
-                fov = 15.1,
+                fov = 7.6,
                 isAllTypes = true,
                 typeFilters = emptySet()
             )
@@ -237,7 +237,7 @@ class CatalogObjectLabelTest {
         assertFalse(
             shouldDrawMultipleStarIcon(
                 vega,
-                fov = 10.0,
+                fov = 5.0,
                 isAllTypes = false,
                 typeFilters = setOf("Galaxy")
             )
@@ -245,7 +245,7 @@ class CatalogObjectLabelTest {
         assertFalse(
             shouldDrawMultipleStarIcon(
                 vega,
-                fov = 10.0,
+                fov = 5.0,
                 isAllTypes = false,
                 typeFilters = setOf("Star")
             )
@@ -253,7 +253,7 @@ class CatalogObjectLabelTest {
         assertFalse(
             shouldDrawMultipleStarIcon(
                 edgeStar,
-                fov = 10.0,
+                fov = 5.0,
                 isAllTypes = true,
                 typeFilters = emptySet()
             )
@@ -261,7 +261,7 @@ class CatalogObjectLabelTest {
         assertFalse(
             shouldDrawMultipleStarIcon(
                 galaxy,
-                fov = 10.0,
+                fov = 5.0,
                 isAllTypes = true,
                 typeFilters = emptySet()
             )

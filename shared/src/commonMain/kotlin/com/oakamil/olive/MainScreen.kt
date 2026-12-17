@@ -5,7 +5,6 @@ package com.oakamil.olive
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,8 +37,6 @@ import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -212,26 +209,19 @@ fun MainScreen(
 
     @Composable
     fun GuidanceContent() {
-        val extColors = LocalOliveExtendedColors.current
-        Card(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f),
-            colors = CardDefaults.cardColors(
-                containerColor = extColors.lowPowerCardSurface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ),
-            border = extColors.lowPowerCardBorder?.let { BorderStroke(2.dp, it) }
+                .aspectRatio(16f / 9f)
+                .padding(8.dp)
         ) {
-            Column(modifier = Modifier.padding(8.dp)) {
-                GuidanceDisplay(
-                    viewModel.engineStats,
-                    viewModel.guidanceMode == "alt_az",
-                    isLowPowerMode = true,
-                    isImuEnabled = settingsManager.motionSensorMode != 0,
-                    isCompactLayout = false
-                )
-            }
+            GuidanceDisplay(
+                viewModel.engineStats,
+                viewModel.guidanceMode == "alt_az",
+                isLowPowerMode = true,
+                isImuEnabled = settingsManager.motionSensorMode != 0,
+                isCompactLayout = false
+            )
         }
     }
 
@@ -460,9 +450,10 @@ fun MainScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer { alpha = lowPowerAlpha }
+                        .background(PureBlack)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(16.dp)
-                        .graphicsLayer { alpha = lowPowerAlpha },
+                        .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (isWideLayout) {
