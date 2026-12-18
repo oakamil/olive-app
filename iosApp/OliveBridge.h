@@ -178,7 +178,7 @@ void olive_ios_set_align_target_pixel(double x, double y);
 void olive_ios_clear_align_target_pixel(void);
 void olive_ios_sync_telescope(void);
 void olive_ios_sync_telescope_to_target(double ra, double dec);
-// `protocol`: "ioptron", "skywatcher", or "celestron"; `port` > 0.
+// `protocol`: "ioptron", "skywatcher", "celestron", or "lx200"; `port` > 0.
 void olive_ios_configure_mount(const char *protocol, const char *host, uint16_t port);
 void olive_ios_disconnect_mount(void);
 void olive_ios_abort_mount_slew(void);

@@ -26,6 +26,11 @@ enum class SupportedMount(
         id = "skywatcher",
         defaultHost = "192.168.4.1",
         defaultPort = 11880
+    ),
+    LX200_WIFI(
+        id = "lx200",
+        defaultHost = "192.168.4.1",
+        defaultPort = 4030
     );
 
     companion object {

@@ -105,6 +105,7 @@ private fun supportedMountName(mount: SupportedMount): String = when (mount) {
     SupportedMount.IOPTRON_WIFI -> stringResource(Res.string.mount_ioptron_wifi)
     SupportedMount.CELESTRON_NEXSTAR_WIFI -> stringResource(Res.string.mount_celestron_wifi)
     SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> stringResource(Res.string.mount_skywatcher_wifi)
+    SupportedMount.LX200_WIFI -> stringResource(Res.string.mount_lx200_wifi)
 }
 
 @Composable
@@ -112,6 +113,7 @@ private fun supportedMountDescription(mount: SupportedMount): String = when (mou
     SupportedMount.IOPTRON_WIFI -> stringResource(Res.string.mount_ioptron_wifi_desc)
     SupportedMount.CELESTRON_NEXSTAR_WIFI -> stringResource(Res.string.mount_celestron_wifi_desc)
     SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> stringResource(Res.string.mount_skywatcher_wifi_desc)
+    SupportedMount.LX200_WIFI -> stringResource(Res.string.mount_lx200_wifi_desc)
 }
 
 private fun sanitizePortFieldValue(value: TextFieldValue): TextFieldValue {

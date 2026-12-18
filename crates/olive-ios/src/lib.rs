@@ -956,7 +956,7 @@ pub extern "C" fn olive_ios_sync_telescope_to_target(ra: f64, dec: f64) {
     }
 }
 
-/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`, `port > 0`).
+/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200"`, `port > 0`).
 #[unsafe(no_mangle)]
 pub extern "C" fn olive_ios_configure_mount(
     protocol: *const c_char,

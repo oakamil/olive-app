@@ -1487,7 +1487,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
     }
 }
 
-/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron"`).
+/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200"`).
 /// Returns `1` when accepted by an active `MOUNT_HANDLE`, or `0` if rejected/stopped.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(

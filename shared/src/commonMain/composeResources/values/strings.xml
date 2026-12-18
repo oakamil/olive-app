@@ -532,6 +532,8 @@
     <string name="mount_celestron_wifi_desc">Evolution, SkyPortal AUX (TCP 2000)</string>
     <string name="mount_skywatcher_wifi">Sky-Watcher SynScan (Wi-Fi)</string>
     <string name="mount_skywatcher_wifi_desc">SynScan Wi-Fi Motor Controller (UDP 11880)</string>
+    <string name="mount_lx200_wifi">LX200 (Wi-Fi)</string>
+    <string name="mount_lx200_wifi_desc">ZWO AM5/AM3, Meade (TCP 4030) · OnStep (TCP 9998)</string>
     <string name="label_mount_host">Host / IP</string>
     <string name="label_mount_port">Port</string>
     <string name="label_zero_position">Zero Position</string>

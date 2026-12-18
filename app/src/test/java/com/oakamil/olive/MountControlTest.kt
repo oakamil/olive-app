@@ -101,6 +101,7 @@ class MountControlTest {
         assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId("ioptron"))
         assertEquals(SupportedMount.CELESTRON_NEXSTAR_WIFI, SupportedMount.fromId("celestron"))
         assertEquals(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, SupportedMount.fromId("skywatcher"))
+        assertEquals(SupportedMount.LX200_WIFI, SupportedMount.fromId("lx200"))
         assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId("unknown"))
         assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId(null))
 
@@ -234,6 +235,8 @@ class MountControlTest {
         assertEquals(2000, sm.getMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI))
         assertEquals("192.168.4.1", sm.getMountHost(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
         assertEquals(11880, sm.getMountPort(SupportedMount.SKYWATCHER_SYNSCAN_WIFI))
+        assertEquals("192.168.4.1", sm.getMountHost(SupportedMount.LX200_WIFI))
+        assertEquals(4030, sm.getMountPort(SupportedMount.LX200_WIFI))
         assertEquals(MOUNT_DEFAULT_MANUAL_SPEED, sm.mountManualSpeed)
 
         sm.mountControlEnabled = true
@@ -245,6 +248,11 @@ class MountControlTest {
         assertEquals("192.168.1.88", sm.getMountHost(SupportedMount.CELESTRON_NEXSTAR_WIFI))
         assertEquals(2001, sm.getMountPort(SupportedMount.CELESTRON_NEXSTAR_WIFI))
         assertEquals("10.10.100.254", sm.getMountHost(SupportedMount.IOPTRON_WIFI))
+
+        sm.setMountHost(SupportedMount.LX200_WIFI, "192.168.0.1")
+        sm.setMountPort(SupportedMount.LX200_WIFI, 9998)
+        assertEquals("192.168.0.1", sm.getMountHost(SupportedMount.LX200_WIFI))
+        assertEquals(9998, sm.getMountPort(SupportedMount.LX200_WIFI))
 
         sm.setMountPort(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, 0)
         sm.setMountHost(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, "bad:host")
