@@ -564,7 +564,6 @@ pub extern "C" fn olive_ios_start_engine(
                 Some(telescope_handle),
                 storage,
                 None,
-                None,
             )
             .await;
             info!("Olive Engine created successfully.");

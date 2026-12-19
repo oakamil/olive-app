@@ -23,9 +23,10 @@ use olive_engine::mount::{
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::ffi::c_void;
+use std::fs::File;
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::raw::{c_int, c_uint};
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, RwLock,
@@ -34,6 +35,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{Sender as MpscSender, channel as mpsc_channel};
 use tokio::sync::oneshot::{Receiver as OneshotReceiver, channel as oneshot_channel};
 
 pub mod android_camera;
@@ -62,8 +64,7 @@ static MAIN_ENGINE_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static LX200_CONTROLLER: Mutex<
     Option<Arc<RwLock<olive_engine::telescope_server::Lx200Controller>>>,
 > = Mutex::new(None);
-static ALPACA_FD_TX: Mutex<Option<tokio::sync::mpsc::Sender<i32>>> = Mutex::new(None);
-static ALPACA_V6_FD_TX: Mutex<Option<tokio::sync::mpsc::Sender<i32>>> = Mutex::new(None);
+static ALPACA_FD_TX: Mutex<Option<MpscSender<i32>>> = Mutex::new(None);
 
 /// Bridges `olive_imu::PersistentStorage` to Kotlin `SettingsManager` via a JNI `GlobalRef`.
 /// Each call attaches the current native thread to the JVM and clears any Java exception.
@@ -219,7 +220,6 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
     *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
     *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") = None;
     *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = None;
-    *lock_or_recover(&ALPACA_V6_FD_TX, "ALPACA_V6_FD_TX") = None;
 
     // Join engine thread so hardware release completes before USB teardown.
     if let Some(handle) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
@@ -695,11 +695,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
                     }
                 };
 
-            let (alpaca_fd_tx, alpaca_fd_rx) = tokio::sync::mpsc::channel::<i32>(16);
+            let (alpaca_fd_tx, alpaca_fd_rx) = mpsc_channel::<i32>(16);
             *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = Some(alpaca_fd_tx);
-
-            let (alpaca_v6_fd_tx, alpaca_v6_fd_rx) = tokio::sync::mpsc::channel::<i32>(16);
-            *lock_or_recover(&ALPACA_V6_FD_TX, "ALPACA_V6_FD_TX") = Some(alpaca_v6_fd_tx);
 
             let mut engine = Engine::new(
                 camera,
@@ -710,7 +707,6 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
                 Some(telescope_rt_handle),
                 storage,
                 Some(alpaca_fd_rx),
-                Some(alpaca_v6_fd_rx),
             )
             .await;
 
@@ -1074,7 +1070,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_setEngineStrictMatch(
     }
 }
 
-/// Takes sole ownership of a detached POSIX socket fd from `OliveService` (IPv4 Alpaca)
+/// Takes sole ownership of a detached POSIX socket fd from `OliveService` (IPv4/IPv6 Alpaca)
 /// and forwards it to the engine, closing the fd immediately if the channel is unavailable.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_handleAlpacaConnection(
@@ -1082,43 +1078,25 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_handleAlpacaConnection
     _class: JClass,
     fd: jint,
 ) {
-    if let Some(tx) = lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX").as_ref() {
-        if tx.try_send(fd).is_err() {
-            // SAFETY: Caller detached `fd`; close via `File` drop so it is not leaked.
-            unsafe {
-                use std::os::unix::io::FromRawFd;
-                drop(std::fs::File::from_raw_fd(fd));
-            }
-        }
-    } else {
+    let sent = lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX")
+        .as_ref()
+        .is_some_and(|tx| tx.try_send(fd).is_ok());
+    if !sent {
         // SAFETY: Caller detached `fd`; close via `File` drop so it is not leaked.
         unsafe {
-            use std::os::unix::io::FromRawFd;
-            drop(std::fs::File::from_raw_fd(fd));
+            drop(File::from_raw_fd(fd));
         }
     }
 }
 
-/// IPv6 counterpart to `handleAlpacaConnection`; takes ownership of the detached socket fd.
+/// IPv6 counterpart to `handleAlpacaConnection`; forwards to the unified Alpaca FD channel.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_handleAlpacaConnectionV6(
-    _env: JNIEnv,
-    _class: JClass,
+    env: JNIEnv,
+    class: JClass,
     fd: jint,
 ) {
-    if let Some(tx) = lock_or_recover(&ALPACA_V6_FD_TX, "ALPACA_V6_FD_TX").as_ref() {
-        if tx.try_send(fd).is_err() {
-            unsafe {
-                use std::os::unix::io::FromRawFd;
-                drop(std::fs::File::from_raw_fd(fd));
-            }
-        }
-    } else {
-        unsafe {
-            use std::os::unix::io::FromRawFd;
-            drop(std::fs::File::from_raw_fd(fd));
-        }
-    }
+    Java_com_oakamil_olive_OliveEngine_handleAlpacaConnection(env, class, fd);
 }
 
 #[unsafe(no_mangle)]
@@ -2118,11 +2096,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
                     }
                 };
 
-            let (alpaca_fd_tx, alpaca_fd_rx) = tokio::sync::mpsc::channel::<i32>(16);
+            let (alpaca_fd_tx, alpaca_fd_rx) = mpsc_channel::<i32>(16);
             *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = Some(alpaca_fd_tx);
-
-            let (alpaca_v6_fd_tx, alpaca_v6_fd_rx) = tokio::sync::mpsc::channel::<i32>(16);
-            *lock_or_recover(&ALPACA_V6_FD_TX, "ALPACA_V6_FD_TX") = Some(alpaca_v6_fd_tx);
 
             let mut engine = Engine::new(
                 camera,
@@ -2133,7 +2108,6 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
                 Some(telescope_rt_handle),
                 storage,
                 Some(alpaca_fd_rx),
-                Some(alpaca_v6_fd_rx),
             )
             .await;
 
