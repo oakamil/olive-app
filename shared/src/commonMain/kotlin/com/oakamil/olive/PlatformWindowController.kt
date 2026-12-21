@@ -15,6 +15,7 @@ interface PlatformWindowController {
     fun getCameraSensorOrientation(cameraId: String): Int
     fun setKeepScreenOn(keepOn: Boolean)
     fun getSystemBarsVerticalInsetPx(): Int = 0
+    fun setManualSpeedVolumeHandler(handler: ((delta: Int) -> Int)?) {}
 }
 
 val LocalPlatformWindowController = staticCompositionLocalOf<PlatformWindowController> {

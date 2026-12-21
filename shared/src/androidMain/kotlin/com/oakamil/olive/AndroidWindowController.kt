@@ -27,6 +27,10 @@ class AndroidWindowController(private val activity: Activity) : PlatformWindowCo
         internal set
 
     private var rotationDegrees: Int by mutableIntStateOf(readDisplayRotationDegrees())
+    private var manualSpeedVolumeHandler: ((Int) -> Int)? = null
+
+    val hasManualSpeedVolumeHandler: Boolean
+        get() = manualSpeedVolumeHandler != null
 
     fun updateConfiguration(configuration: Configuration) {
         isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -126,4 +130,11 @@ class AndroidWindowController(private val activity: Activity) : PlatformWindowCo
             ) ?: return 0
         return insets.top + insets.bottom
     }
+
+    override fun setManualSpeedVolumeHandler(handler: ((delta: Int) -> Int)?) {
+        manualSpeedVolumeHandler = handler
+    }
+
+    fun dispatchManualSpeedVolumeKey(delta: Int): Int =
+        manualSpeedVolumeHandler?.invoke(delta) ?: 0
 }

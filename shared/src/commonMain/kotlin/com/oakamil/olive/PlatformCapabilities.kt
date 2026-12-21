@@ -12,6 +12,7 @@ interface PlatformCapabilities {
     val hasInternalCamera: Boolean
     val supportsLocation: Boolean
     val supportsPip: Boolean
+    val supportsVolumeSlewSpeed: Boolean get() = false
     val defaultFocus: Float
     val focusRange: ClosedFloatingPointRange<Float>
     val exposureRange: ClosedFloatingPointRange<Float>
@@ -28,6 +29,7 @@ open class AndroidPlatformCapabilities(
 ) : PlatformCapabilities {
     override val isApple: Boolean = false
     override val supportsPip: Boolean = true
+    override val supportsVolumeSlewSpeed: Boolean = true
     override val defaultFocus: Float = 0.0f // 0.0 diopters = optical infinity
     override val focusRange: ClosedFloatingPointRange<Float> =
         0.0f..10.0f // diopters (0.0=inf, 10.0=10cm)

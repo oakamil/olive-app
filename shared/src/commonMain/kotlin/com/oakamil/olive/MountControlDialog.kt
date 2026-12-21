@@ -65,6 +65,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.LayoutModifier
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
@@ -680,71 +687,119 @@ fun MountManualSlewSpeedBar(
 ) {
     val extColors = LocalOliveExtendedColors.current
     val haptic = LocalHapticFeedback.current
+    val capabilities = LocalPlatformCapabilities.current
     val currentSpeed = viewModel.mountManualSpeed
 
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .pointerInput(Unit) {},
-        colors = CardDefaults.cardColors(
-            containerColor = extColors.mapOverlaySurface,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        border = BorderStroke(1.dp, extColors.hudCardBorder),
-        shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                .pointerInput(Unit) {},
+            colors = CardDefaults.cardColors(
+                containerColor = extColors.mapOverlaySurface,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
+            border = BorderStroke(1.dp, extColors.hudCardBorder),
+            shape = RoundedCornerShape(8.dp)
         ) {
-            OutlinedIconButton(
-                onClick = {
-                    viewModel.mountManualSpeed =
-                        (viewModel.mountManualSpeed - 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                },
-                enabled = currentSpeed > MOUNT_MANUAL_SPEED_RANGE.first,
-                border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                shape = CircleShape,
-                modifier = Modifier.size(36.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Remove,
-                    contentDescription = stringResource(Res.string.cd_speed_decrease),
-                    modifier = Modifier.size(18.dp)
+                OutlinedIconButton(
+                    onClick = {
+                        viewModel.mountManualSpeed =
+                            (viewModel.mountManualSpeed - 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    },
+                    enabled = currentSpeed > MOUNT_MANUAL_SPEED_RANGE.first,
+                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                    shape = CircleShape,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = stringResource(Res.string.cd_speed_decrease),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Text(
+                    text = stringResource(Res.string.format_slew_speed, currentSpeed),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
                 )
+
+                OutlinedIconButton(
+                    onClick = {
+                        viewModel.mountManualSpeed =
+                            (viewModel.mountManualSpeed + 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    },
+                    enabled = currentSpeed < MOUNT_MANUAL_SPEED_RANGE.last,
+                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                    shape = CircleShape,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = stringResource(Res.string.cd_speed_increase),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
+        }
 
-            Text(
-                text = stringResource(Res.string.format_slew_speed, currentSpeed),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-
-            OutlinedIconButton(
-                onClick = {
-                    viewModel.mountManualSpeed =
-                        (viewModel.mountManualSpeed + 1).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                },
-                enabled = currentSpeed < MOUNT_MANUAL_SPEED_RANGE.last,
-                border = BorderStroke(1.dp, extColors.mapButtonBorder),
-                shape = CircleShape,
-                modifier = Modifier.size(36.dp)
+        if (capabilities.supportsVolumeSlewSpeed) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = extColors.mapOverlaySurface,
+                border = BorderStroke(1.dp, extColors.subtleBorder),
+                modifier = Modifier
+                    .then(ZeroIntrinsicWidthModifier)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {}
             ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = stringResource(Res.string.cd_speed_increase),
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = stringResource(Res.string.hint_manual_slew_volume),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extColors.secondaryText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }
     }
+}
+
+private object ZeroIntrinsicWidthModifier : LayoutModifier {
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeRelative(0, 0)
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int
+    ): Int = 0
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int
+    ): Int = 0
 }
 
 @Composable
@@ -759,6 +814,7 @@ fun MountManualSlewOverlay(
     val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val windowInfo = LocalWindowInfo.current
+    val windowController = LocalPlatformWindowController.current
     val latestOnUserInteraction by rememberUpdatedState(LocalOnUserInteraction.current)
     val latestOnActivePointerChange by rememberUpdatedState(onActivePointerChange)
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -814,6 +870,28 @@ fun MountManualSlewOverlay(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             cancelHold()
+        }
+    }
+
+    DisposableEffect(windowController, viewModel, haptic) {
+        windowController.setManualSpeedVolumeHandler { delta ->
+            latestOnUserInteraction()
+            val current = viewModel.mountManualSpeed
+            val next = (current + delta).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
+            if (next == current) {
+                haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                0
+            } else {
+                viewModel.mountManualSpeed = next
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                activeDirection?.let { dir ->
+                    viewModel.manualMountSlew(dir.first, dir.second, next)
+                }
+                next
+            }
+        }
+        onDispose {
+            windowController.setManualSpeedVolumeHandler(null)
         }
     }
 

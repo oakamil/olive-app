@@ -21,6 +21,8 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.location.Location
 import android.location.LocationManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -29,6 +31,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.util.Rational
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -170,6 +173,8 @@ class MainActivity : ComponentActivity() {
     private var showLocationRequiredDialog by mutableStateOf(false)
     private var pendingLocationRefresh = false
     private val windowController by lazy { AndroidWindowController(this) }
+    private var slewToneGenerator: ToneGenerator? = null
+    private var slewToneJob: Job? = null
     private var startupTimeoutJob: Job? = null
     private var locationFetchJob: Job? = null
 
@@ -715,6 +720,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (hasWindowFocus() && !isInPictureInPictureMode && windowController.hasManualSpeedVolumeHandler) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
+                    playSlewSpeedTone(windowController.dispatchManualSpeedVolumeKey(delta))
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun playSlewSpeedTone(newSpeed: Int) {
+        slewToneJob?.cancel()
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+            am.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0
+        ) return
+        val tg = slewToneGenerator ?: runCatching {
+            ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+        }.getOrNull()?.also { slewToneGenerator = it } ?: return
+
+        slewToneJob = lifecycleScope.launch {
+            tg.stopTone()
+            if (newSpeed > 0) {
+                tg.startTone(ToneGenerator.TONE_PROP_BEEP, 35)
+                delay(220L - (newSpeed - 1) * 20L)
+                tg.stopTone()
+                tg.startTone(ToneGenerator.TONE_PROP_BEEP, 35)
+            } else {
+                tg.startTone(ToneGenerator.TONE_PROP_NACK, 150)
+            }
+        }
+    }
+
+    private fun releaseSlewToneGenerator() {
+        slewToneJob?.cancel()
+        slewToneJob = null
+        slewToneGenerator?.release()
+        slewToneGenerator = null
+    }
+
     private fun hideSystemUI() {
         WindowInsetsControllerCompat(window, window.decorView).let { controller ->
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -769,6 +818,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        releaseSlewToneGenerator()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         try {
             unregisterReceiver(engineTimeoutReceiver)
@@ -780,6 +834,7 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {
             }
         }
+        releaseSlewToneGenerator()
         windowController.restoreScreenBrightness()
         if (isStarting || isStopping || viewModel.isEngineRunning || viewModel.uvcWrapper != null) {
             viewModel.cancelAndResetForDestroy()

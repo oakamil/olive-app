@@ -583,6 +583,7 @@
     <string name="mount_notice_calibration_failed">Mount calibration failed — point at a clear sky region away from the horizon or zenith</string>
     <string name="cd_mount_manual_slew">Manual Slew Controls</string>
     <string name="hint_manual_slew_joystick">Press and hold anywhere for joystick control</string>
+    <string name="hint_manual_slew_volume">Volume buttons adjust speed</string>
     <string name="cd_slew_stop">Stop Slew</string>
     <string name="cd_speed_decrease">Decrease Slew Speed</string>
     <string name="cd_speed_increase">Increase Slew Speed</string>
