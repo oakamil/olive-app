@@ -1984,8 +1984,12 @@ fun SkyMapView(
                 stats.mountState.isEnabled &&
                 !stats.mountState.isConnecting
         var showManualSlewOverlay by remember { mutableStateOf(false) }
-        LaunchedEffect(viewModel.mountControlEnabled, viewModel.isEngineRunning) {
-            if (!viewModel.mountControlEnabled || !viewModel.isEngineRunning) {
+        LaunchedEffect(
+            viewModel.mountControlEnabled,
+            viewModel.isEngineRunning,
+            viewModel.isLowPowerMode
+        ) {
+            if (!viewModel.mountControlEnabled || !viewModel.isEngineRunning || viewModel.isLowPowerMode) {
                 showManualSlewOverlay = false
             }
         }
