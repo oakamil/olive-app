@@ -734,25 +734,20 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun playSlewSpeedTone(newSpeed: Int) {
+    private fun playSlewSpeedTone(newSpeed: Int?) {
         slewToneJob?.cancel()
-        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
-        if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
-            am.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0
-        ) return
         val tg = slewToneGenerator ?: runCatching {
-            ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+            ToneGenerator(AudioManager.STREAM_MUSIC, ToneGenerator.MAX_VOLUME)
         }.getOrNull()?.also { slewToneGenerator = it } ?: return
 
         slewToneJob = lifecycleScope.launch {
             tg.stopTone()
-            if (newSpeed > 0) {
-                tg.startTone(ToneGenerator.TONE_PROP_BEEP, 35)
+            if (newSpeed != null) {
+                tg.startTone(ToneGenerator.TONE_PROP_BEEP)
                 delay(220L - (newSpeed - 1) * 20L)
-                tg.stopTone()
-                tg.startTone(ToneGenerator.TONE_PROP_BEEP, 35)
+                tg.startTone(ToneGenerator.TONE_PROP_BEEP)
             } else {
-                tg.startTone(ToneGenerator.TONE_PROP_NACK, 150)
+                tg.startTone(ToneGenerator.TONE_PROP_NACK)
             }
         }
     }

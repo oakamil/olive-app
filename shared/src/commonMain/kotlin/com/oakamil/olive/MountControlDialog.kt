@@ -65,12 +65,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.IntrinsicMeasureScope
-import androidx.compose.ui.layout.LayoutModifier
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -82,7 +76,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
@@ -764,7 +757,6 @@ fun MountManualSlewSpeedBar(
                 color = extColors.mapOverlaySurface,
                 border = BorderStroke(1.dp, extColors.subtleBorder),
                 modifier = Modifier
-                    .then(ZeroIntrinsicWidthModifier)
                     .fillMaxWidth()
                     .pointerInput(Unit) {}
             ) {
@@ -778,28 +770,6 @@ fun MountManualSlewSpeedBar(
             }
         }
     }
-}
-
-private object ZeroIntrinsicWidthModifier : LayoutModifier {
-    override fun MeasureScope.measure(
-        measurable: Measurable,
-        constraints: Constraints
-    ): MeasureResult {
-        val placeable = measurable.measure(constraints)
-        return layout(placeable.width, placeable.height) {
-            placeable.placeRelative(0, 0)
-        }
-    }
-
-    override fun IntrinsicMeasureScope.minIntrinsicWidth(
-        measurable: IntrinsicMeasurable,
-        height: Int
-    ): Int = 0
-
-    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
-        measurable: IntrinsicMeasurable,
-        height: Int
-    ): Int = 0
 }
 
 @Composable
@@ -873,17 +843,15 @@ fun MountManualSlewOverlay(
         }
     }
 
-    DisposableEffect(windowController, viewModel, haptic) {
+    DisposableEffect(windowController, viewModel) {
         windowController.setManualSpeedVolumeHandler { delta ->
             latestOnUserInteraction()
             val current = viewModel.mountManualSpeed
             val next = (current + delta).coerceIn(MOUNT_MANUAL_SPEED_RANGE)
             if (next == current) {
-                haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                0
+                null
             } else {
                 viewModel.mountManualSpeed = next
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                 activeDirection?.let { dir ->
                     viewModel.manualMountSlew(dir.first, dir.second, next)
                 }
