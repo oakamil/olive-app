@@ -893,9 +893,9 @@ fun SkyMapView(
     val strokeObservingListHaloPrevious = remember(density) {
         with(density) {
             Stroke(
-                width = 1.25.dp.toPx(),
+                width = 1.4.dp.toPx(),
                 cap = StrokeCap.Round,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 4.5.dp.toPx()), 0f)
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.5.dp.toPx(), 4.dp.toPx()), 0f)
             )
         }
     }
@@ -1810,9 +1810,7 @@ fun SkyMapView(
                             currentTypeFilters
                         ))
                 val isSolarDisc = item.obj.isSunObject() || item.obj.isMoonObject()
-                if (!isStarDot) {
-                    recordTourAnchor(item.obj, item.screenX, item.screenY, item.discRadiusPx)
-                }
+                recordTourAnchor(item.obj, item.screenX, item.screenY, item.discRadiusPx)
                 val painter = if (!isStarDot && !isSolarDisc) catalogPainters[iconVector] else null
 
                 if (painter != null) {
@@ -1840,16 +1838,11 @@ fun SkyMapView(
                 }
             }
 
-            // Draw Pass 3b: Observing List Playback Markers (halo around rendered icons, diamond when zoomed out)
+            // Draw Pass 3b: Observing List Playback Markers (always draw dashed circle over map without collision culling)
             if (playback != null) {
                 val activeTargetObj = if (hasActiveTarget) targetObject else playbackCurrentLive
                 val selObjForTour = selectedObject
                 val haloPadPx = 4.dp.toPx()
-                val clampedScale = textScale.coerceIn(0.85f, 1.2f)
-                val upcomingDiamondRadiusPx = (5.5.dp * clampedScale).toPx()
-                val previousDiamondRadiusPx = (4.25.dp * clampedScale).toPx()
-                val upcomingDiamondStrokePx = 1.85.dp.toPx()
-                val previousDiamondStrokePx = 1.25.dp.toPx()
 
                 for (i in playback.items.indices) {
                     val itemObj = playback.items[i]
@@ -1863,6 +1856,17 @@ fun SkyMapView(
                         } else {
                             null
                         }
+
+                    val center = anchor?.first
+                        ?: projection.toScreenRaDecOffset(liveObj.ra, liveObj.dec, currentFrame)
+                    if (center.isUnspecified) continue
+
+                    val haloRadius = maxOf(iconSize * 0.68f, (anchor?.second ?: 0f) + haloPadPx)
+                    if (center.x < -haloRadius || center.x > size.width + haloRadius ||
+                        center.y < -haloRadius || center.y > size.height + haloRadius
+                    ) {
+                        continue
+                    }
 
                     val isSelected =
                         selObjForTour != null && isSameOrCoLocatedCatalogObject(
@@ -1878,22 +1882,10 @@ fun SkyMapView(
                                         (stats.isTargetMatch(liveObj.ra, liveObj.dec) ||
                                                 stats.isTargetMatch(itemObj.ra, itemObj.dec)))
 
-                    if (isSelected || isActiveTourTarget) {
-                        if (isActiveTourTarget && !isSelected && anchor == null) {
-                            val pt = projection.toScreenRaDecOffset(
-                                liveObj.ra,
-                                liveObj.dec,
-                                currentFrame
-                            )
-                            if (pt.isSpecified &&
-                                pt.x >= -16f && pt.x <= size.width + 16f &&
-                                pt.y >= -16f && pt.y <= size.height + 16f
-                            ) {
-                                drawnPlaybackMarkers.add(PlacedCatalogItem(liveObj, pt.x, pt.y))
-                            }
-                        }
-                        continue
+                    if (anchor == null && !isSelected) {
+                        drawnPlaybackMarkers.add(PlacedCatalogItem(liveObj, center.x, center.y))
                     }
+                    if (isSelected || isActiveTourTarget) continue
 
                     val isPrevious = i < playback.currentIndex
                     val isAbove =
@@ -1904,66 +1896,16 @@ fun SkyMapView(
                         isPrevious -> extColors.observingListMarkerPrevious
                         else -> extColors.observingListMarker
                     }
-
-                    if (anchor != null) {
-                        val (center, discR) = anchor
-                        val haloRadius = maxOf(iconSize * 0.68f, discR + haloPadPx)
-                        drawCircle(
-                            color = markerColor,
-                            radius = haloRadius,
-                            center = center,
-                            style = if (isSubdued) {
-                                strokeObservingListHaloPrevious
-                            } else {
-                                strokeObservingListHaloUpcoming
-                            }
-                        )
-                    } else {
-                        val pt =
-                            projection.toScreenRaDecOffset(liveObj.ra, liveObj.dec, currentFrame)
-                        if (pt.isSpecified &&
-                            pt.x >= -16f && pt.x <= size.width + 16f &&
-                            pt.y >= -16f && pt.y <= size.height + 16f
-                        ) {
-                            val diamondRadiusPx =
-                                if (isSubdued) previousDiamondRadiusPx else upcomingDiamondRadiusPx
-                            val diamondStrokePx =
-                                if (isSubdued) previousDiamondStrokePx else upcomingDiamondStrokePx
-                            val top = Offset(pt.x, pt.y - diamondRadiusPx)
-                            val right = Offset(pt.x + diamondRadiusPx, pt.y)
-                            val bottom = Offset(pt.x, pt.y + diamondRadiusPx)
-                            val left = Offset(pt.x - diamondRadiusPx, pt.y)
-                            drawLine(
-                                markerColor,
-                                top,
-                                right,
-                                strokeWidth = diamondStrokePx,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                markerColor,
-                                right,
-                                bottom,
-                                strokeWidth = diamondStrokePx,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                markerColor,
-                                bottom,
-                                left,
-                                strokeWidth = diamondStrokePx,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                markerColor,
-                                left,
-                                top,
-                                strokeWidth = diamondStrokePx,
-                                cap = StrokeCap.Round
-                            )
-                            drawnPlaybackMarkers.add(PlacedCatalogItem(liveObj, pt.x, pt.y))
+                    drawCircle(
+                        color = markerColor,
+                        radius = haloRadius,
+                        center = center,
+                        style = if (isSubdued) {
+                            strokeObservingListHaloPrevious
+                        } else {
+                            strokeObservingListHaloUpcoming
                         }
-                    }
+                    )
                 }
             }
 

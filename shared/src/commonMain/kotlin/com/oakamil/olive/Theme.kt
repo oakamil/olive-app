@@ -179,7 +179,7 @@ private val DayVisionExtendedColors = OliveExtendedColors(
     targetGuideLine = CelestialAmber.copy(alpha = 0.6f),
     selectedRing = CelestialAmber,
     observingListMarker = RoseTour,
-    observingListMarkerPrevious = RoseTour.copy(alpha = 0.4f),
+    observingListMarkerPrevious = RoseTour.copy(alpha = 0.55f),
     catGalaxy = LilacGalaxy,
     catNebula = CyanNebula,
     catCluster = GoldCluster,
