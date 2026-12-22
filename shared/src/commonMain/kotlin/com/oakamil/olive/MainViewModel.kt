@@ -1186,10 +1186,40 @@ open class MainViewModel(
     }
 
     suspend fun addObjectToList(listId: Long, target: TargetRef): Boolean = runUserDbWrite {
-        val added = withContext(Dispatchers.IO) {
-            userDb.addObjectToList(listId, target)
+        val playback = activeListPlayback
+        val shouldResolve = playback?.listId == listId && target.objectKey !in playback.itemKeys
+        val lat = currentLat
+        val lon = currentLon
+        val timeMs = effectiveSkyTimeMs()
+        val (added, resolvedObj) = withContext(Dispatchers.IO) {
+            val inserted = userDb.addObjectToList(listId, target)
+            val obj = if (inserted && shouldResolve && !isUserDbDisposed) {
+                resolveCatalogObjectsMap(
+                    refs = listOf(target.catalogLabel to target.catalogEntry),
+                    lat = lat,
+                    lon = lon,
+                    timeMs = timeMs
+                )[target.objectKey] ?: syntheticCatalogObject(
+                    id = -(target.objectKey.hashCode() and Int.MAX_VALUE) - 1,
+                    catalogLabel = target.catalogLabel,
+                    catalogEntry = target.catalogEntry,
+                    name = target.name,
+                    objectType = target.objectType,
+                    raDeg = target.raDeg,
+                    decDeg = target.decDeg
+                )
+            } else {
+                null
+            }
+            inserted to obj
         }
         lastSelectedObservingListId = listId
+        val current = activeListPlayback
+        if (resolvedObj != null && current != null && current.listId == listId &&
+            target.objectKey !in current.itemKeys
+        ) {
+            activeListPlayback = current.copy(items = current.items + resolvedObj)
+        }
         refreshUserDataLocked()
         added
     }
@@ -1741,7 +1771,8 @@ open class MainViewModel(
     private fun resolveCatalogObjectsMap(
         refs: List<Pair<String, String>>,
         lat: Double?,
-        lon: Double?
+        lon: Double?,
+        timeMs: Long = effectiveSkyTimeMs()
     ): Map<String, CatalogObject> {
         val result = HashMap<String, CatalogObject>(refs.size)
         val staticPairs = mutableListOf<Pair<String, String>>()
@@ -1762,7 +1793,6 @@ open class MainViewModel(
                 result[UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)] = obj
             }
         }
-        val timeMs = effectiveSkyTimeMs()
         if (needsPlanets) {
             val sun = AstrometryUtils.getSun(timeMs)
             result[UserDatabase.objectKey(sun.catalogLabel, sun.catalogEntry)] = sun
