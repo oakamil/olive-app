@@ -91,7 +91,7 @@ private data class CatalogPageResult(
 fun SkyCatalogDialog(
     viewModel: MainViewModel,
     onDismiss: () -> Unit,
-    onGoTo: (Double, Double, Double) -> Unit,
+    onGoTo: (Double, Double, Double, String?) -> Unit,
     onCenter: (Double, Double) -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
@@ -733,7 +733,14 @@ fun SkyCatalogDialog(
                                 currentTimeMs = currentTimeMs,
                                 onClick = { selectedCatalogObj = obj },
                                 onCenter = { onCenter(obj.ra, obj.dec) },
-                                onGoTo = { onGoTo(obj.ra, obj.dec, 2000.0) }
+                                onGoTo = {
+                                    onGoTo(
+                                        obj.ra,
+                                        obj.dec,
+                                        2000.0,
+                                        UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)
+                                    )
+                                }
                             )
                             HorizontalDivider()
                         }
@@ -870,7 +877,7 @@ fun SkyCatalogDialog(
             onGoTo = { ra, dec, epoch ->
                 @Suppress("AssignedValueIsNeverRead")
                 showGotoRaDecPopup = false
-                onGoTo(ra, dec, epoch)
+                onGoTo(ra, dec, epoch, null)
             }
         )
     }

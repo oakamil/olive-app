@@ -34,10 +34,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Dangerous
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ControlCamera
@@ -83,6 +86,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
@@ -408,9 +412,63 @@ fun SkyMapView(
     var showTimePicker by remember { mutableStateOf(false) }
     var selectedTimeStep by remember { mutableStateOf(SkyTimeStep.ONE_HOUR) }
 
+    val targetRa = stats.targetRa
+    val targetDec = stats.targetDec
+    val hasActiveTarget = viewModel.isEngineRunning && targetRa != null && targetDec != null
+
+    val activeSolEpochMs = if (solPlanets.isNotEmpty()) {
+        solEpochMs
+    } else {
+        (effectiveTimeMs / 60_000L) * 60_000L
+    }
+    val playback = viewModel.activeListPlayback
+    val hasPlayback = playback != null
+    val playbackDynamicByKey = remember(
+        hasPlayback,
+        solPlanets,
+        solComets,
+        solAsteroids,
+        hasValidLocation,
+        activeSolEpochMs
+    ) {
+        if (!hasPlayback) {
+            emptyMap()
+        } else {
+            buildMap {
+                if (hasValidLocation) {
+                    val sun = AstrometryUtils.getSun(activeSolEpochMs)
+                    put(UserDatabase.objectKey(sun.catalogLabel, sun.catalogEntry), sun)
+                }
+                for (obj in solPlanets) put(
+                    UserDatabase.objectKey(
+                        obj.catalogLabel,
+                        obj.catalogEntry
+                    ), obj
+                )
+                for (obj in solComets) put(
+                    UserDatabase.objectKey(
+                        obj.catalogLabel,
+                        obj.catalogEntry
+                    ), obj
+                )
+                for (obj in solAsteroids) put(
+                    UserDatabase.objectKey(
+                        obj.catalogLabel,
+                        obj.catalogEntry
+                    ), obj
+                )
+            }
+        }
+    }
+
+    fun resolvePlaybackObject(obj: CatalogObject): CatalogObject =
+        playbackDynamicByKey[UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)] ?: obj
+
+    val playbackCurrentLive = playback?.currentObject?.let(::resolvePlaybackObject)
+
     var targetObject by remember(
-        stats.targetRa,
-        stats.targetDec
+        targetRa,
+        targetDec
     ) { mutableStateOf<CatalogObject?>(null) }
 
     LaunchedEffect(viewModel.simulatedTimeMs) {
@@ -435,8 +493,10 @@ fun SkyMapView(
 
     LaunchedEffect(
         viewModel.isEngineRunning,
-        stats.targetRa,
-        stats.targetDec,
+        targetRa,
+        targetDec,
+        playback?.currentObject,
+        playbackCurrentLive,
         solPlanets,
         solComets,
         solAsteroids
@@ -445,34 +505,43 @@ fun SkyMapView(
             showFullStats = false
             showTelescopeControlInfo = false
         }
-        if (viewModel.isEngineRunning && stats.targetRa != null && stats.targetDec != null) {
-            val targetRa = stats.targetRa
-            val targetDec = stats.targetDec
-
-            val solarSystemMatch = (solPlanets + solComets + solAsteroids).firstOrNull {
-                AstrometryUtils.angularDistance(it.ra, it.dec, targetRa, targetDec) < 0.5
+        if (hasActiveTarget) {
+            val playbackSnapshot = playback?.currentObject
+            val playbackMatch = playbackCurrentLive?.takeIf { live ->
+                stats.isTargetMatch(live.ra, live.dec) ||
+                        (playbackSnapshot != null && stats.isTargetMatch(
+                            playbackSnapshot.ra,
+                            playbackSnapshot.dec
+                        ))
             }
-
-            if (solarSystemMatch != null) {
-                targetObject = solarSystemMatch
+            if (playbackMatch != null) {
+                targetObject = playbackMatch
             } else {
-                targetObject = withContext(Dispatchers.IO) {
-                    val obj = viewModel.catalogDb.searchObjects(
-                        targetRa = targetRa,
-                        targetDec = targetDec,
-                        limit = 1,
-                        sortBy = "distance"
-                    ).firstOrNull()
-                    if (obj != null && AstrometryUtils.angularDistance(
-                            obj.ra,
-                            obj.dec,
-                            targetRa,
-                            targetDec
-                        ) < 0.5
-                    ) {
-                        obj
-                    } else {
-                        null
+                val solarSystemMatch = (solPlanets + solComets + solAsteroids).firstOrNull {
+                    AstrometryUtils.angularDistance(it.ra, it.dec, targetRa, targetDec) < 0.5
+                }
+
+                if (solarSystemMatch != null) {
+                    targetObject = solarSystemMatch
+                } else {
+                    targetObject = withContext(Dispatchers.IO) {
+                        val obj = viewModel.catalogDb.searchObjects(
+                            targetRa = targetRa,
+                            targetDec = targetDec,
+                            limit = 1,
+                            sortBy = "distance"
+                        ).firstOrNull()
+                        if (obj != null && AstrometryUtils.angularDistance(
+                                obj.ra,
+                                obj.dec,
+                                targetRa,
+                                targetDec
+                            ) < 0.5
+                        ) {
+                            obj
+                        } else {
+                            null
+                        }
                     }
                 }
             }
@@ -481,7 +550,9 @@ fun SkyMapView(
             }
         } else {
             targetObject = null
-            showTargetPopup = false
+            if (playback == null) {
+                showTargetPopup = false
+            }
         }
     }
 
@@ -623,14 +694,6 @@ fun SkyMapView(
         derivedStateOf { viewModel.skyMapFov <= 15.0 }
     }
 
-    val targetRa = stats.targetRa
-    val targetDec = stats.targetDec
-
-    val activeSolEpochMs = if (solPlanets.isNotEmpty()) {
-        solEpochMs
-    } else {
-        (effectiveTimeMs / 60_000L) * 60_000L
-    }
     val moonAppearance = remember(solPlanets) {
         solPlanets.firstOrNull { it.isMoonObject() }?.moonAppearance
     }
@@ -778,6 +841,9 @@ fun SkyMapView(
     val placedStarYs = remember { mutableListOf<Float>() }
     val placedCatalogObjIds = remember { hashSetOf<Int>() }
     val catalogCandidates = remember { mutableListOf<CatalogCandidate>() }
+    val drawnPlaybackMarkers = remember { mutableListOf<PlacedCatalogItem>() }
+    val drawnTourAnchors = remember { HashMap<String, Pair<Offset, Float>>() }
+    val drawnTourStaticAnchors = remember { HashMap<StaticCoLocatedKey, Pair<Offset, Float>>() }
     val lastCatalogLayoutKey = remember { arrayOfNulls<Any>(1) }
     val solarLayoutIndices = remember { IntArray(2) { -1 } }
     val moonLayoutAngles = remember { FloatArray(2) }
@@ -814,6 +880,24 @@ fun SkyMapView(
             width = with(density) { 2.dp.toPx() },
             pathEffect = fovDashEffect
         )
+    }
+    val strokeObservingListHaloUpcoming = remember(density) {
+        with(density) {
+            Stroke(
+                width = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.5.dp.toPx()), 0f)
+            )
+        }
+    }
+    val strokeObservingListHaloPrevious = remember(density) {
+        with(density) {
+            Stroke(
+                width = 1.25.dp.toPx(),
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 4.5.dp.toPx()), 0f)
+            )
+        }
     }
     val strokeConstellation = remember(density) { Stroke(width = with(density) { 1.5.dp.toPx() }) }
     val strokeZenithCircle = remember(density) { Stroke(width = with(density) { 1.5.dp.toPx() }) }
@@ -972,7 +1056,11 @@ fun SkyMapView(
                         val tapDsoScale =
                             SkyMapTuning.dsoScaleForFov(viewModel.skyMapFov) * viewModel.textSize.scale
                         val tapped = findTappedSkyObject(
-                            items = placedCatalogItems,
+                            items = if (drawnPlaybackMarkers.isEmpty()) {
+                                placedCatalogItems
+                            } else {
+                                placedCatalogItems + drawnPlaybackMarkers
+                            },
                             stars = drawnStars,
                             starXs = placedStarXs,
                             starYs = placedStarYs,
@@ -1612,6 +1700,32 @@ fun SkyMapView(
                 }
             }
 
+            drawnPlaybackMarkers.clear()
+            if (playback != null) {
+                drawnTourAnchors.clear()
+                drawnTourStaticAnchors.clear()
+            }
+
+            fun recordTourAnchor(
+                obj: CatalogObject,
+                screenX: Float,
+                screenY: Float,
+                discRadiusPx: Float
+            ) {
+                if (playback == null) return
+                val anchorVal = Offset(screenX, screenY) to discRadiusPx
+                val key = UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)
+                if (key in playback.itemKeys) {
+                    drawnTourAnchors[key] = anchorVal
+                }
+                if (!CatalogDatabase.isDynamicObject(obj)) {
+                    val staticKey = StaticCoLocatedKey(obj.ra, obj.dec, obj.objectType)
+                    if (staticKey in playback.staticCoLocatedKeys) {
+                        drawnTourStaticAnchors[staticKey] = anchorVal
+                    }
+                }
+            }
+
             // Draw Pass 1: Decrowded Starfield Dots & Multiple Star Icons
             for (i in 0 until drawnStars.size) {
                 val obj = drawnStars[i]
@@ -1624,6 +1738,7 @@ fun SkyMapView(
                     shouldDrawMultipleStarIcon(obj, fov, isAllTypes, currentTypeFilters)
 
                 if (isMultipleStarIcon) {
+                    recordTourAnchor(obj, sx, sy, 0f)
                     val (iconVector, _) = obj.getIconAndColor(extColors)
                     val painter = catalogPainters[iconVector]
                     if (painter != null) {
@@ -1695,6 +1810,9 @@ fun SkyMapView(
                             currentTypeFilters
                         ))
                 val isSolarDisc = item.obj.isSunObject() || item.obj.isMoonObject()
+                if (!isStarDot) {
+                    recordTourAnchor(item.obj, item.screenX, item.screenY, item.discRadiusPx)
+                }
                 val painter = if (!isStarDot && !isSolarDisc) catalogPainters[iconVector] else null
 
                 if (painter != null) {
@@ -1719,6 +1837,133 @@ fun SkyMapView(
                         color = baseColor,
                         topLeft = Offset(labelRect.left, labelRect.top)
                     )
+                }
+            }
+
+            // Draw Pass 3b: Observing List Playback Markers (halo around rendered icons, diamond when zoomed out)
+            if (playback != null) {
+                val activeTargetObj = if (hasActiveTarget) targetObject else playbackCurrentLive
+                val selObjForTour = selectedObject
+                val haloPadPx = 4.dp.toPx()
+                val clampedScale = textScale.coerceIn(0.85f, 1.2f)
+                val upcomingDiamondRadiusPx = (5.5.dp * clampedScale).toPx()
+                val previousDiamondRadiusPx = (4.25.dp * clampedScale).toPx()
+                val upcomingDiamondStrokePx = 1.85.dp.toPx()
+                val previousDiamondStrokePx = 1.25.dp.toPx()
+
+                for (i in playback.items.indices) {
+                    val itemObj = playback.items[i]
+                    val liveObj = resolvePlaybackObject(itemObj)
+                    val key = UserDatabase.objectKey(liveObj.catalogLabel, liveObj.catalogEntry)
+                    val anchor = drawnTourAnchors[key]
+                        ?: if (!CatalogDatabase.isDynamicObject(liveObj)) {
+                            drawnTourStaticAnchors[
+                                StaticCoLocatedKey(liveObj.ra, liveObj.dec, liveObj.objectType)
+                            ]
+                        } else {
+                            null
+                        }
+
+                    val isSelected =
+                        selObjForTour != null && isSameOrCoLocatedCatalogObject(
+                            liveObj,
+                            selObjForTour
+                        )
+                    val isActiveTourTarget =
+                        (activeTargetObj != null && isSameOrCoLocatedCatalogObject(
+                            liveObj,
+                            activeTargetObj
+                        )) ||
+                                (hasActiveTarget &&
+                                        (stats.isTargetMatch(liveObj.ra, liveObj.dec) ||
+                                                stats.isTargetMatch(itemObj.ra, itemObj.dec)))
+
+                    if (isSelected || isActiveTourTarget) {
+                        if (isActiveTourTarget && !isSelected && anchor == null) {
+                            val pt = projection.toScreenRaDecOffset(
+                                liveObj.ra,
+                                liveObj.dec,
+                                currentFrame
+                            )
+                            if (pt.isSpecified &&
+                                pt.x >= -16f && pt.x <= size.width + 16f &&
+                                pt.y >= -16f && pt.y <= size.height + 16f
+                            ) {
+                                drawnPlaybackMarkers.add(PlacedCatalogItem(liveObj, pt.x, pt.y))
+                            }
+                        }
+                        continue
+                    }
+
+                    val isPrevious = i < playback.currentIndex
+                    val isAbove =
+                        !hasValidLocation || horizontalFrame.isAboveHorizon(liveObj.ra, liveObj.dec)
+                    val isSubdued = isPrevious || !isAbove
+                    val markerColor = when {
+                        !isAbove -> extColors.skyBelowHorizon
+                        isPrevious -> extColors.observingListMarkerPrevious
+                        else -> extColors.observingListMarker
+                    }
+
+                    if (anchor != null) {
+                        val (center, discR) = anchor
+                        val haloRadius = maxOf(iconSize * 0.68f, discR + haloPadPx)
+                        drawCircle(
+                            color = markerColor,
+                            radius = haloRadius,
+                            center = center,
+                            style = if (isSubdued) {
+                                strokeObservingListHaloPrevious
+                            } else {
+                                strokeObservingListHaloUpcoming
+                            }
+                        )
+                    } else {
+                        val pt =
+                            projection.toScreenRaDecOffset(liveObj.ra, liveObj.dec, currentFrame)
+                        if (pt.isSpecified &&
+                            pt.x >= -16f && pt.x <= size.width + 16f &&
+                            pt.y >= -16f && pt.y <= size.height + 16f
+                        ) {
+                            val diamondRadiusPx =
+                                if (isSubdued) previousDiamondRadiusPx else upcomingDiamondRadiusPx
+                            val diamondStrokePx =
+                                if (isSubdued) previousDiamondStrokePx else upcomingDiamondStrokePx
+                            val top = Offset(pt.x, pt.y - diamondRadiusPx)
+                            val right = Offset(pt.x + diamondRadiusPx, pt.y)
+                            val bottom = Offset(pt.x, pt.y + diamondRadiusPx)
+                            val left = Offset(pt.x - diamondRadiusPx, pt.y)
+                            drawLine(
+                                markerColor,
+                                top,
+                                right,
+                                strokeWidth = diamondStrokePx,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                markerColor,
+                                right,
+                                bottom,
+                                strokeWidth = diamondStrokePx,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                markerColor,
+                                bottom,
+                                left,
+                                strokeWidth = diamondStrokePx,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                markerColor,
+                                left,
+                                top,
+                                strokeWidth = diamondStrokePx,
+                                cap = StrokeCap.Round
+                            )
+                            drawnPlaybackMarkers.add(PlacedCatalogItem(liveObj, pt.x, pt.y))
+                        }
+                    }
                 }
             }
 
@@ -1810,15 +2055,21 @@ fun SkyMapView(
             }
 
             // 9. Target Marker & Bearing Line
-            val targetRa = stats.targetRa
-            val targetDec = stats.targetDec
-            if (viewModel.isEngineRunning && targetRa != null && targetDec != null) {
-                val tPt = projection.toScreenRaDecOffset(targetRa, targetDec, currentFrame)
+            val bracketRa = if (hasActiveTarget) targetRa else playbackCurrentLive?.ra
+            val bracketDec = if (hasActiveTarget) targetDec else playbackCurrentLive?.dec
+            if (bracketRa != null && bracketDec != null) {
+                val tPt = projection.toScreenRaDecOffset(bracketRa, bracketDec, currentFrame)
                 if (tPt.isSpecified) {
                     var targetDiscRadiusPx = 0f
                     for (i in 0 until placedCatalogItems.size) {
                         val item = placedCatalogItems[i]
-                        if (item.isTarget) {
+                        val matches = if (hasActiveTarget) {
+                            item.isTarget
+                        } else {
+                            playbackCurrentLive != null &&
+                                    isSameOrCoLocatedCatalogObject(item.obj, playbackCurrentLive)
+                        }
+                        if (matches) {
                             targetDiscRadiusPx = item.discRadiusPx
                             break
                         }
@@ -1877,17 +2128,19 @@ fun SkyMapView(
                         strokeWidth = stroke
                     )
 
-                    // Guide line from camera boresight/alignment reticle to target
-                    val guideStart = alignPt ?: projectCameraBoresight()
+                    // Guide line from camera boresight/alignment reticle to target (only during active GoTo/Push-To)
+                    if (hasActiveTarget) {
+                        val guideStart = alignPt ?: projectCameraBoresight()
 
-                    if (guideStart != null) {
-                        drawLine(
-                            color = extColors.targetGuideLine,
-                            start = guideStart,
-                            end = tPt,
-                            strokeWidth = 1.5.dp.toPx(),
-                            pathEffect = targetDottedEffect
-                        )
+                        if (guideStart != null) {
+                            drawLine(
+                                color = extColors.targetGuideLine,
+                                start = guideStart,
+                                end = tPt,
+                                strokeWidth = 1.5.dp.toPx(),
+                                pathEffect = targetDottedEffect
+                            )
+                        }
                     }
                 }
             }
@@ -1994,19 +2247,24 @@ fun SkyMapView(
             }
         }
         val showManualOverlay = canShowManualSlew && showManualSlewOverlay
-        val hasActiveTarget =
-            viewModel.isEngineRunning && stats.targetRa != null && stats.targetDec != null
 
         if (showManualOverlay) {
-            val liftHintAboveTarget = hasActiveTarget && (maxWidth - safeStart - hudEnd) < 460.dp
+            val hasBottomTargetStack = hasActiveTarget || playback != null
+            val liftHintAboveTarget =
+                hasBottomTargetStack && (maxWidth - safeStart - hudEnd) < 460.dp
             val edgeClearance = 56.dp
-            val oppositeClearance = if (hasActiveTarget && !liftHintAboveTarget) 168.dp else 12.dp
+            val oppositeClearance =
+                if (hasBottomTargetStack && !liftHintAboveTarget) 168.dp else 12.dp
             MountManualSlewOverlay(
                 viewModel = viewModel,
                 hintPadding = PaddingValues(
                     start = safeStart + if (isReversed) edgeClearance else oppositeClearance,
                     end = hudEnd + if (isReversed) oppositeClearance else edgeClearance,
-                    bottom = if (liftHintAboveTarget) hudBottom + 136.dp else hudBottom + 8.dp
+                    bottom = if (liftHintAboveTarget) {
+                        hudBottom + if (playback != null) 182.dp else 136.dp
+                    } else {
+                        hudBottom + 8.dp
+                    }
                 ),
                 onActivePointerChange = onManualSlewPointerChange
             )
@@ -2374,17 +2632,18 @@ fun SkyMapView(
                         viewModel.stopManualMountSlew()
                         viewModel.abortMountSlew()
                     },
-                    border = BorderStroke(1.dp, extColors.ctaStop),
+                    border = BorderStroke(1.5.dp, extColors.ctaStop),
                     colors = IconButtonDefaults.outlinedIconButtonColors(
-                        containerColor = extColors.mapOverlaySurface
+                        containerColor = extColors.ctaStop.copy(alpha = 0.14f)
                     ),
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Stop,
+                        imageVector = Icons.Default.Dangerous,
                         contentDescription = stringResource(Res.string.cd_slew_stop),
-                        tint = extColors.ctaStop
+                        tint = extColors.ctaStop,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
@@ -2444,128 +2703,272 @@ fun SkyMapView(
             }
         }
 
-        // Overlay Bottom: Target Object Bubble & Mini Guidance Bubble (shown only when a GoTo is active)
-        if (hasActiveTarget) {
-            val guidanceWidth = 88.dp * 16f / 9f
-            val targetDisplayName = targetObject?.skyMapLabel ?: stringResource(
-                Res.string.format_ra_dec,
-                String.format("%.2f", stats.targetRa),
-                String.format("%.2f", stats.targetDec)
-            )
-
+        // Overlay Bottom: Observing List Playback Controls, Target Bubble, Mini Guidance & Sky Time Machine
+        if (hasActiveTarget || playback != null || !viewModel.isEngineRunning) {
             Column(
-                modifier = Modifier
-                    .align(if (isReversed) Alignment.BottomEnd else Alignment.BottomStart)
-                    .padding(
-                        start = if (isReversed) 0.dp else safeStart,
-                        end = if (isReversed) hudEnd else 0.dp,
-                        bottom = hudBottom
-                    )
-                    .width(guidanceWidth),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Target Object Bubble (Tappable, accent border)
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showTargetPopup = true },
-                    colors = CardDefaults.cardColors(
-                        containerColor = extColors.mapOverlaySurface,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    border = BorderStroke(1.dp, extColors.targetMarker),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = targetDisplayName,
-                            style = TextStyle(
-                                fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = extColors.targetMarker,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // Mini Guidance Bubble (Untappable, outline border)
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
-                    colors = CardDefaults.cardColors(
-                        containerColor = extColors.mapOverlaySurface,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    border = BorderStroke(1.dp, extColors.hudCardBorder),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        GuidanceDisplay(
-                            stats = stats,
-                            isAltAz = viewModel.guidanceMode == "alt_az",
-                            isLowPowerMode = false,
-                            isImuEnabled = viewModel.settingsManager.motionSensorMode != 0,
-                            isCompactLayout = false
-                        )
-                    }
-                }
-            }
-        }
-
-
-        // Overlay Bottom: Sky Time Machine (opposite Zoom +/-, shown only when engine is stopped)
-        if (!viewModel.isEngineRunning) {
-            SkyTimeControlOverlay(
-                isExpanded = showTimeBar,
-                isSimulatedActive = viewModel.isSimulatedTimeActive,
-                effectiveTimeMs = effectiveTimeMs,
-                selectedStep = selectedTimeStep,
-                isReversed = isReversed,
-                is24Hour = is24Hour,
-                onToggleExpanded = {
-                    if (!hasValidLocation) {
-                        viewModel.showLocationDialog = true
-                    } else {
-                        showTimeBar = !showTimeBar
-                    }
-                },
-                onSelectStep = {
-                    @Suppress("AssignedValueIsNeverRead")
-                    selectedTimeStep = it
-                },
-                onStep = { direction ->
-                    val base = viewModel.effectiveSkyTimeMs()
-                    viewModel.setSimulatedTime(
-                        stepSkyTimeMillis(
-                            baseEpochMs = base,
-                            step = selectedTimeStep,
-                            direction = direction
-                        )
-                    )
-                },
-                onOpenPicker = { showTimePicker = true },
-                onResetNow = { viewModel.resetSimulatedTime() },
                 modifier = Modifier
                     .align(if (isReversed) Alignment.BottomEnd else Alignment.BottomStart)
                     .padding(
                         start = if (isReversed) safeStart + 52.dp else safeStart,
                         end = if (isReversed) hudEnd else hudEnd + 52.dp,
                         bottom = hudBottom
+                    ),
+                horizontalAlignment = if (isReversed) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasActiveTarget || playback != null) {
+                    val guidanceWidth = 88.dp * 16f / 9f
+                    val targetDisplayName = if (hasActiveTarget) {
+                        targetObject?.skyMapLabel ?: stringResource(
+                            Res.string.format_ra_dec,
+                            String.format("%.2f", targetRa),
+                            String.format("%.2f", targetDec)
+                        )
+                    } else {
+                        playbackCurrentLive?.skyMapLabel.orEmpty()
+                    }
+                    val isPreviewBelowHorizon = !hasActiveTarget &&
+                            playbackCurrentLive != null &&
+                            hasValidLocation &&
+                            !horizontalFrame.isAboveHorizon(
+                                playbackCurrentLive.ra,
+                                playbackCurrentLive.dec
+                            )
+                    val targetBubbleTextColor = when {
+                        hasActiveTarget -> extColors.targetMarker
+                        isPreviewBelowHorizon -> extColors.skyBelowHorizon
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+
+                    Column(
+                        modifier = Modifier.width(guidanceWidth),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (playback != null) {
+                            val isPlaybackObjEligible: (CatalogObject) -> Boolean = { obj ->
+                                !hasValidLocation || horizontalFrame.isAboveHorizon(obj.ra, obj.dec)
+                            }
+                            val canStepPrev = findNextPlayableIndex(
+                                items = playback.items,
+                                fromExclusive = playback.currentIndex,
+                                step = -1
+                            ) { isPlaybackObjEligible(resolvePlaybackObject(it)) } != null
+                            val canStepNext = findNextPlayableIndex(
+                                items = playback.items,
+                                fromExclusive = playback.currentIndex,
+                                step = 1
+                            ) { isPlaybackObjEligible(resolvePlaybackObject(it)) } != null
+
+                            @Composable
+                            fun stepButton(
+                                delta: Int,
+                                enabled: Boolean,
+                                icon: ImageVector,
+                                contentDescription: String
+                            ) {
+                                OutlinedIconButton(
+                                    onClick = {
+                                        viewModel.stepObservingListPlayback(
+                                            delta = delta,
+                                            isEligible = isPlaybackObjEligible,
+                                            resolveObject = ::resolvePlaybackObject
+                                        )
+                                    },
+                                    enabled = enabled,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (enabled) extColors.mapButtonBorder else extColors.mapButtonDisabledBorder
+                                    ),
+                                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                                        containerColor = extColors.mapOverlaySurface,
+                                        disabledContainerColor = extColors.mapButtonDisabledSurface
+                                    ),
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = contentDescription,
+                                        tint = if (enabled) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            extColors.mapButtonDisabledIcon
+                                        }
+                                    )
+                                }
+                            }
+
+                            val stopButton: @Composable () -> Unit = {
+                                OutlinedIconButton(
+                                    onClick = { viewModel.stopObservingListPlayback() },
+                                    border = BorderStroke(1.dp, extColors.mapButtonBorder),
+                                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                                        containerColor = extColors.mapOverlaySurface
+                                    ),
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = stringResource(Res.string.cd_stop_observing_list),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            val prevCd = stringResource(Res.string.cd_prev_list_object)
+                            val nextCd = stringResource(Res.string.cd_next_list_object)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isReversed) {
+                                    stopButton()
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    stepButton(-1, canStepPrev, Icons.Default.SkipPrevious, prevCd)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    stepButton(1, canStepNext, Icons.Default.SkipNext, nextCd)
+                                } else {
+                                    stepButton(-1, canStepPrev, Icons.Default.SkipPrevious, prevCd)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    stepButton(1, canStepNext, Icons.Default.SkipNext, nextCd)
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    stopButton()
+                                }
+                            }
+                        }
+
+                        // Target Object Bubble (Tappable)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showTargetPopup = true },
+                            colors = CardDefaults.cardColors(
+                                containerColor = extColors.mapOverlaySurface,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasActiveTarget) extColors.targetMarker else extColors.hudCardBorder
+                            ),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (playback != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = targetDisplayName,
+                                            style = TextStyle(
+                                                fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = targetBubbleTextColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                Res.string.format_list_progress,
+                                                playback.currentIndex + 1,
+                                                playback.items.size
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extColors.secondaryText,
+                                            softWrap = false
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = targetDisplayName,
+                                        style = TextStyle(
+                                            fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = targetBubbleTextColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // Mini Guidance Bubble (Untappable, outline border; only during active GoTo/Push-To)
+                        if (hasActiveTarget) {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = extColors.mapOverlaySurface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, extColors.hudCardBorder),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    GuidanceDisplay(
+                                        stats = stats,
+                                        isAltAz = viewModel.guidanceMode == "alt_az",
+                                        isLowPowerMode = false,
+                                        isImuEnabled = viewModel.settingsManager.motionSensorMode != 0,
+                                        isCompactLayout = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sky Time Machine (shown only when engine is stopped)
+                if (!viewModel.isEngineRunning) {
+                    SkyTimeControlOverlay(
+                        isExpanded = showTimeBar,
+                        isSimulatedActive = viewModel.isSimulatedTimeActive,
+                        effectiveTimeMs = effectiveTimeMs,
+                        selectedStep = selectedTimeStep,
+                        isReversed = isReversed,
+                        is24Hour = is24Hour,
+                        onToggleExpanded = {
+                            if (!hasValidLocation) {
+                                viewModel.showLocationDialog = true
+                            } else {
+                                showTimeBar = !showTimeBar
+                            }
+                        },
+                        onSelectStep = {
+                            selectedTimeStep = it
+                        },
+                        onStep = { direction ->
+                            val base = viewModel.effectiveSkyTimeMs()
+                            viewModel.setSimulatedTime(
+                                stepSkyTimeMillis(
+                                    baseEpochMs = base,
+                                    step = selectedTimeStep,
+                                    direction = direction
+                                )
+                            )
+                        },
+                        onOpenPicker = { showTimePicker = true },
+                        onResetNow = { viewModel.resetSimulatedTime() }
                     )
-            )
+                }
+            }
         }
 
         if (showTimePicker && !viewModel.isEngineRunning) {
@@ -2592,7 +2995,7 @@ fun SkyMapView(
         if (obj != null) {
             ObjectInfoPopup(
                 coords = obj.ra to obj.dec,
-                catalogObject = obj,
+                catalogObject = obj.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL },
                 viewModel = viewModel,
                 timeMs = effectiveTimeMs,
                 onDismiss = { selectedObject = null },
@@ -2606,21 +3009,31 @@ fun SkyMapView(
         }
 
         // Target Object Info Popup (opened by tapping Target Object Bubble)
-        if (showTargetPopup && viewModel.isEngineRunning && stats.targetRa != null && stats.targetDec != null) {
-            val coords = stats.targetRa to stats.targetDec
-            ObjectInfoPopup(
-                coords = coords,
-                catalogObject = targetObject,
-                viewModel = viewModel,
-                timeMs = effectiveTimeMs,
-                onDismiss = { showTargetPopup = false },
-                altAz = calculateOptionalAltAz(
-                    viewModel.hasValidLocation,
-                    coords.first,
-                    coords.second,
-                    horizontalFrame
-                ),
-            )
+        if (showTargetPopup) {
+            val popupCoords = when {
+                hasActiveTarget -> targetRa to targetDec
+                playbackCurrentLive != null -> playbackCurrentLive.ra to playbackCurrentLive.dec
+                else -> null
+            }
+            val popupCatalogObj = when {
+                hasActiveTarget -> targetObject
+                else -> playbackCurrentLive
+            }?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
+            if (popupCoords != null) {
+                ObjectInfoPopup(
+                    coords = popupCoords,
+                    catalogObject = popupCatalogObj,
+                    viewModel = viewModel,
+                    timeMs = effectiveTimeMs,
+                    onDismiss = { showTargetPopup = false },
+                    altAz = calculateOptionalAltAz(
+                        viewModel.hasValidLocation,
+                        popupCoords.first,
+                        popupCoords.second,
+                        horizontalFrame
+                    ),
+                )
+            }
         }
 
         // Engine Stats Full Popup
@@ -2656,6 +3069,12 @@ fun SkyMapView(
             }
         }
     }
+}
+
+private fun isSameOrCoLocatedCatalogObject(a: CatalogObject, b: CatalogObject): Boolean {
+    if (a.catalogLabel == b.catalogLabel && a.catalogEntry == b.catalogEntry) return true
+    if (CatalogDatabase.isDynamicObject(a) || CatalogDatabase.isDynamicObject(b)) return false
+    return a.ra == b.ra && a.dec == b.dec && a.objectType == b.objectType
 }
 
 private fun resolveSkyHorizontalFrame(

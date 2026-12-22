@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -108,7 +110,7 @@ private data class TimedImportBanner(
 fun ObservingListsDialog(
     viewModel: MainViewModel,
     onDismiss: () -> Unit,
-    onGoTo: (Double, Double, Double) -> Unit,
+    onGoTo: (Double, Double, Double, String?) -> Unit,
     onCenter: (Double, Double) -> Unit
 ) {
     val extColors = LocalOliveExtendedColors.current
@@ -1136,6 +1138,66 @@ fun ObservingListsDialog(
                                         showAddObjectsDialog = true
                                     }
                                 )
+                                val isThisListPlaying =
+                                    viewModel.activeListPlayback?.listId == activeManualList.id
+                                if (isThisListPlaying || (loadedView == selectedView && !isLoading && displayedEntries.isNotEmpty())) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    IconBarItem(
+                                        icon = if (isThisListPlaying) Default.Stop else Default.PlayArrow,
+                                        label = stringResource(
+                                            if (isThisListPlaying) Res.string.btn_stop else Res.string.btn_tour_list
+                                        ),
+                                        iconTint = if (isThisListPlaying) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        labelColor = if (isThisListPlaying) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        onClick = {
+                                            hideKeyboard()
+                                            if (isThisListPlaying) {
+                                                viewModel.stopObservingListPlayback()
+                                            } else {
+                                                val horizontalFrame =
+                                                    if (MainViewModel.isValidCoordinate(lat, lon) &&
+                                                        lat != null && lon != null
+                                                    ) {
+                                                        AstrometryUtils.horizontalFrame(
+                                                            lat,
+                                                            lon,
+                                                            currentTimeMs
+                                                        )
+                                                    } else {
+                                                        null
+                                                    }
+                                                val started = viewModel.startObservingListPlayback(
+                                                    listId = activeManualList.id,
+                                                    items = displayedEntries.map { it.catalogObject },
+                                                    isEligible = { obj ->
+                                                        horizontalFrame == null ||
+                                                                horizontalFrame.isAboveHorizon(
+                                                                    obj.ra,
+                                                                    obj.dec
+                                                                )
+                                                    }
+                                                )
+                                                if (started) {
+                                                    onDismiss()
+                                                } else {
+                                                    showImportBanner(
+                                                        ImportBanner.Message(
+                                                            Res.string.msg_no_list_objects_above_horizon
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1377,7 +1439,17 @@ fun ObservingListsDialog(
                                                     selectedObject = obj
                                                 },
                                                 onCenter = { onCenter(obj.ra, obj.dec) },
-                                                onGoTo = { onGoTo(obj.ra, obj.dec, 2000.0) }
+                                                onGoTo = {
+                                                    onGoTo(
+                                                        obj.ra,
+                                                        obj.dec,
+                                                        2000.0,
+                                                        UserDatabase.objectKey(
+                                                            obj.catalogLabel,
+                                                            obj.catalogEntry
+                                                        )
+                                                    )
+                                                }
                                             )
                                             HorizontalDivider()
                                         }

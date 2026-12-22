@@ -466,4 +466,42 @@ class UserDatabaseTest {
         assertEquals(null, CatalogDatabase.parseCatalogDesignation("Sirius"))
         assertEquals(null, CatalogDatabase.parseCatalogDesignation(""))
     }
+
+    @Test
+    fun observingListPlaybackSkipsIneligibleAndStopsAtBoundaries() {
+        fun item(id: Int, entry: String) = CatalogObject(
+            id = id,
+            catalogLabel = "M",
+            catalogEntry = entry,
+            ra = id * 10.0,
+            dec = 0.0,
+            constellation = null,
+            objectType = "Galaxy",
+            broadCategory = "Galaxy",
+            magnitude = null,
+            surfaceBrightness = null,
+            angularSize = null,
+            commonName = null,
+            description = null,
+            copyright = null
+        )
+
+        val items = listOf(item(1, "1"), item(2, "2"), item(3, "3"), item(4, "4"))
+        val above = setOf("2", "4")
+        val eligible: (CatalogObject) -> Boolean = { it.catalogEntry in above }
+
+        // Initial selection skips below-horizon item 0 and lands on item 1; all-ineligible returns null
+        assertEquals(1, findNextPlayableIndex(items, -1, 1, eligible))
+        assertEquals(null, findNextPlayableIndex(items, -1, 1) { false })
+
+        // Forward and backward stepping skip ineligible entries and stop without wrapping at edges
+        assertEquals(3, findNextPlayableIndex(items, 1, 1, eligible))
+        assertEquals(null, findNextPlayableIndex(items, 3, 1, eligible))
+        assertEquals(1, findNextPlayableIndex(items, 3, -1, eligible))
+        assertEquals(null, findNextPlayableIndex(items, 1, -1, eligible))
+
+        // Stepping from an entry that has since set below the horizon still advances cleanly
+        assertEquals(3, findNextPlayableIndex(items, 2, 1, eligible))
+        assertEquals(1, findNextPlayableIndex(items, 2, -1, eligible))
+    }
 }

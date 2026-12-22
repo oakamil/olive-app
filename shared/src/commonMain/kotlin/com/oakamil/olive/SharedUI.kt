@@ -741,7 +741,11 @@ fun ObjectInfoPopup(
                         labelColor = MaterialTheme.colorScheme.primary,
                         singleLine = true,
                         onClick = {
-                            viewModel.setGoToTarget(coords.first, coords.second)
+                            viewModel.setGoToTarget(
+                                coords.first,
+                                coords.second,
+                                targetKey = targetRef.objectKey
+                            )
                             onCloseToMap()
                         },
                     )

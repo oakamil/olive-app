@@ -44,6 +44,7 @@ val GoldCluster = Color(0xFFFBBF24)
 val OchrePlanet = Color(0xFFFB923C)
 val MintComet = Color(0xFF34D399)
 val IceDoubleStar = Color(0xFF67E8F9)
+val RoseTour = Color(0xFFF78CC2)
 
 val CosmicNavyPrimaryContainer = Color(0xFF2D2315)
 val CosmicNavySecondaryContainer = Color(0xFF152A3C)
@@ -87,6 +88,8 @@ data class OliveExtendedColors(
     val targetMarker: Color,
     val targetGuideLine: Color,
     val selectedRing: Color,
+    val observingListMarker: Color,
+    val observingListMarkerPrevious: Color,
     val catGalaxy: Color,
     val catNebula: Color,
     val catCluster: Color,
@@ -130,6 +133,8 @@ private val NightVisionExtendedColors = OliveExtendedColors(
     targetMarker = PureRed,
     targetGuideLine = PureRed.copy(alpha = 0.5f),
     selectedRing = PureRed,
+    observingListMarker = PureRed,
+    observingListMarkerPrevious = DarkRed.copy(alpha = 0.8f),
     catGalaxy = PureRed,
     catNebula = PureRed,
     catCluster = PureRed,
@@ -173,6 +178,8 @@ private val DayVisionExtendedColors = OliveExtendedColors(
     targetMarker = CelestialAmber,
     targetGuideLine = CelestialAmber.copy(alpha = 0.6f),
     selectedRing = CelestialAmber,
+    observingListMarker = RoseTour,
+    observingListMarkerPrevious = RoseTour.copy(alpha = 0.4f),
     catGalaxy = LilacGalaxy,
     catNebula = CyanNebula,
     catCluster = GoldCluster,

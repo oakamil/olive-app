@@ -465,6 +465,12 @@
     <string name="format_obs_time_count">%1$s · %2$d logs</string>
     <string name="status_logged_without_notes">Logged without notes</string>
     <string name="btn_add_objects">Add</string>
+    <string name="btn_tour_list">Tour</string>
+    <string name="cd_stop_observing_list">Stop observing list</string>
+    <string name="cd_prev_list_object">Previous list object</string>
+    <string name="cd_next_list_object">Next list object</string>
+    <string name="msg_no_list_objects_above_horizon">No objects in this list are currently above the horizon.</string>
+    <string name="format_list_progress">%1$d/%2$d</string>
     <string name="title_add_to_list">Add to %1$s</string>
     <string name="hint_search_catalog_to_add">Search catalog to add objects…</string>
     <string name="format_in_lists_header">Observing Lists (%1$d)</string>

@@ -556,8 +556,8 @@ fun MainScreen(
             SkyCatalogDialog(
                 viewModel = viewModel,
                 onDismiss = { viewModel.showCatalog = false },
-                onGoTo = { ra, dec, epoch ->
-                    viewModel.setGoToTarget(ra, dec, epoch)
+                onGoTo = { ra, dec, epoch, targetKey ->
+                    viewModel.setGoToTarget(ra, dec, epoch, targetKey)
                     viewModel.showCatalog = false
                 },
                 onCenter = { ra, dec ->
@@ -571,8 +571,8 @@ fun MainScreen(
             ObservingListsDialog(
                 viewModel = viewModel,
                 onDismiss = { viewModel.showObservingLists = false },
-                onGoTo = { ra, dec, epoch ->
-                    viewModel.setGoToTarget(ra, dec, epoch)
+                onGoTo = { ra, dec, epoch, targetKey ->
+                    viewModel.setGoToTarget(ra, dec, epoch, targetKey)
                     viewModel.showObservingLists = false
                 },
                 onCenter = { ra, dec ->

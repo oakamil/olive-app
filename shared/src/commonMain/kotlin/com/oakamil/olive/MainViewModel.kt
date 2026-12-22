@@ -42,6 +42,39 @@ data class ResolvedListEntry(
     val observationIds: List<Long> = emptyList()
 )
 
+/** Active observing-list playback ("tour mode") snapshot. */
+data class ObservingListPlayback(
+    val listId: Long,
+    val items: List<CatalogObject>,
+    val currentIndex: Int
+) {
+    val currentObject: CatalogObject get() = items[currentIndex]
+    val itemKeys: Set<String> = items.mapTo(HashSet(items.size)) {
+        UserDatabase.objectKey(it.catalogLabel, it.catalogEntry)
+    }
+    val staticCoLocatedKeys: Set<StaticCoLocatedKey> = buildSet {
+        for (obj in items) {
+            if (!CatalogDatabase.isDynamicObject(obj)) {
+                add(StaticCoLocatedKey(obj.ra, obj.dec, obj.objectType))
+            }
+        }
+    }
+}
+
+fun findNextPlayableIndex(
+    items: List<CatalogObject>,
+    fromExclusive: Int,
+    step: Int,
+    isEligible: (CatalogObject) -> Boolean
+): Int? {
+    var idx = fromExclusive + step
+    while (idx in items.indices) {
+        if (isEligible(items[idx])) return idx
+        idx += step
+    }
+    return null
+}
+
 /**
  * Shared KMP state holder bridging Compose UI with the native plate-solving engine ([EngineBridge]),
  * internal/UVC cameras, SQLite catalog and user databases, ephemeris queries, and local HiPS sky
@@ -1131,6 +1164,9 @@ open class MainViewModel(
             if (lastSelectedObservingListId == listId) {
                 lastSelectedObservingListId = -1L
             }
+            if (activeListPlayback?.listId == listId) {
+                stopObservingListPlayback()
+            }
             refreshUserDataLocked()
         }
     }
@@ -1162,6 +1198,49 @@ open class MainViewModel(
         runUserDbWrite {
             withContext(Dispatchers.IO) {
                 userDb.removeObjectFromList(listId, catalogLabel, catalogEntry)
+            }
+            val playback = activeListPlayback
+            if (playback != null && playback.listId == listId) {
+                val removedKey = UserDatabase.objectKey(catalogLabel, catalogEntry)
+                val removedIdx = playback.items.indexOfFirst {
+                    UserDatabase.objectKey(it.catalogLabel, it.catalogEntry) == removedKey
+                }
+                if (removedIdx >= 0) {
+                    val updatedItems =
+                        playback.items.toMutableList().apply { removeAt(removedIdx) }
+                    if (updatedItems.isEmpty()) {
+                        stopObservingListPlayback()
+                    } else if (removedIdx == playback.currentIndex && isMountActiveOrPending) {
+                        activeListPlayback = null
+                    } else if (removedIdx != playback.currentIndex) {
+                        val updatedIndex =
+                            if (removedIdx < playback.currentIndex) playback.currentIndex - 1
+                            else playback.currentIndex
+                        activeListPlayback =
+                            ObservingListPlayback(listId, updatedItems, updatedIndex)
+                    } else {
+                        val lat = currentLat
+                        val lon = currentLon
+                        val frame = if (isValidCoordinate(lat, lon) && lat != null && lon != null) {
+                            AstrometryUtils.horizontalFrame(lat, lon, effectiveSkyTimeMs())
+                        } else {
+                            null
+                        }
+                        val isEligible: (CatalogObject) -> Boolean = { obj ->
+                            frame == null || frame.isAboveHorizon(obj.ra, obj.dec)
+                        }
+                        val nextIndex =
+                            findNextPlayableIndex(updatedItems, removedIdx - 1, 1, isEligible)
+                                ?: findNextPlayableIndex(updatedItems, removedIdx, -1, isEligible)
+                        if (nextIndex == null) {
+                            stopObservingListPlayback()
+                        } else {
+                            activeListPlayback =
+                                ObservingListPlayback(listId, updatedItems, nextIndex)
+                            activatePlaybackObject(updatedItems[nextIndex])
+                        }
+                    }
+                }
             }
             refreshUserDataLocked()
         }
@@ -2002,6 +2081,7 @@ open class MainViewModel(
         lastCalibratedFocus = null
         lastSeenSyncFailureSeq = 0
         activeSyncFailure = null
+        activeListPlayback = null
         resetMountSessionState()
     }
 
@@ -2016,6 +2096,7 @@ open class MainViewModel(
         lastCalibratedFocus = null
         lastSeenSyncFailureSeq = 0
         activeSyncFailure = null
+        activeListPlayback = null
         currentLat = lat
         currentLon = lon
         currentZoom = initialZoom
@@ -2471,9 +2552,12 @@ open class MainViewModel(
         engine.updateUvcStacking(uvcStacking)
     }
 
-    // --- GoTo Target, Telescope Sync & Alignment ---
+    // --- GoTo Target, Observing List Playback, Telescope Sync & Alignment ---
 
-    fun setGoToTarget(ra: Double, dec: Double, epoch: Double = 2000.0) {
+    var activeListPlayback by mutableStateOf<ObservingListPlayback?>(null)
+        private set
+
+    private fun applyGoToTarget(ra: Double, dec: Double, epoch: Double = 2000.0) {
         if (canTriggerGoToNow) {
             engine.setGoToTarget(ra, dec, epoch)
             skyMapCenterTarget = null
@@ -2487,7 +2571,100 @@ open class MainViewModel(
         }
     }
 
+    private fun activatePlaybackObject(obj: CatalogObject) {
+        if (isEngineRunning && canTriggerGoToNow) {
+            applyGoToTarget(obj.ra, obj.dec, 2000.0)
+        } else {
+            if (isEngineRunning) {
+                engine.clearGoToTarget()
+            }
+            skyMapCameraLocked = false
+            skyMapCenterTarget = Pair(obj.ra, obj.dec)
+        }
+    }
+
+    fun startObservingListPlayback(
+        listId: Long,
+        items: List<CatalogObject>,
+        isEligible: (CatalogObject) -> Boolean
+    ): Boolean {
+        val firstIndex = findNextPlayableIndex(items, -1, 1, isEligible) ?: return false
+        activeListPlayback = ObservingListPlayback(listId, items, firstIndex)
+        activatePlaybackObject(items[firstIndex])
+        return true
+    }
+
+    fun stepObservingListPlayback(
+        delta: Int,
+        isEligible: (CatalogObject) -> Boolean,
+        resolveObject: (CatalogObject) -> CatalogObject
+    ) {
+        val playback = activeListPlayback ?: return
+        val resolvedItems = playback.items.map(resolveObject)
+        val nextIndex = findNextPlayableIndex(
+            items = resolvedItems,
+            fromExclusive = playback.currentIndex,
+            step = delta,
+            isEligible = isEligible
+        ) ?: return
+        activeListPlayback = playback.copy(items = resolvedItems, currentIndex = nextIndex)
+        activatePlaybackObject(resolvedItems[nextIndex])
+    }
+
+    fun stopObservingListPlayback() {
+        activeListPlayback = null
+        if (isEngineRunning) {
+            if (engineStats.mountState.isSlewActive) {
+                abortMountSlew()
+            }
+            clearGoToTarget()
+        }
+    }
+
+    fun setGoToTarget(
+        ra: Double,
+        dec: Double,
+        epoch: Double = 2000.0,
+        targetKey: String? = null
+    ) {
+        val playback = activeListPlayback
+        if (playback != null) {
+            val keyMatchIndex = if (targetKey != null) {
+                playback.items.indexOfFirst {
+                    UserDatabase.objectKey(it.catalogLabel, it.catalogEntry) == targetKey
+                }
+            } else {
+                -1
+            }
+            val matchIndex = if (keyMatchIndex >= 0) {
+                keyMatchIndex
+            } else {
+                playback.items.indexOfFirst {
+                    AstrometryUtils.angularDistance(it.ra, it.dec, ra, dec) < 0.05
+                }
+            }
+            activeListPlayback = if (matchIndex >= 0) {
+                val matched = playback.items[matchIndex]
+                val updatedItems =
+                    if (CatalogDatabase.isDynamicObject(matched) &&
+                        (matched.ra != ra || matched.dec != dec)
+                    ) {
+                        playback.items.toMutableList().apply {
+                            this[matchIndex] = matched.copy(ra = ra, dec = dec)
+                        }
+                    } else {
+                        playback.items
+                    }
+                playback.copy(items = updatedItems, currentIndex = matchIndex)
+            } else {
+                null
+            }
+        }
+        applyGoToTarget(ra, dec, epoch)
+    }
+
     fun clearGoToTarget() {
+        activeListPlayback = null
         if (isEngineRunning) {
             engine.clearGoToTarget()
             Log.i("MainViewModel", "GoTo Target cleared")
