@@ -234,9 +234,9 @@ open class MainViewModel(
 
     private val _mountControlEnabled = mutableStateOf(settingsManager.mountControlEnabled)
     var mountControlEnabled: Boolean
-        get() = capabilities.isTestingBuild && _mountControlEnabled.value
+        get() = _mountControlEnabled.value
         set(value) {
-            if (!capabilities.isTestingBuild || _mountControlEnabled.value == value) return
+            if (_mountControlEnabled.value == value) return
             _mountControlEnabled.value = value
             settingsManager.mountControlEnabled = value
             if (!value) {
