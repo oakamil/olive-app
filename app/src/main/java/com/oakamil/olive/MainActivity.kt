@@ -84,6 +84,7 @@ import java.util.Collections
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.math.round
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Main Android activity hosting the Compose UI, hardware capability detection (back camera,
@@ -380,7 +381,7 @@ class MainActivity : ComponentActivity() {
                 if (isManualRefresh) {
                     val elapsed = System.currentTimeMillis() - startTime
                     if (elapsed < 500L) {
-                        delay(500L - elapsed)
+                        delay((500L - elapsed).milliseconds)
                     }
                 }
 
@@ -395,18 +396,18 @@ class MainActivity : ComponentActivity() {
                     if (isManualRefresh) {
                         viewModel.locationRefreshStatus =
                             MainViewModel.LocationRefreshStatus.SUCCESS
-                        delay(1500L)
+                        delay(1500L.milliseconds)
                     }
                 } else if (isManualRefresh) {
                     viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.FAILURE
-                    delay(1500L)
+                    delay(1500L.milliseconds)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e("OliveUI", "Error fetching location", e)
                 if (isManualRefresh) {
                     viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.FAILURE
-                    delay(1500L)
+                    delay(1500L.milliseconds)
                 }
             } finally {
                 if (isManualRefresh) {
@@ -468,7 +469,7 @@ class MainActivity : ComponentActivity() {
         settingsManager = viewModel.settingsManager
         activeCameraSelection = settingsManager.cameraSelection
 
-        settingsManager.savedLocation?.let { (lat, lon) ->
+        settingsManager.savedLocation?.let { [lat, lon] ->
             viewModel.currentLat = lat
             viewModel.currentLon = lon
         }
@@ -503,7 +504,7 @@ class MainActivity : ComponentActivity() {
 
                         while (viewModel.isEngineRunning) {
                             detectedIpAddress = getDeviceIpAddress()
-                            delay(10000)
+                            delay(10000.milliseconds)
                         }
                     } else {
                         windowController.restoreScreenBrightness()
@@ -631,16 +632,20 @@ class MainActivity : ComponentActivity() {
                                     getPreferences(MODE_PRIVATE).edit {
                                         putBoolean("has_prompted_local_network", true)
                                     }
-                                    try {
-                                        requestLocalNetworkPermissionLauncher.launch(
-                                            Manifest.permission.ACCESS_LOCAL_NETWORK
-                                        )
-                                    } catch (e: Exception) {
-                                        Log.w(
-                                            "OliveUI",
-                                            "Failed to launch local network permission prompt",
-                                            e
-                                        )
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                                        try {
+                                            requestLocalNetworkPermissionLauncher.launch(
+                                                Manifest.permission.ACCESS_LOCAL_NETWORK
+                                            )
+                                        } catch (e: Exception) {
+                                            Log.w(
+                                                "OliveUI",
+                                                "Failed to launch local network permission prompt",
+                                                e
+                                            )
+                                            resumeEngineStartIfIdle()
+                                        }
+                                    } else {
                                         resumeEngineStartIfIdle()
                                     }
                                 },
@@ -767,6 +772,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -791,7 +797,7 @@ class MainActivity : ComponentActivity() {
             tg.stopTone()
             if (newSpeed != null) {
                 tg.startTone(ToneGenerator.TONE_PROP_BEEP)
-                delay(220L - (newSpeed - 1) * 20L)
+                delay((220L - (newSpeed - 1) * 20L).milliseconds)
                 tg.startTone(ToneGenerator.TONE_PROP_BEEP)
             } else {
                 tg.startTone(ToneGenerator.TONE_PROP_NACK)
@@ -839,7 +845,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         lifecycleScope.launch {
-            delay(100)
+            delay(100.milliseconds)
             isInPipMode = isInPictureInPictureMode
         }
     }
@@ -1001,7 +1007,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun getFreshLocation(): Pair<Double, Double> {
         val locationManager = getSystemService(LOCATION_SERVICE) as? LocationManager
             ?: return Pair(MainViewModel.INVALID_COORD, MainViewModel.INVALID_COORD)
-        return withTimeoutOrNull(10000L) {
+        return withTimeoutOrNull(10000L.milliseconds) {
             suspendCancellableCoroutine { cont ->
                 val cancellationSignal = CancellationSignal()
                 cont.invokeOnCancellation {
@@ -1169,7 +1175,7 @@ class MainActivity : ComponentActivity() {
     private fun armStartupTimeout() {
         startupTimeoutJob?.cancel()
         startupTimeoutJob = lifecycleScope.launch {
-            delay(5000L)
+            delay(5000L.milliseconds)
             if (isStarting && !viewModel.isEngineRunning) {
                 Log.w("OliveUI", "Engine startup timed out! Cleaning up.")
                 isStarting = false
@@ -1366,7 +1372,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val monitor = USBMonitor.getInstance(applicationContext)
                 val ctrlBlock = runCatching { monitor.openDevice(device) }.getOrNull()
-                if (ctrlBlock == null || ctrlBlock.connection == null) {
+                if (ctrlBlock?.connection == null) {
                     Log.e(
                         "OliveUI",
                         "Failed to open USB device connection for ${device.deviceName}"
