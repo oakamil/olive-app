@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FAQ — Olive Finder</title>
-  <meta name="description" content="Frequently asked questions for Olive Finder: Auto and Manual camera settings, focus and zoom, HFR focusing, calibration resets, external USB cameras, GoTo, and CSV import/export.">
+  <meta name="description" content="Frequently asked questions for Olive Finder: Auto and Manual camera settings, focus and zoom, HFR focusing, calibration resets, external USB cameras, observing list tours, experimental Wi-Fi mount control, and CSV import/export.">
   <link rel="icon" type="image/png" href="icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -33,7 +33,8 @@
       <a href="#camera-modes">Camera Modes</a>
       <a href="#focus-calibration">Focusing &amp; Calibration</a>
       <a href="#external-cameras">External USB Cameras</a>
-      <a href="#using-olive">Sky Map &amp; Logs</a>
+      <a href="#using-olive">Sky Map &amp; Tours</a>
+      <a href="#mount-control">Mount Control</a>
       <a href="#connectivity">Connectivity &amp; Offline</a>
     </nav>
 
@@ -180,13 +181,24 @@
       </p>
     </article>
 
-    <h2 id="using-olive">Sky Map, Targets &amp; Observing Logs</h2>
+    <h2 id="using-olive">Sky Map, Tours &amp; Observing Logs</h2>
 
     <article class="faq-item" id="stop-goto">
-      <h3>How do I stop an active GoTo target?</h3>
+      <h3>How do I stop an active Push-To or GoTo target?</h3>
       <p>
-        Tap the floating <strong>target bubble</strong> (guidance card) on the sky map to open the target details sheet, then tap <strong>Stop</strong> to clear the active target and guidance arrows. If you started the GoTo from SkySafari or Stellarium, you can also tap Stop there.
+        Tap the floating <strong>target bubble</strong> (guidance card) on the sky map to open the target details sheet, then tap <strong>Stop</strong> (or <strong>Abort</strong> during an active mount slew) to clear the target and guidance arrows. If an observing list tour is active, stopping the target also stops the tour. If you started the GoTo from SkySafari or Stellarium, you can also stop it there.
       </p>
+    </article>
+
+    <article class="faq-item" id="observing-tour">
+      <h3>How does Observing List Tour mode work?</h3>
+      <p>
+        Open <strong>Lists</strong>, select any custom observing list (not auto-generated past sessions), and tap <strong>Tour</strong> next to <strong>Add</strong>.
+      </p>
+      <ul>
+        <li><strong>Live or preview:</strong> With the engine running, Olive automatically starts Push-To guidance (or motorized GoTo when a mount is connected) on the first above-horizon target. With the engine stopped, Tour mode previews the list on the sky map and works with Sky Time simulation.</li>
+        <li><strong>Markers &amp; stepping:</strong> List targets appear as dashed circles over the sky map (brighter for upcoming targets, dimmer for passed or below-horizon ones). Use the <strong>Previous</strong>, <strong>Next</strong>, and <strong>Stop</strong> buttons above the target bubble to step through above-horizon objects; adding or removing items updates the active tour live.</li>
+      </ul>
     </article>
 
     <article class="faq-item" id="export-import">
@@ -205,6 +217,37 @@
       <p>
         Yes. Open <strong>Settings</strong> to toggle <strong>Night Vision</strong> (red-on-black vs. day theme), adjust <strong>Display Size</strong> (<code>Extra Small</code>, <code>Small</code>, <code>Normal</code>, <code>Large</code>, <code>Extra Large</code>), lower <strong>Screen Brightness</strong>, configure a <strong>Low-Power Timeout</strong>, enable <strong>Reverse Layout</strong> to swap left/right sky map controls, or download the optional DSS2 <strong>Sky Background</strong>.
       </p>
+    </article>
+
+    <h2 id="mount-control">Mount Control (Experimental)</h2>
+
+    <div class="note">
+      <strong>Experimental feature:</strong> Motorized mount control is experimental and provided as-is. Always keep an eye on your telescope, mount, and cables during slews, and stay ready to tap the <strong>Safety Stop</strong> button or power off your mount.
+    </div>
+
+    <article class="faq-item" id="mount-setup">
+      <h3>How do I enable and connect a Wi-Fi GoTo mount?</h3>
+      <p>
+        Olive Finder supports experimental Wi-Fi control for <strong>iOptron</strong>, <strong>Celestron NexStar</strong>, <strong>Sky-Watcher SynScan</strong>, and <strong>LX200</strong> mounts (such as ZWO AM5/AM3, Meade, and OnStep).
+      </p>
+      <ol>
+        <li>Enable <strong>Settings &rarr; Enable Mount Control</strong> and accept the safety disclaimer.</li>
+        <li><strong>Start the engine first</strong>—the <strong>Mount</strong> button on the main bar is only available while the plate-solving engine is running.</li>
+        <li>Join your mount's Wi-Fi network, open <strong>Mount</strong>, select your mount type, and tap <strong>Connect</strong>.</li>
+        <li><strong>Point at clear sky first:</strong> Some mount types require an initial plate solve or calibration before GoTo is ready. Point the OTA toward a clear patch of sky (away from the horizon and zenith, using manual movement if needed) until Mount Control shows <strong>GoTo: Ready</strong>.</li>
+      </ol>
+    </article>
+
+    <article class="faq-item" id="mount-manual-and-stop">
+      <h3>How do manual movement, slew speed, and the safety stop work?</h3>
+      <p>
+        While connected with the engine running, mount controls appear above the sky map zoom buttons:
+      </p>
+      <ul>
+        <li><strong>Manual movement &amp; joystick:</strong> Tap the <strong>Manual Slew</strong> button to enable manual mode, then <strong>press and hold anywhere on the sky map</strong> to drag the floating 4-way joystick. Releasing immediately stops the slew.</li>
+        <li><strong>Slew speed (1&ndash;9):</strong> While manual mode is active, use the <code>&minus;</code> / <code>+</code> speed bar at the top of the sky map. On <strong>Android</strong>, you can also press the hardware <strong>Volume Up / Down</strong> buttons to change speed with tone feedback.</li>
+        <li><strong>Safety stop button:</strong> Tap the red <strong>Safety Stop</strong> button above the manual movement and zoom controls at any time to immediately halt any active GoTo or manual slew.</li>
+      </ul>
     </article>
 
     <h2 id="connectivity">Connectivity &amp; Offline Use</h2>

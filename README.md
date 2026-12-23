@@ -12,7 +12,8 @@ Olive Finder turns an Android phone, iPhone, or iPad into an electronic finder a
 - **Interactive Sky Map:** Full-screen star map with optional DSS2 sky background imagery, high-resolution object previews, constellation lines, horizon markers, and a live plate-solved camera overlay.
 - **Sky Time Simulation (1900–2050):** Step forward or backward in time (`1m`, `1h`, `1d`, `1mo`, `1y`) or enter a custom date and time with IAU 1976 axial precession and DE421/MPC solar system ephemerides.
 - **Offline Catalog:** Search and filter Deep Sky Objects (Messier, NGC, IC, Caldwell, Collinder, Herschel 400, Barnard, Sharpless, Abell, Arp, and more), bright and multiple stars, planets, the Moon, asteroids, and comets.
-- **Observing Lists & Logging:** Create custom observing lists, log observations with notes and equipment details, and import or export lists and logs as CSV files.
+- **Observing Lists, Tours & Logging:** Create custom lists, run guided [Observing List Tours](https://oakamil.github.io/olive-app/faq.html#observing-tour) on the sky map, log observations, and import or export CSV files.
+- **Experimental Wi-Fi Mount Control:** Connect to supported iOptron, Celestron NexStar, Sky-Watcher SynScan, and LX200 mounts for plate-solved GoTo and manual slewing (*experimental — always supervise your equipment*; see [Mount Control FAQ](https://oakamil.github.io/olive-app/faq.html#mount-control)).
 - **Internal & USB Camera Support:** Use the built-in camera or connect a [supported external UVC camera](https://oakamil.github.io/olive-app/faq.html#recommended-cameras) on Android or iPad, with automatic exposure and gain control.
 - **Hybrid Tracking:** Combines continuous plate-solving with internal motion sensors for responsive positional updates while slewing.
 - **Boresight Calibration & Focus:** Align the targeting reticle with your telescope's optical center and inspect live star HFR readouts while focusing.
