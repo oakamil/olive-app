@@ -105,7 +105,7 @@ object CatalogObjectInfoFormatter {
         var hasRichNarrative = false
         var hasSh2OrFullMessierProse = false
 
-        for ((index, row) in rows.withIndex()) {
+        for ([index, row] in rows.withIndex()) {
             val cleaned = cleanRuntimeDescription(row) ?: continue
             when (row.catalogLabel) {
                 in DREYER_FALLBACK_LABELS -> fallbackDreyerNotes.add(cleaned)

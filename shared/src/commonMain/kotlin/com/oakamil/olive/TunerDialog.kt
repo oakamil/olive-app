@@ -175,9 +175,7 @@ fun TunerDialog(
             alignTargetX = alignTargetX,
             alignTargetY = alignTargetY,
             onTransformChange = { newScale, newOffset ->
-                @Suppress("AssignedValueIsNeverRead")
                 scale = newScale
-                @Suppress("AssignedValueIsNeverRead")
                 offset = newOffset
             },
             onAlignTargetSelected = { x, y ->
@@ -185,9 +183,7 @@ fun TunerDialog(
                 alignTargetY = y
             },
             onResetView = {
-                @Suppress("AssignedValueIsNeverRead")
                 scale = 1f
-                @Suppress("AssignedValueIsNeverRead")
                 offset = Offset.Zero
             },
             modifier = modifier
@@ -341,7 +337,6 @@ fun TunerDialog(
             text = stringResource(Res.string.inst_confirm_alignment),
             confirmButtonText = stringResource(Res.string.btn_confirm),
             onConfirm = {
-                @Suppress("AssignedValueIsNeverRead")
                 showAlignDialog = false
                 val targetX = alignTargetX
                 val targetY = alignTargetY
@@ -356,7 +351,6 @@ fun TunerDialog(
             },
             dismissButtonText = stringResource(id = Res.string.btn_cancel),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showAlignDialog = false
             }
         )
@@ -368,7 +362,6 @@ fun TunerDialog(
             text = stringResource(Res.string.inst_reset_alignment),
             confirmButtonText = stringResource(Res.string.btn_confirm),
             onConfirm = {
-                @Suppress("AssignedValueIsNeverRead")
                 showResetAlignDialog = false
                 viewModel.clearAlignTargetPixel()
                 alignTargetX = null
@@ -376,7 +369,6 @@ fun TunerDialog(
             },
             dismissButtonText = stringResource(id = Res.string.btn_cancel),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showResetAlignDialog = false
             }
         )
@@ -384,7 +376,7 @@ fun TunerDialog(
 
     activeInfoTopic?.let { topic ->
         val isNativeMode = viewModel.engineMode == MainViewModel.EngineMode.NATIVE
-        val (title, bodyText, isHtml) = when (topic) {
+        val [title, bodyText, isHtml] = when (topic) {
             TunerInfoTopic.HFR -> Triple(
                 stringResource(Res.string.info_hfr_label),
                 stringResource(Res.string.info_hfr),
@@ -448,7 +440,6 @@ fun TunerDialog(
         InfoPopup(
             title = title,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoTopic = null
             }
         ) {
@@ -469,7 +460,7 @@ private fun TelemetryStrip(
 ) {
     val extColors = LocalOliveExtendedColors.current
     val stats = viewModel.engineStats
-    val (statusIcon, statusText, statusColor) = when {
+    val [statusIcon, statusText, statusColor] = when {
         stats.isCalibratingFocus -> Triple(
             Icons.Outlined.Loop,
             stringResource(Res.string.stat_calibrating_focus),
@@ -804,7 +795,7 @@ private fun CameraViewport(
                     val arm = 14f / (scale * baseScale)
                     val bracketStroke = 3f / (scale * baseScale)
 
-                    for ((sx, sy) in RETICLE_CORNERS) {
+                    for ([sx, sy] in RETICLE_CORNERS) {
                         val corner = Offset(boresightCanvasX + sx * s, boresightCanvasY + sy * s)
                         drawLine(
                             reticleColor,

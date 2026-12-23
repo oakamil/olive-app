@@ -240,21 +240,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val requestNotificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    private val requestOptionalServicePermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ -> }
 
-    private fun maybeRequestNotificationPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+    private fun maybeRequestOptionalServicePermissions(includeNotifications: Boolean) {
         val prefs = getPreferences(MODE_PRIVATE)
-        if (!prefs.getBoolean("has_prompted_post_notifications", false)) {
-            prefs.edit { putBoolean("has_prompted_post_notifications", true) }
-            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val toRequest = mutableListOf<String>()
+        if (includeNotifications &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("has_prompted_post_notifications", false)
+        ) {
+            toRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+            PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("has_prompted_local_network", false)
+        ) {
+            toRequest.add(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+        if (toRequest.isEmpty()) return
+        prefs.edit {
+            if (Manifest.permission.POST_NOTIFICATIONS in toRequest) {
+                putBoolean("has_prompted_post_notifications", true)
+            }
+            if (Manifest.permission.ACCESS_LOCAL_NETWORK in toRequest) {
+                putBoolean("has_prompted_local_network", true)
+            }
+        }
+        requestOptionalServicePermissionsLauncher.launch(toRequest.toTypedArray())
     }
 
     private fun getRequiredEnginePermissions(): List<String> {
@@ -1048,10 +1064,10 @@ class MainActivity : ComponentActivity() {
         }
         if (promoteForeground) {
             ContextCompat.startForegroundService(this, serviceIntent)
-            maybeRequestNotificationPermission()
         } else {
             startService(serviceIntent)
         }
+        maybeRequestOptionalServicePermissions(includeNotifications = promoteForeground)
     }
 
     private fun stopBackgroundService() {

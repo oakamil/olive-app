@@ -416,7 +416,7 @@ fun GuidanceDisplay(
                     .padding(top = 2.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
-                val (badgeIcon, badgeDesc) = if (stats.isImuEstimate) {
+                val [badgeIcon, badgeDesc] = if (stats.isImuEstimate) {
                     stats.estimateIcon to if (stats.mountState.isEnabled) {
                         Res.string.cd_mount_estimate
                     } else {

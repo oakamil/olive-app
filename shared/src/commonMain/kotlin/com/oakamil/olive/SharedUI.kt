@@ -91,10 +91,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Clock
 import org.jetbrains.compose.resources.StringResource
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Clock
 
 /*
  * Shared UI building blocks across Olive:
@@ -1128,14 +1128,12 @@ fun ObjectInfoPopup(
             text = stringResource(Res.string.msg_confirm_alignment, title),
             confirmButtonText = stringResource(Res.string.btn_confirm),
             onConfirm = {
-                @Suppress("AssignedValueIsNeverRead")
                 showAlignConfirm = false
                 viewModel.syncTelescope(coords.first, coords.second)
                 onCloseToMap()
             },
             dismissButtonText = stringResource(Res.string.btn_cancel),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showAlignConfirm = false
             },
         )
@@ -1167,12 +1165,10 @@ fun ObjectInfoPopup(
                 }
             },
             onCreateNewList = {
-                @Suppress("AssignedValueIsNeverRead")
                 showListPicker = false
                 showCreateListPrompt = true
             },
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showListPicker = false
             }
         )
@@ -1184,11 +1180,9 @@ fun ObjectInfoPopup(
             initialName = "",
             viewModel = viewModel,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showCreateListPrompt = false
             },
             onConfirm = { name ->
-                @Suppress("AssignedValueIsNeverRead")
                 showCreateListPrompt = false
                 coroutineScope.launch {
                     val newId = viewModel.createManualList(name)
@@ -1228,11 +1222,9 @@ fun ObjectInfoPopup(
             azDeg = logAltAz?.az,
             viewModel = viewModel,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showLogObservationDialog = false
             },
             onSave = { savedTimeMs, savedLat, savedLon, savedAlt, savedAz, notes ->
-                @Suppress("AssignedValueIsNeverRead")
                 showLogObservationDialog = false
                 observationsExpanded = true
                 coroutineScope.launch {
@@ -1265,12 +1257,10 @@ fun ObjectInfoPopup(
             isEditing = true,
             viewModel = viewModel,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 editingObservation = null
             },
             onSave = { _, _, _, _, _, updatedNotes ->
                 val obsId = obsToEdit.id
-                @Suppress("AssignedValueIsNeverRead")
                 editingObservation = null
                 coroutineScope.launch {
                     viewModel.updateObservationNotes(obsId, updatedNotes)
@@ -1287,7 +1277,6 @@ fun ObjectInfoPopup(
             confirmButtonText = stringResource(Res.string.btn_delete),
             onConfirm = {
                 val obsId = obsToDelete.id
-                @Suppress("AssignedValueIsNeverRead")
                 deletingObservation = null
                 coroutineScope.launch {
                     viewModel.deleteObservation(obsId)
@@ -1295,7 +1284,6 @@ fun ObjectInfoPopup(
             },
             dismissButtonText = stringResource(Res.string.btn_cancel),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 deletingObservation = null
             }
         )

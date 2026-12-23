@@ -6,7 +6,6 @@ package com.oakamil.olive
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -276,7 +275,7 @@ fun SkyMapSettingsDialog(
                 listOf(
                     "alt_az" to stringResource(Res.string.value_alt_az_offset),
                     "equatorial" to stringResource(Res.string.value_equatorial_ra_dec)
-                ).forEach { (value, label) ->
+                ).forEach { [value, label] ->
                     RadioButton(
                         selected = viewModel.guidanceMode == value,
                         onClick = { viewModel.guidanceMode = value },
@@ -351,7 +350,6 @@ fun SkyMapSettingsDialog(
                     )
                 }
             }
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -361,7 +359,7 @@ fun SkyMapSettingsDialog(
                     SettingsManager.FOV_MODE_ALWAYS to stringResource(Res.string.value_always),
                     SettingsManager.FOV_MODE_SOLVING to stringResource(Res.string.value_solving),
                     SettingsManager.FOV_MODE_OFF to stringResource(Res.string.value_off)
-                ).forEach { (modeValue, modeLabel) ->
+                ).forEach { [modeValue, modeLabel] ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
                             selected = viewModel.fovCirclesMode == modeValue,
@@ -881,7 +879,6 @@ fun SkyMapSettingsDialog(
         "guidance_mode" -> InfoPopup(
             title = stringResource(id = Res.string.label_guidance_mode),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -891,7 +888,6 @@ fun SkyMapSettingsDialog(
         "reverse_layout" -> InfoPopup(
             title = stringResource(id = Res.string.label_reverse_layout),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -901,7 +897,6 @@ fun SkyMapSettingsDialog(
         "fov_circles" -> InfoPopup(
             title = stringResource(Res.string.label_show_fov_circles),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -911,7 +906,6 @@ fun SkyMapSettingsDialog(
         "zoom" -> InfoPopup(
             title = stringResource(id = Res.string.label_zoom),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -921,7 +915,6 @@ fun SkyMapSettingsDialog(
         "star_sensitivity" -> InfoPopup(
             title = stringResource(id = Res.string.label_star_sensitivity),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -931,7 +924,6 @@ fun SkyMapSettingsDialog(
         "exposure" -> InfoPopup(
             title = stringResource(id = Res.string.label_exposure),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -941,7 +933,6 @@ fun SkyMapSettingsDialog(
         "stacking" -> InfoPopup(
             title = stringResource(id = Res.string.label_stacking_frames),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -951,7 +942,6 @@ fun SkyMapSettingsDialog(
         "sky_background" -> InfoPopup(
             title = stringResource(Res.string.label_sky_background),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -970,7 +960,6 @@ fun SkyMapSettingsDialog(
         "about" -> InfoPopup(
             title = stringResource(Res.string.title_about_olive),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -989,7 +978,6 @@ fun SkyMapSettingsDialog(
         FovCirclesDialog(
             initialSlots = viewModel.fovCircleSlots,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showFovCirclesEditor = false
             },
             onSave = { updatedSlots ->
@@ -997,7 +985,6 @@ fun SkyMapSettingsDialog(
                     values = updatedSlots,
                     activateModeIfOff = pendingFovMode
                 )
-                @Suppress("AssignedValueIsNeverRead")
                 showFovCirclesEditor = false
             }
         )
@@ -1032,8 +1019,8 @@ private fun FovCirclesDialog(
             modifier = sectionModifier,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            for (slotIdx in 0 until slots.size) {
-                val (whole, tenth) = slots[slotIdx]
+            for (slotIdx in slots.indices) {
+                val [whole, tenth] = slots[slotIdx]
                 val wholeIdx = slotIdx * 2
                 val tenthIdx = wholeIdx + 1
                 val canDelete = slots.size > 1 || whole != 0 || tenth != 0
@@ -1175,7 +1162,7 @@ private fun FovCirclesDialog(
         bottomBar = {
             Button(
                 onClick = {
-                    onSave(slots.map { (whole, tenth) -> whole + tenth * 0.1f })
+                    onSave(slots.map { [whole, tenth] -> whole + tenth * 0.1f })
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {

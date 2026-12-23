@@ -4,16 +4,17 @@
 package com.oakamil.olive
 
 import androidx.compose.runtime.Composable
-import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimePeriod
-import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 const val MIN_SIMULATED_TIME_YEAR = 1900
 const val MAX_SIMULATED_TIME_YEAR = 2050
@@ -82,8 +83,8 @@ fun formatSkyDateTime(
 ): String {
     val dt = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(timeZone)
     val year = dt.year.toString().padStart(4, '0')
-    val month = dt.monthNumber.toString().padStart(2, '0')
-    val day = dt.dayOfMonth.toString().padStart(2, '0')
+    val month = dt.month.number.toString().padStart(2, '0')
+    val day = dt.day.toString().padStart(2, '0')
     val timePart = formatLocalTimeOnly(
         epochMs = epochMs,
         is24Hour = is24Hour,

@@ -3,7 +3,6 @@
 
 package com.oakamil.olive
 
-import com.oakamil.olive.Healpix.MAX_ORDER
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos

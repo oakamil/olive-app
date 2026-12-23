@@ -129,7 +129,7 @@ actual fun rememberFileSharer(): suspend (fileName: String, mimeType: String, co
                     activityController.popoverPresentationController?.let { popover ->
                         val view = presenter.view
                         popover.sourceView = view
-                        val (midX, midY) = view.bounds.useContents {
+                        val [midX, midY] = view.bounds.useContents {
                             (size.width / 2.0) to (size.height / 2.0)
                         }
                         popover.sourceRect = CGRectMake(midX, midY, 1.0, 1.0)

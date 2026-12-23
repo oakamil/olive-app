@@ -3,7 +3,6 @@
 
 package com.oakamil.olive
 
-import com.oakamil.olive.HiPSHqIndex.Companion.EMPTY
 import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.atan
@@ -164,7 +163,7 @@ class HiPSHqIndex(
         ): PreparedHqAppend? {
             if (newItems.isEmpty()) return null
             val sortedUnique = newItems
-                .filter { (key, bytes) -> bytes.isNotEmpty() && !existing.containsKey(key) }
+                .filter { [key, bytes] -> bytes.isNotEmpty() && !existing.containsKey(key) }
                 .sortedBy { it.first }
                 .distinctBy { it.first }
             if (sortedUnique.isEmpty()) return null
@@ -176,7 +175,7 @@ class HiPSHqIndex(
             val addLengths = IntArray(addCount)
             var cursor = existing.dataEndOffset
             for (i in 0 until addCount) {
-                val (key, bytes) = sortedUnique[i]
+                val [key, bytes] = sortedUnique[i]
                 addKeys[i] = key
                 addOffsets[i] = cursor
                 addLengths[i] = bytes.size
@@ -268,10 +267,8 @@ object HiPSObjectPlanner {
     private val EXTENT_SPLIT_REGEX = Regex("\\s*[x×]\\s*", RegexOption.IGNORE_CASE)
     private val EXTENT_TOKEN_REGEX = Regex("^(\\d+(?:\\.\\d+)?)\\s*([\"'d°]?)$")
 
-    fun isEligibleObject(obj: CatalogObject?): Boolean {
-        if (obj == null || CatalogDatabase.isDynamicObject(obj)) return false
-        return obj.objectType in ELIGIBLE_OBJECT_TYPES
-    }
+    fun isEligibleObject(obj: CatalogObject?): Boolean =
+        obj != null && !CatalogDatabase.isDynamicObject(obj) && obj.objectType in ELIGIBLE_OBJECT_TYPES
 
     fun isEligibleSubCatalog(shortCode: String?): Boolean =
         shortCode != null && shortCode in ELIGIBLE_SUB_CATALOGS
@@ -326,7 +323,7 @@ object HiPSObjectPlanner {
      * Zenith-up orientation remains 100% covered across all 360° of sidereal rotation.
      */
     fun planCutout(raDeg: Double, decDeg: Double, majorArcmin: Double): HiPSObjectCutoutPlan {
-        val (order, baseFovDeg) = selectOrderAndFovDeg(majorArcmin)
+        val [order, baseFovDeg] = selectOrderAndFovDeg(majorArcmin)
         val fovRad = baseFovDeg * (PI / 180.0)
         val cornerRad = 2.0 * atan(sqrt(2.0) * tan(fovRad * 0.25))
         val tanMax = (tan(cornerRad * 0.5) * DISC_RADIUS_PAD).coerceAtMost(2.5)
@@ -414,12 +411,9 @@ object HiPSObjectPlanner {
         packedKey: Int,
         isBasePackAvailable: Boolean,
         hqIndex: HiPSHqIndex
-    ): Boolean {
-        if (isBasePackAvailable && Healpix.tileKeyOrder(packedKey) <= Healpix.MAX_ORDER) {
-            return true
-        }
-        return hqIndex.containsKey(packedKey)
-    }
+    ): Boolean =
+        (isBasePackAvailable && Healpix.tileKeyOrder(packedKey) <= Healpix.MAX_ORDER) ||
+                hqIndex.containsKey(packedKey)
 
     /**
      * Plans deduplicated missing tile keys across [objects], using [coLocatedLookup] when an

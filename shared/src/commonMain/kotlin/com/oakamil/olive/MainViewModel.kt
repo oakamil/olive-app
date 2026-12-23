@@ -28,8 +28,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Clock
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 /** Catalog object enriched with observing-list membership or night-session observation metadata. */
@@ -397,7 +398,7 @@ open class MainViewModel(
         }
 
     init {
-        settingsManager.savedLocation?.let { (lat, lon) ->
+        settingsManager.savedLocation?.let { [lat, lon] ->
             currentLat = lat
             currentLon = lon
         }
@@ -423,7 +424,7 @@ open class MainViewModel(
     }
 
     private suspend fun syncHiPSStorageState(backend: HiPSLocalBackend): Boolean {
-        val (packBytes, stagedBytes) = withContext(Dispatchers.IO) {
+        val [packBytes, stagedBytes] = withContext(Dispatchers.IO) {
             val size = backend.downloadedPackSizeBytes()
             if (size > 0L) size to 0L
             else 0L to backend.getStagedStats().totalBytes
@@ -435,7 +436,7 @@ open class MainViewModel(
     }
 
     private suspend fun syncHqStorageState(backend: HiPSLocalBackend) {
-        val (loadedIndex, bytes) = withContext(Dispatchers.IO) {
+        val [loadedIndex, bytes] = withContext(Dispatchers.IO) {
             backend.loadHqIndex() to backend.hqStorageSizeBytes()
         }
         updateHqStateOnMain(loadedIndex, bytes)
@@ -927,7 +928,7 @@ open class MainViewModel(
             _skyMapFov.doubleValue = value
             fovSaveJob?.cancel()
             fovSaveJob = viewModelScope.launch(Dispatchers.IO) {
-                delay(500L)
+                delay(500L.milliseconds)
                 settingsManager.skyMapFov = value
             }
         }
@@ -1111,7 +1112,7 @@ open class MainViewModel(
 
     private suspend fun refreshUserDataLocked() {
         if (isUserDbDisposed) return
-        val (lists, sessions, allObs) = withContext(Dispatchers.IO) {
+        val [lists, sessions, allObs] = withContext(Dispatchers.IO) {
             Triple(
                 userDb.getManualLists(),
                 userDb.getNightSessions(),
@@ -1191,7 +1192,7 @@ open class MainViewModel(
         val lat = currentLat
         val lon = currentLon
         val timeMs = effectiveSkyTimeMs()
-        val (added, resolvedObj) = withContext(Dispatchers.IO) {
+        val [added, resolvedObj] = withContext(Dispatchers.IO) {
             val inserted = userDb.addObjectToList(listId, target)
             val obj = if (inserted && shouldResolve && !isUserDbDisposed) {
                 resolveCatalogObjectsMap(
@@ -1431,7 +1432,7 @@ open class MainViewModel(
                             if (listId > 0L) {
                                 primaryListId = listId
                                 listsTouched = 1
-                                val (added, dups) = addTargetsToList(listId, validRefs)
+                                val [added, dups] = addTargetsToList(listId, validRefs)
                                 objectsAdded += added
                                 duplicateObjectsSkipped += dups
                             }
@@ -1440,7 +1441,7 @@ open class MainViewModel(
 
                     CsvImportFormat.FULL_LISTS -> {
                         val grouped = LinkedHashMap<String, MutableList<TargetRef>>()
-                        for ((row, ref) in resolvedRows) {
+                        for ([row, ref] in resolvedRows) {
                             val listName = row.listName?.trim().orEmpty()
                             if (listName.isNotEmpty() && ref != null) {
                                 grouped.getOrPut(listName) { mutableListOf() }.add(ref)
@@ -1448,7 +1449,7 @@ open class MainViewModel(
                         }
                         val existingByName =
                             userDb.getManualLists().associateBy { it.name }.toMutableMap()
-                        for ((listName, refs) in grouped) {
+                        for ([listName, refs] in grouped) {
                             val existingId = existingByName[listName]?.id
                             val wasNewList = existingId == null
                             val listId = existingId
@@ -1463,7 +1464,7 @@ open class MainViewModel(
                                     }
                                 }
                             if (listId <= 0L) continue
-                            val (added, dups) = addTargetsToList(listId, refs)
+                            val [added, dups] = addTargetsToList(listId, refs)
                             objectsAdded += added
                             duplicateObjectsSkipped += dups
                             if (wasNewList || added > 0) {
@@ -1478,7 +1479,7 @@ open class MainViewModel(
                             .mapTo(HashSet()) {
                                 Triple(it.objectKey, epochSeconds(it.observedAtMs), it.notes.trim())
                             }
-                        for ((row, ref) in resolvedRows) {
+                        for ([row, ref] in resolvedRows) {
                             val ts = row.observedAtMs ?: continue
                             if (ref == null) continue
                             val trimmedNotes = row.notes.trim()
@@ -1713,12 +1714,12 @@ open class MainViewModel(
             val lists = userDb.getManualLists()
             if (lists.isEmpty()) return@withContext emptyList()
             val itemsByList = lists.map { list -> list.name to userDb.getListItems(list.id) }
-            val allRefs = itemsByList.flatMap { (_, items) ->
+            val allRefs = itemsByList.flatMap { [_, items] ->
                 items.map { it.catalogLabel to it.catalogEntry }
             }
             if (allRefs.isEmpty()) return@withContext emptyList()
             val resolvedMap = resolveCatalogObjectsMap(allRefs, lat, lon)
-            itemsByList.mapNotNull { (listName, items) ->
+            itemsByList.mapNotNull { [listName, items] ->
                 if (items.isEmpty()) {
                     null
                 } else {
@@ -1745,7 +1746,7 @@ open class MainViewModel(
                 first.catalogLabel to first.catalogEntry
             }
             val resolvedMap = resolveCatalogObjectsMap(refs, lat, lon)
-            grouped.entries.map { (key, records) ->
+            grouped.entries.map { [key, records] ->
                 val latest = records.last()
                 val preview = records.lastOrNull { it.notes.isNotBlank() }?.notes
                 val obj = resolvedMap[key] ?: syntheticCatalogObject(
@@ -1779,7 +1780,7 @@ open class MainViewModel(
         var needsPlanets = false
         var needsAsteroids = false
         var needsComets = false
-        for ((label, entry) in refs) {
+        for ([label, entry] in refs) {
             when (label) {
                 "Planet", "Solar System" -> needsPlanets = true
                 "Asteroid" -> needsAsteroids = true
@@ -2016,7 +2017,7 @@ open class MainViewModel(
                         Log.e("MainViewModel", "Error in updateStats: ${e.message}")
                     }
                 }
-                delay(SCREEN_UPDATE_INTERVAL_MS)
+                delay(SCREEN_UPDATE_INTERVAL_MS.milliseconds)
             }
         }
 
@@ -2072,7 +2073,7 @@ open class MainViewModel(
                         }
                     }
                 }
-                delay(SCREEN_UPDATE_INTERVAL_MS)
+                delay(SCREEN_UPDATE_INTERVAL_MS.milliseconds)
             }
         }
     }
@@ -2146,7 +2147,7 @@ open class MainViewModel(
     ) {
         val isDemo = cameraId == "demo"
         val isAutoSettings =
-            if (isDemo) false else settingsManager.cameraSettingsMode == "Auto"
+            !isDemo && settingsManager.cameraSettingsMode == "Auto"
         val forcedSensorMode = if (isAutoSettings) "Processed" else settingsManager.sensorMode
         val initialZoom = if (isDemo || forcedSensorMode != "Processed") {
             1.0f
@@ -2218,7 +2219,7 @@ open class MainViewModel(
                 skyMapCameraLocked = true
 
                 val gainRange = engine.getNativeCameraGainRange()
-                val (minG, maxG, defaultG) = if (gainRange != null && gainRange.size >= 3) {
+                val [minG, maxG, defaultG] = if (gainRange != null && gainRange.size >= 3) {
                     Triple(gainRange[0], gainRange[1], gainRange[2])
                 } else {
                     Triple(100f, 3200f, 3200f)
@@ -2472,7 +2473,7 @@ open class MainViewModel(
         if (mode == EngineMode.STOPPED) return
         val isAuto = isAutoEngineSession
         val wrapper = uvcWrapper
-        val (snapshot, gainAndExp) = withContext(Dispatchers.IO) {
+        val [snapshot, gainAndExp] = withContext(Dispatchers.IO) {
             val realtime = readRealtimeSettings(
                 mode = mode,
                 isAuto = isAuto,
@@ -2487,7 +2488,7 @@ open class MainViewModel(
         }
         if (isEngineRunning && engineMode == mode) {
             if (gainAndExp != null) {
-                val (range, exposureUs) = gainAndExp
+                val [range, exposureUs] = gainAndExp
                 if (range != null && range.size >= 2) {
                     minAnalogGain = range[0]
                     maxAnalogGain = range[1].coerceAtLeast(minAnalogGain + 1f)
@@ -3052,9 +3053,7 @@ open class MainViewModel(
         const val SCREEN_UPDATE_RATE_HZ = 10
         const val SCREEN_UPDATE_INTERVAL_MS = 1000L / SCREEN_UPDATE_RATE_HZ
 
-        fun isValidCoordinate(lat: Double?, lon: Double?): Boolean {
-            if (lat == null || lon == null) return false
-            return lat in -90.0..90.0 && lon in -180.0..180.0
-        }
+        fun isValidCoordinate(lat: Double?, lon: Double?): Boolean =
+            lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0
     }
 }

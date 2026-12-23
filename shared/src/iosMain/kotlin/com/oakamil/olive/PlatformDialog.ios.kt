@@ -3,10 +3,8 @@
 
 package com.oakamil.olive
 
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.DialogProperties
 
-@OptIn(ExperimentalComposeUiApi::class)
 actual fun fullScreenDialogProperties(
     dismissOnBackPress: Boolean,
     dismissOnClickOutside: Boolean

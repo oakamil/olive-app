@@ -190,7 +190,7 @@ fun ObjectHiPSPreview(
             SkyHorizontalFrame.unprecessed(90.0, 0.0)
         }
     }
-    val (objAz, objAlt) = remember(
+    val [objAz, objAlt] = remember(
         catalogObject.ra,
         catalogObject.dec,
         previewFrame
@@ -269,7 +269,7 @@ fun ObjectHiPSPreview(
                                 val fovNow = cutoutPlan.baseFovDeg / zoom.toDouble()
                                 val maxPanDeg = cutoutPlan.baseFovDeg *
                                         (0.5 * (1.0 - 1.0 / zoom.toDouble()) + 0.08)
-                                val (nextAz, nextAlt) = panAndClampZenithUp(
+                                val [nextAz, nextAlt] = panAndClampZenithUp(
                                     curAzDeg = panAz,
                                     curAltDeg = panAlt,
                                     objAzDeg = objAz,
@@ -304,12 +304,9 @@ fun ObjectHiPSPreview(
                             } else {
                                 zoom = DOUBLE_TAP_ZOOM
                             }
-                            @Suppress("AssignedValueIsNeverRead")
                             lastTapMs = -10_000L
                         } else {
-                            @Suppress("AssignedValueIsNeverRead")
                             lastTapMs = nowMs
-                            @Suppress("AssignedValueIsNeverRead")
                             lastTapPos = down.position
                         }
                     }

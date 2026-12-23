@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -82,7 +81,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -110,6 +108,7 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
+import kotlin.time.Duration.Companion.milliseconds
 
 /*
  * Shared UI components for the Sky Catalog and Observing Lists screens:
@@ -135,7 +134,6 @@ val CATALOG_TYPE_OPTIONS = listOf(
 )
 
 /** Suppresses the OS soft keyboard so text fields use the red/dim [NightVisionKeyboard] instead. */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DisableSystemKeyboard(
     disable: Boolean = true,
@@ -199,7 +197,6 @@ fun rememberAutoFocusRequester(enabled: Boolean = true): FocusRequester {
     if (enabled && !hasRequested) {
         LaunchedEffect(Unit) {
             withFrameNanos {}
-            @Suppress("AssignedValueIsNeverRead")
             hasRequested = true
             runCatching { focusRequester.requestFocus() }
         }
@@ -933,7 +930,7 @@ fun CatalogFilterSortDropdown(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )
-        sortOptions.forEach { (key, labelRes) ->
+        sortOptions.forEach { [key, labelRes] ->
             DropdownMenuItem(
                 text = { Text(stringResource(labelRes)) },
                 onClick = { onSortByChange(key) },
@@ -959,7 +956,7 @@ fun CatalogFilterSortDropdown(
             "Above Horizon" to Res.string.filter_visibility_above_horizon,
             "All Objects" to Res.string.cat_all_objects
         )
-        visibilityOptions.forEach { (key, labelRes) ->
+        visibilityOptions.forEach { [key, labelRes] ->
             DropdownMenuItem(
                 text = { Text(stringResource(labelRes)) },
                 onClick = { onVisibilityFilterChange(key) },
@@ -987,7 +984,7 @@ fun CatalogFilterSortDropdown(
                 "Unobserved" to Res.string.filter_observed_unobserved,
                 "Observed" to Res.string.filter_observed_only
             )
-            observedOptions.forEach { (key, labelRes) ->
+            observedOptions.forEach { [key, labelRes] ->
                 DropdownMenuItem(
                     text = { Text(stringResource(labelRes)) },
                     onClick = { onObservedFilterChange(key) },
@@ -1018,7 +1015,7 @@ fun CatalogFilterSortDropdown(
                 Res.string.mag_small_scope to 12.0,
                 Res.string.mag_large_scope to 15.0
             )
-            magOptions.forEach { (labelRes, value) ->
+            magOptions.forEach { [labelRes, value] ->
                 DropdownMenuItem(
                     text = { Text(stringResource(labelRes)) },
                     onClick = { onMagLimitChange(value) },
@@ -1071,7 +1068,7 @@ fun CatalogFilterSortDropdown(
                 val isSelected = type in typeFilters
                 DropdownMenuItem(
                     leadingIcon = {
-                        val (iVec, iCol) = getIconAndColorForType(type, extColors)
+                        val [iVec, iCol] = getIconAndColorForType(type, extColors)
                         Icon(iVec, contentDescription = null, tint = iCol)
                     },
                     text = { Text(getLocalizedObjectType(type)) },
@@ -1184,13 +1181,12 @@ fun CatalogObjectListRow(
                 LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
                 LocalTextStyle provides MaterialTheme.typography.bodyMedium
             ) {
-                @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val (iVec, iCol) = obj.getIconAndColor(extColors)
+                        val [iVec, iCol] = obj.getIconAndColor(extColors)
                         Icon(
                             imageVector = iVec,
                             contentDescription = null,
@@ -1421,7 +1417,7 @@ fun rememberDragReorderState(
             if (scrolled != 0f) {
                 state.onDragBy(scrolled)
             }
-            delay(16L)
+            delay(16L.milliseconds)
         }
     }
     return state

@@ -117,7 +117,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.imageResource
@@ -129,6 +128,7 @@ import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.round
 import kotlin.math.tan
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
 
@@ -246,7 +246,7 @@ fun SkyMapView(
             }
             val now = nowInstant.toLocalDateTime(TimeZone.currentSystemDefault())
             timeString = formatSystemTime(now, is24Hour)
-            delay(1000)
+            delay(1000.milliseconds)
         }
     }
     val effectiveTimeMs = viewModel.effectiveSkyTimeMs(liveTimeMs)
@@ -320,7 +320,7 @@ fun SkyMapView(
         if (viewModel.skyMapCameraLocked) {
             val alignCoord = getAlignmentPointRaDec()
             if (alignCoord != null) {
-                val (az, alt) = horizontalFrame.raDecToAltAz(
+                val [az, alt] = horizontalFrame.raDecToAltAz(
                     alignCoord.first,
                     alignCoord.second
                 )
@@ -339,7 +339,7 @@ fun SkyMapView(
 
     LaunchedEffect(viewModel.skyMapCenterTarget, horizontalFrame) {
         val target = viewModel.skyMapCenterTarget ?: return@LaunchedEffect
-        val (az, alt) = horizontalFrame.raDecToAltAz(target.first, target.second)
+        val [az, alt] = horizontalFrame.raDecToAltAz(target.first, target.second)
         viewModel.skyMapCenterAz = az
         viewModel.skyMapCenterAlt = alt
         viewModel.skyMapCameraLocked = false
@@ -374,7 +374,6 @@ fun SkyMapView(
             .distinctUntilChanged()
             .debounce {
                 if (isInitialEmission) {
-                    @Suppress("AssignedValueIsNeverRead")
                     isInitialEmission = false
                     0L
                 } else {
@@ -613,7 +612,7 @@ fun SkyMapView(
         "NW" to stringResource(Res.string.dir_northwest)
     )
     val cardinalLayouts = remember(textMeasurer, extColors, cardinalLabels, textScale) {
-        cardinalLabels.mapValues { (_, label) ->
+        cardinalLabels.mapValues { [_, label] ->
             textMeasurer.measure(
                 label,
                 style = TextStyle(
@@ -645,7 +644,7 @@ fun SkyMapView(
     var tier1Stars by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
     var tier1Dso by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
     LaunchedEffect(Unit) {
-        val (stars, dso) = withContext(Dispatchers.IO) {
+        val [stars, dso] = withContext(Dispatchers.IO) {
             val loadedStars = viewModel.catalogDb.searchObjects(
                 starFilter = true,
                 magLimit = SkyMapTuning.TIER1_STAR_MAG_LIMIT,
@@ -707,7 +706,7 @@ fun SkyMapView(
     }
 
     // Pre-filter, sort, and partition candidates outside the Canvas draw loop to avoid allocations at 60fps
-    val (visibleNonStarCandidates, visibleStarCandidates) = remember(
+    val [visibleNonStarCandidates, visibleStarCandidates] = remember(
         solPlanets, solComets, solAsteroids,
         tier1Dso, tier1Stars, dynamicCatalogObjects, dynamicStars,
         currentTypeFilters, currentMagLimit, isAllTypes, effectiveMagLimit, isDeepFov,
@@ -793,7 +792,7 @@ fun SkyMapView(
         val arr = DoubleArray(visibleNonStarCandidates.size * 2)
         for (i in visibleNonStarCandidates.indices) {
             val obj = visibleNonStarCandidates[i]
-            val (az, alt) = horizontalFrame.raDecToAltAz(obj.ra, obj.dec)
+            val [az, alt] = horizontalFrame.raDecToAltAz(obj.ra, obj.dec)
             arr[i * 2] = az
             arr[i * 2 + 1] = alt
         }
@@ -804,7 +803,7 @@ fun SkyMapView(
         val arr = DoubleArray(visibleStarCandidates.size * 2)
         for (i in visibleStarCandidates.indices) {
             val obj = visibleStarCandidates[i]
-            val (az, alt) = horizontalFrame.raDecToAltAz(obj.ra, obj.dec)
+            val [az, alt] = horizontalFrame.raDecToAltAz(obj.ra, obj.dec)
             arr[i * 2] = az
             arr[i * 2 + 1] = alt
         }
@@ -816,8 +815,8 @@ fun SkyMapView(
         val arr = DoubleArray(lines.size * 4)
         for (i in lines.indices) {
             val line = lines[i]
-            val (az1, alt1) = horizontalFrame.raDecToAltAz(line.ra1, line.dec1)
-            val (az2, alt2) = horizontalFrame.raDecToAltAz(line.ra2, line.dec2)
+            val [az1, alt1] = horizontalFrame.raDecToAltAz(line.ra1, line.dec1)
+            val [az2, alt2] = horizontalFrame.raDecToAltAz(line.ra2, line.dec2)
             val base = i * 4
             arr[base] = az1
             arr[base + 1] = alt1
@@ -832,7 +831,7 @@ fun SkyMapView(
         val arr = DoubleArray(constells.size * 2)
         for (i in constells.indices) {
             val c = constells[i]
-            val (az, alt) = horizontalFrame.raDecToAltAz(c.centerRa, c.centerDec)
+            val [az, alt] = horizontalFrame.raDecToAltAz(c.centerRa, c.centerDec)
             arr[i * 2] = az
             arr[i * 2 + 1] = alt
         }
@@ -978,7 +977,7 @@ fun SkyMapView(
                     val alt = viewModel.skyMapCenterAlt ?: initialAltAz.second
                     val currentFov = viewModel.skyMapFov
                     if (currentFov < 60.0) {
-                        val (ra, dec) = currentHorizontalFrame().altAzToRaDec(az, alt)
+                        val [ra, dec] = currentHorizontalFrame().altAzToRaDec(az, alt)
                         val stepSize = maxOf(0.1, currentFov * 0.15)
                         val cornerRadius = SkyMapProjection.cornerRadiusDeg(
                             currentFov,
@@ -993,7 +992,7 @@ fun SkyMapView(
                             currentFov > 5.0 -> minOf(13.0, currentMagLimit ?: 13.0)
                             else -> currentMagLimit ?: 99.9
                         }
-                        val (dsoObjects, stars) = withContext(Dispatchers.IO) {
+                        val [dsoObjects, stars] = withContext(Dispatchers.IO) {
                             val dso = viewModel.catalogDb.searchObjects(
                                 targetRa = ra,
                                 targetDec = dec,
@@ -1169,7 +1168,7 @@ fun SkyMapView(
 
                 // 2. Cardinal & Intercardinal Points
                 val cardinals = SkyMapProjection.CARDINAL_POINTS
-                for ((cardinal, coords) in cardinals) {
+                for ([cardinal, coords] in cardinals) {
                     val pt = projection.toScreenOffset(coords.first, coords.second)
                     if (pt.isSpecified && pt.x in 0f..size.width && pt.y in 0f..size.height) {
                         val textLayout = cardinalLayouts[cardinal]
@@ -1194,7 +1193,7 @@ fun SkyMapView(
                 }
 
                 // 3. Zenith & Nadir
-                val (zenithAz, zenithAlt) = SkyMapProjection.getZenith()
+                val [zenithAz, zenithAlt] = SkyMapProjection.getZenith()
                 val zenithPt = projection.toScreenOffset(zenithAz, zenithAlt)
                 if (zenithPt.isSpecified && zenithPt.x in -50f..size.width + 50f && zenithPt.y in -50f..size.height + 50f) {
                     val zArm = 10.dp.toPx()
@@ -1228,7 +1227,7 @@ fun SkyMapView(
                     )
                 }
 
-                val (nadirAz, nadirAlt) = SkyMapProjection.getNadir()
+                val [nadirAz, nadirAlt] = SkyMapProjection.getNadir()
                 val nadirPt = projection.toScreenOffset(nadirAz, nadirAlt)
                 if (nadirPt.isSpecified && nadirPt.x in -50f..size.width + 50f && nadirPt.y in -50f..size.height + 50f) {
                     val nArm = 8.dp.toPx()
@@ -1518,7 +1517,7 @@ fun SkyMapView(
                 // Pass 1: Catalog Objects with labels (DSOs, Planets, Comets, Asteroids + Eligible Stars)
                 val minSolarDiscRadiusPx =
                     (SkyMapTuning.MIN_SOLAR_DISC_RADIUS_DP * textScale).toPx()
-                for (i in 0 until visibleNonStarCandidates.size) {
+                for (i in visibleNonStarCandidates.indices) {
                     val obj = visibleNonStarCandidates[i]
                     val pt = projectCandidate(
                         nonStarAltAz[i * 2],
@@ -1546,7 +1545,7 @@ fun SkyMapView(
                         catalogCandidates.add(CatalogCandidate(obj, pt, discRadius))
                     }
                 }
-                for (i in 0 until visibleStarCandidates.size) {
+                for (i in visibleStarCandidates.indices) {
                     val star = visibleStarCandidates[i]
                     val isStarTarget = stats.isTargetMatch(star.ra, star.dec)
                     if (!isStarTarget && !isStarTypeFilterMatched(
@@ -1593,7 +1592,7 @@ fun SkyMapView(
                 placedCatalogItems.addAll(computedCatalogItems)
                 var sunIdx = -1
                 var moonIdx = -1
-                for (i in 0 until placedCatalogItems.size) {
+                for (i in placedCatalogItems.indices) {
                     val item = placedCatalogItems[i]
                     placedCatalogObjIds.add(item.obj.id)
                     if (item.obj.isSunObject()) {
@@ -1633,7 +1632,7 @@ fun SkyMapView(
                 val minStarDistPx = if (fov < 5.0) 1.2f else 3.0f
                 val minStarDistSq = minStarDistPx * minStarDistPx
 
-                for (i in 0 until visibleStarCandidates.size) {
+                for (i in visibleStarCandidates.indices) {
                     val obj = visibleStarCandidates[i]
                     val az = starAltAz[i * 2]
                     val alt = starAltAz[i * 2 + 1]
@@ -1675,7 +1674,7 @@ fun SkyMapView(
                     if (!isPlacedCatalogStar) {
                         if (!isBrightStarFallback(obj)) {
                             var inReticle = false
-                            for (rIdx in 0 until placedReticleRects.size) {
+                            for (rIdx in placedReticleRects.indices) {
                                 if (placedReticleRects[rIdx].contains(screenPt)) {
                                     inReticle = true
                                     break
@@ -1735,7 +1734,7 @@ fun SkyMapView(
             }
 
             // Draw Pass 1: Decrowded Starfield Dots & Multiple Star Icons
-            for (i in 0 until drawnStars.size) {
+            for (i in drawnStars.indices) {
                 val obj = drawnStars[i]
                 val sx = placedStarXs[i]
                 val sy = placedStarYs[i]
@@ -1747,7 +1746,7 @@ fun SkyMapView(
 
                 if (isMultipleStarIcon) {
                     recordTourAnchor(obj, sx, sy, 0f)
-                    val (iconVector, _) = obj.getIconAndColor(extColors)
+                    val [iconVector, _] = obj.getIconAndColor(extColors)
                     val painter = catalogPainters[iconVector]
                     if (painter != null) {
                         translate(
@@ -1776,7 +1775,7 @@ fun SkyMapView(
             // Draw Pass 2: True-Size Sun & Moon Discs (Sun first, then Moon on top for eclipses/occultations)
             val sunItemIndex = solarLayoutIndices[0]
             val moonItemIndex = solarLayoutIndices[1]
-            if (sunItemIndex in 0 until placedCatalogItems.size) {
+            if (sunItemIndex in placedCatalogItems.indices) {
                 val sunItem = placedCatalogItems[sunItemIndex]
                 drawSunDisc(
                     center = Offset(sunItem.screenX, sunItem.screenY),
@@ -1785,7 +1784,7 @@ fun SkyMapView(
                     isAboveHorizon = placedCatalogIsAbove[sunItemIndex]
                 )
             }
-            if (moonItemIndex in 0 until placedCatalogItems.size && moonAppearance != null) {
+            if (moonItemIndex in placedCatalogItems.indices && moonAppearance != null) {
                 val moonItem = placedCatalogItems[moonItemIndex]
                 drawMoonDisc(
                     moonMesh = moonMesh,
@@ -1801,10 +1800,10 @@ fun SkyMapView(
             }
 
             // Draw Pass 3: Placed Catalog Icons & Labels
-            for (i in 0 until placedCatalogItems.size) {
+            for (i in placedCatalogItems.indices) {
                 val item = placedCatalogItems[i]
                 val isAbove = placedCatalogIsAbove[i]
-                val (iconVector, themedColor) = item.obj.getIconAndColor(extColors)
+                val [iconVector, themedColor] = item.obj.getIconAndColor(extColors)
                 val baseColor =
                     if (isAbove) themedColor else extColors.skyBelowHorizon
 
@@ -2011,7 +2010,7 @@ fun SkyMapView(
                 val tPt = projection.toScreenRaDecOffset(bracketRa, bracketDec, currentFrame)
                 if (tPt.isSpecified) {
                     var targetDiscRadiusPx = 0f
-                    for (i in 0 until placedCatalogItems.size) {
+                    for (i in placedCatalogItems.indices) {
                         val item = placedCatalogItems[i]
                         val matches = if (hasActiveTarget) {
                             item.isTarget
@@ -2099,7 +2098,7 @@ fun SkyMapView(
             val selObj = selectedObject
             if (selObj != null) {
                 var selItem: PlacedCatalogItem? = null
-                for (i in 0 until placedCatalogItems.size) {
+                for (i in placedCatalogItems.indices) {
                     val item = placedCatalogItems[i]
                     if (item.obj.id == selObj.id &&
                         item.obj.catalogLabel == selObj.catalogLabel &&
@@ -2141,7 +2140,7 @@ fun SkyMapView(
                 val minRadiusPx = 6.dp.toPx()
                 val gapPx = 8.dp.toPx()
                 val fovRingColor = extColors.alignReticle
-                for (i in 0 until activeFovCircles.size) {
+                for (i in activeFovCircles.indices) {
                     val projected = projection.projectAngularCircle(
                         fovAnchorPt,
                         activeFovCircles[i]
@@ -2273,7 +2272,7 @@ fun SkyMapView(
                         val badgeAz = viewModel.skyMapCenterAz ?: initialAltAz.first
                         val badgeAlt = viewModel.skyMapCenterAlt ?: initialAltAz.second
                         val badgeFov = viewModel.skyMapFov
-                        val (centerRa, centerDec) = remember(badgeAz, badgeAlt, horizontalFrame) {
+                        val [centerRa, centerDec] = remember(badgeAz, badgeAlt, horizontalFrame) {
                             horizontalFrame.altAzToRaDec(badgeAz, badgeAlt)
                         }
                         Row(
@@ -2455,7 +2454,7 @@ fun SkyMapView(
                     OutlinedIconButton(
                         onClick = {
                             viewModel.skyMapCameraLocked = false
-                            val (tAz, tAlt) = horizontalFrame.raDecToAltAz(
+                            val [tAz, tAlt] = horizontalFrame.raDecToAltAz(
                                 stats.targetRa,
                                 stats.targetDec
                             )
@@ -2492,14 +2491,14 @@ fun SkyMapView(
                         viewModel.skyMapCameraLocked = true
                         val alignCoord = getAlignmentPointRaDec()
                         if (alignCoord != null) {
-                            val (cAz, cAlt) = horizontalFrame.raDecToAltAz(
+                            val [cAz, cAlt] = horizontalFrame.raDecToAltAz(
                                 alignCoord.first,
                                 alignCoord.second
                             )
                             viewModel.skyMapCenterAz = cAz
                             viewModel.skyMapCenterAlt = cAlt
                         } else if (stats.ra != null && stats.dec != null) {
-                            val (cAz, cAlt) = horizontalFrame.raDecToAltAz(
+                            val [cAz, cAlt] = horizontalFrame.raDecToAltAz(
                                 stats.ra,
                                 stats.dec
                             )
@@ -2537,7 +2536,7 @@ fun SkyMapView(
                         isEnteringPip = true
                         onEnterPipMode()
                         coroutineScope.launch {
-                            delay(1000)
+                            delay(1000.milliseconds)
                             isEnteringPip = false
                         }
                     },
@@ -2941,12 +2940,10 @@ fun SkyMapView(
                 initialEpochMs = pickerInitialEpochMs,
                 is24Hour = is24Hour,
                 onDismiss = {
-                    @Suppress("AssignedValueIsNeverRead")
                     showTimePicker = false
                 },
                 onApply = { epochMs ->
                     viewModel.setSimulatedTime(epochMs)
-                    @Suppress("AssignedValueIsNeverRead")
                     showTimePicker = false
                 }
             )
@@ -2975,7 +2972,7 @@ fun SkyMapView(
         // Target Object Info Popup (opened by tapping Target Object Bubble; pinned to the tapped object)
         val activeTargetPopup = targetPopup
         if (activeTargetPopup != null) {
-            val (popupCoords, popupCatalogObj) = activeTargetPopup
+            val [popupCoords, popupCatalogObj] = activeTargetPopup
             ObjectInfoPopup(
                 coords = popupCoords,
                 catalogObject = popupCatalogObj,

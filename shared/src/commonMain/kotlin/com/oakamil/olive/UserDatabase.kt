@@ -4,12 +4,13 @@
 package com.oakamil.olive
 
 import com.oakamil.olive.UserDatabase.Companion.objectKey
-import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 data class ObservingListSummary(
     val id: Long,
@@ -274,8 +275,8 @@ interface UserDatabase {
                 local.date
             }
             val year = nightDate.year.toString().padStart(4, '0')
-            val month = nightDate.monthNumber.toString().padStart(2, '0')
-            val day = nightDate.dayOfMonth.toString().padStart(2, '0')
+            val month = nightDate.month.number.toString().padStart(2, '0')
+            val day = nightDate.day.toString().padStart(2, '0')
             return "$year-$month-$day"
         }
 
@@ -313,8 +314,8 @@ interface UserDatabase {
         fun formatObservationUtcIso(timestampMs: Long): String {
             val dt = Instant.fromEpochMilliseconds(timestampMs).toLocalDateTime(TimeZone.UTC)
             val year = dt.year.toString().padStart(4, '0')
-            val month = dt.monthNumber.toString().padStart(2, '0')
-            val day = dt.dayOfMonth.toString().padStart(2, '0')
+            val month = dt.month.number.toString().padStart(2, '0')
+            val day = dt.day.toString().padStart(2, '0')
             val hour = dt.hour.toString().padStart(2, '0')
             val minute = dt.minute.toString().padStart(2, '0')
             val second = dt.second.toString().padStart(2, '0')
@@ -405,7 +406,7 @@ interface UserDatabase {
         fun buildAllManualListsCsv(lists: List<Pair<String, List<ResolvedListEntry>>>): String {
             val sb = StringBuilder()
             sb.appendLine("List Name,$MANUAL_LIST_CSV_COLUMNS")
-            for ((listName, entries) in lists) {
+            for ([listName, entries] in lists) {
                 for (entry in entries) {
                     val fields = listOf(listName) + manualListRowFields(entry)
                     sb.appendLine(fields.joinToString(",") { escapeCsvField(it) })

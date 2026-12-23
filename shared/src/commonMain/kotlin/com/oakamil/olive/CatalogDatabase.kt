@@ -3,12 +3,12 @@
 
 package com.oakamil.olive
 
-import kotlinx.datetime.Clock
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.time.Clock
 
 /**
  * Astronomical object from the bundled static SQLite catalog or runtime solar-system ephemerides.
@@ -317,7 +317,7 @@ interface CatalogDatabase {
                 lat != null && lon != null &&
                 lat in -90.0..90.0 && lon in -180.0..180.0
             ) {
-                val (zRaDeg, zDecDeg) = AstrometryUtils.horizontalFrame(lat, lon, currentTimeMs)
+                val [zRaDeg, zDecDeg] = AstrometryUtils.horizontalFrame(lat, lon, currentTimeMs)
                     .zenithRaDecJ2000()
                 val zRaRad = zRaDeg * DEG_TO_RAD
                 val zDecRad = zDecDeg * DEG_TO_RAD
@@ -350,7 +350,7 @@ interface CatalogDatabase {
             currentTimeMs: Long = Clock.System.now().toEpochMilliseconds(),
             extraTerms: List<String> = emptyList(),
         ): Pair<String, List<String>> {
-            val (selection, args) = buildSearchSelectionSql(
+            val [selection, args] = buildSearchSelectionSql(
                 searchQuery = searchQuery,
                 catalogFilter = catalogFilter,
                 magLimit = magLimit,

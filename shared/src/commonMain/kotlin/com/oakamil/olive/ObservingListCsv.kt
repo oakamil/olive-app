@@ -3,8 +3,8 @@
 
 package com.oakamil.olive
 
-import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
+import kotlin.time.Instant
 
 enum class CsvImportFormat {
     SINGLE_LIST,

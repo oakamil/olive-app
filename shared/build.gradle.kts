@@ -1,14 +1,31 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+
 plugins {
-    id("com.android.library")
+    id("com.android.kotlin.multiplatform.library")
     id("org.jetbrains.kotlin.multiplatform")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.compose")
 }
 
+val composeVersion = "1.13.0"
+
 kotlin {
-    androidTarget {
+    android {
+        namespace = "com.oakamil.olive.shared"
+        compileSdk {
+            version = release(37) {
+                minorApiLevel = 1
+            }
+        }
+        minSdk = 29
+
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+
+        androidResources {
+            enable = true
         }
     }
 
@@ -22,7 +39,7 @@ kotlin {
                 includeDirs(project.file("src/nativeInterop/cinterop/include"))
             }
         }
-        iosTarget.binaries.framework(listOf(org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE)) {
+        iosTarget.binaries.framework(listOf(NativeBuildType.RELEASE)) {
             baseName = "Shared"
             isStatic = true
         }
@@ -30,45 +47,25 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.material3)
-            implementation(compose.materialIconsExtended)
-            implementation(compose.ui)
-            api(compose.components.resources)
-            implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-            api("org.jetbrains.kotlinx:kotlinx-datetime:0.6.1")
+            implementation("org.jetbrains.compose.runtime:runtime:$composeVersion")
+            implementation("org.jetbrains.compose.foundation:foundation:$composeVersion")
+            implementation("org.jetbrains.compose.material3:material3:$composeVersion")
+            implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+            implementation("org.jetbrains.compose.ui:ui:$composeVersion")
+            api("org.jetbrains.compose.components:components-resources:$composeVersion")
+            implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+            api("org.jetbrains.kotlinx:kotlinx-datetime:0.7.1")
         }
 
         androidMain.dependencies {
-            implementation("androidx.core:core-ktx:1.12.0")
-            implementation("androidx.activity:activity-compose:1.10.1")
+            implementation("androidx.core:core-ktx:1.20.0")
+            implementation("androidx.activity:activity-compose:1.13.1")
         }
 
 
         iosMain.dependencies {
         }
-    }
-}
-
-android {
-    namespace = "com.oakamil.olive.shared"
-    compileSdk = 36
-
-    defaultConfig {
-        minSdk = 29
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-}
-
-androidComponents {
-    beforeVariants(selector().withBuildType("debug")) { variantBuilder ->
-        variantBuilder.enable = false
     }
 }
 

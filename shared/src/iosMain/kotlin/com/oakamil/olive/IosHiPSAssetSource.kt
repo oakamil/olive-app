@@ -54,7 +54,6 @@ import platform.posix.write as posixWrite
  * Positional POSIX `pread` [HiPSAssetSource] reading the downloaded `OLVHIPS1` pack from
  * `Application Support/Olive/hips`.
  */
-@OptIn(ExperimentalForeignApi::class)
 class IosHiPSAssetSource(
     private val packPath: String
 ) : HiPSAssetSource {

@@ -70,7 +70,7 @@ data class UvcFormat(
                         fmt.format.startsWith("YUV", ignoreCase = true) ||
                         fmt.format.startsWith("YUY", ignoreCase = true)
                 val validFps = fmt.fps in 1..30
-                val fitsBandwidth = if (isUsb3) true else fmt.fitsUsb2Bandwidth()
+                val fitsBandwidth = isUsb3 || fmt.fitsUsb2Bandwidth()
                 matchesRes && matchesFormat && validFps && fitsBandwidth
             }
 

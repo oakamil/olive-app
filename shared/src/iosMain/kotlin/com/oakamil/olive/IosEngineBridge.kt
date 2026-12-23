@@ -143,7 +143,7 @@ class IosEngineBridge : EngineBridge {
             if (isDemo) 0 else downsampleMode,
             lat,
             lon,
-            if (isDemo) false else autoMode,
+            !isDemo && autoMode,
             selectedFov,
             internalCameraId,
             effectiveZoom

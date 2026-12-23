@@ -60,10 +60,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /*
  * Simulated sky-time ("time machine") HUD controls, date/time picker dialog, persistent banner,
@@ -97,8 +98,8 @@ internal fun epochMsToDateTimeParts(
     }
     return DateTimeParts(
         year = dt.year.toString().padStart(4, '0'),
-        month = dt.monthNumber.toString().padStart(2, '0'),
-        day = dt.dayOfMonth.toString().padStart(2, '0'),
+        month = dt.month.number.toString().padStart(2, '0'),
+        day = dt.day.toString().padStart(2, '0'),
         hour = hourVal.toString().padStart(2, '0'),
         minute = dt.minute.toString().padStart(2, '0'),
         isPm = dt.hour >= 12
@@ -595,14 +596,13 @@ fun SkyDateTimePickerDialog(
     }
 
     fun appendDigit(current: String, char: Char, maxLen: Int, maxValue: Int): String {
-        val (next, nextReplace) = appendBoundedDigits(
+        val [next, nextReplace] = appendBoundedDigits(
             current = current,
             char = char,
             replaceExisting = replaceOnNextDigit,
             maxLen = maxLen,
             maxValue = maxValue
         )
-        @Suppress("AssignedValueIsNeverRead")
         replaceOnNextDigit = nextReplace
         return next
     }
@@ -646,17 +646,11 @@ fun SkyDateTimePickerDialog(
                             is24Hour,
                             tz
                         )
-                        @Suppress("AssignedValueIsNeverRead")
                         yearStr = nowParts.year
-                        @Suppress("AssignedValueIsNeverRead")
                         monthStr = nowParts.month
-                        @Suppress("AssignedValueIsNeverRead")
                         dayStr = nowParts.day
-                        @Suppress("AssignedValueIsNeverRead")
                         hourStr = nowParts.hour
-                        @Suppress("AssignedValueIsNeverRead")
                         minuteStr = nowParts.minute
-                        @Suppress("AssignedValueIsNeverRead")
                         isPm = nowParts.isPm
                         replaceOnNextDigit = true
                     }

@@ -198,7 +198,7 @@ class HiPSRenderState {
         val desiredOrder = tileManager.selectTargetOrder(fovDeg, w, h)
         val baseOrder = minOf(desiredOrder, Healpix.MAX_ORDER)
         val maxHqOrder = HiPSTileManager.effectiveHqOrder(desiredOrder)
-        val (centerRaDeg, centerDecDeg) = frame.altAzToRaDec(
+        val [centerRaDeg, centerDecDeg] = frame.altAzToRaDec(
             projection.centerAz,
             projection.centerAlt
         )
@@ -309,7 +309,7 @@ class HiPSRenderState {
         val maxEdgePx = max(w, h) * 3.5f
 
         drawScope.drawIntoCanvas { canvas ->
-            for ((ipix, bmp) in tiles) {
+            for ([ipix, bmp] in tiles) {
                 drawResolvedTile(
                     canvas = canvas,
                     targetOrder = order,

@@ -14,8 +14,8 @@
 }
 
 -assumenosideeffects class com.oakamil.olive.Log {
-    public static void v(...);
-    public static void d(...);
+    public void v(...);
+    public void d(...);
 }
 
 # Preserve standard Android entry points

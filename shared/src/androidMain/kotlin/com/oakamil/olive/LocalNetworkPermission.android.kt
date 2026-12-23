@@ -3,17 +3,14 @@
 
 package com.oakamil.olive
 
-import android.content.pm.PackageManager
+import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-
-private const val ANDROID_17_API_LEVEL = 37
-private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+import androidx.core.content.PermissionChecker
 
 @Composable
 actual fun rememberLocalNetworkPermissionRequester(): ((Boolean) -> Unit) -> Unit {
@@ -30,24 +27,37 @@ actual fun rememberLocalNetworkPermissionRequester(): ((Boolean) -> Unit) -> Uni
 
     return remember(context, launcher) {
         { onResult ->
-            if (Build.VERSION.SDK_INT < ANDROID_17_API_LEVEL ||
-                context.applicationInfo.targetSdkVersion < ANDROID_17_API_LEVEL ||
-                ContextCompat.checkSelfPermission(context, PERMISSION_ACCESS_LOCAL_NETWORK) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) {
                 pendingOnResult[0] = null
                 onResult(true)
-            } else if (pendingOnResult[0] == null) {
-                pendingOnResult[0] = onResult
-                try {
-                    launcher.launch(PERMISSION_ACCESS_LOCAL_NETWORK)
-                } catch (e: Exception) {
-                    pendingOnResult[0] = null
-                    Log.w(
-                        "LocalNetworkPermission",
-                        "Failed to launch local network permission prompt: ${e.message}"
-                    )
-                    onResult(false)
+            } else {
+                when (PermissionChecker.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_LOCAL_NETWORK
+                )) {
+                    PermissionChecker.PERMISSION_GRANTED -> {
+                        pendingOnResult[0] = null
+                        onResult(true)
+                    }
+
+                    PermissionChecker.PERMISSION_DENIED_APP_OP -> {
+                        pendingOnResult[0] = null
+                        onResult(false)
+                    }
+
+                    else -> if (pendingOnResult[0] == null) {
+                        pendingOnResult[0] = onResult
+                        try {
+                            launcher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                        } catch (e: Exception) {
+                            pendingOnResult[0] = null
+                            Log.w(
+                                "LocalNetworkPermission",
+                                "Failed to launch local network permission prompt: ${e.message}"
+                            )
+                            onResult(false)
+                        }
+                    }
                 }
             }
         }

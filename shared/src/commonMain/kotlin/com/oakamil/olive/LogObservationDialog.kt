@@ -50,8 +50,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
+import kotlin.time.Clock
 
 private enum class ObservationMetaField {
     YEAR, MONTH, DAY, HOUR, MINUTE, LAT_DEG, LAT_FRAC, LON_DEG, LON_FRAC
@@ -453,14 +453,12 @@ fun LogObservationDialog(
             initialLonDeg = currentLonDeg,
             is24Hour = is24Hour,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showMetadataEditor = false
             },
             onApply = { newTimestampMs, newLat, newLon ->
                 currentObservedAtMs = newTimestampMs
                 currentLatDeg = newLat
                 currentLonDeg = newLon
-                @Suppress("AssignedValueIsNeverRead")
                 showMetadataEditor = false
             }
         )
@@ -519,14 +517,13 @@ private fun ObservationMetadataDialog(
     }
 
     fun appendDigit(current: String, char: Char, maxLen: Int, maxValue: Int): String {
-        val (next, nextReplace) = appendBoundedDigits(
+        val [next, nextReplace] = appendBoundedDigits(
             current = current,
             char = char,
             replaceExisting = replaceOnNextDigit,
             maxLen = maxLen,
             maxValue = maxValue
         )
-        @Suppress("AssignedValueIsNeverRead")
         replaceOnNextDigit = nextReplace
         return next
     }
@@ -578,7 +575,7 @@ private fun ObservationMetadataDialog(
                         if (updatedMs > Clock.System.now().toEpochMilliseconds()) return@Button
 
                         val hasLocInput = latDegStr.isNotBlank() && lonDegStr.isNotBlank()
-                        val (outLat, outLon) = if (hasLocInput) {
+                        val [outLat, outLon] = if (hasLocInput) {
                             combineDecimalDegrees(latDegStr, latFracStr, latNorth, 90) to
                                     combineDecimalDegrees(lonDegStr, lonFracStr, lonEast, 180)
                         } else {

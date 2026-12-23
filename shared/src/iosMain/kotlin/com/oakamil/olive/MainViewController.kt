@@ -58,6 +58,7 @@ import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIViewController
 import platform.posix.gethostname
 import kotlin.math.round
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalForeignApi::class)
 private fun hasConnectedExternalCamera(): Boolean =
@@ -225,7 +226,6 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         try {
             viewModel.stopEngine()
         } finally {
-            @Suppress("AssignedValueIsNeverRead")
             activeStopCount--
         }
     }
@@ -236,8 +236,8 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         fromHotplug: Boolean = false
     ): ApplePlatformCapabilities {
         return cameraDiscoveryMutex.withLock {
-            val (hasInternal, hasExt) = withContext(Dispatchers.IO) {
-                hasInternalBackCamera() to if (isPad) hasConnectedExternalCamera() else false
+            val [hasInternal, hasExt] = withContext(Dispatchers.IO) {
+                hasInternalBackCamera() to (isPad && hasConnectedExternalCamera())
             }
             val wasConnected = isCameraConnected
             isCameraConnected = hasExt
@@ -343,7 +343,6 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
     val locationProvider = remember {
         IosLocationProvider(
             onLocationUpdated = { rawLat, rawLon ->
-                @Suppress("AssignedValueIsNeverRead")
                 pendingLocationRefresh = false
                 val rLat = round(rawLat * 100.0) / 100.0
                 val rLon = round(rawLon * 100.0) / 100.0
@@ -352,23 +351,21 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                 settingsManager.saveLocation(rLat.toFloat(), rLon.toFloat())
                 viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.SUCCESS
                 coroutineScope.launch {
-                    delay(1500L)
+                    delay(1500L.milliseconds)
                     viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.IDLE
                 }
             },
             onError = { err ->
-                @Suppress("AssignedValueIsNeverRead")
                 pendingLocationRefresh = false
                 Log.w("OliveUI", "Location error: $err")
                 viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.FAILURE
                 coroutineScope.launch {
-                    delay(1500L)
+                    delay(1500L.milliseconds)
                     viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.IDLE
                 }
             },
             onPermissionDenied = {
                 if (pendingLocationRefresh) {
-                    @Suppress("AssignedValueIsNeverRead")
                     pendingLocationRefresh = false
                     viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.IDLE
                     showLocationPermissionDialog = true
@@ -382,7 +379,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
             clearStartupState()
             while (viewModel.isEngineRunning) {
                 detectedIpAddress = withContext(Dispatchers.IO) { getIosDeviceNetworkEndpoint() }
-                delay(10000L)
+                delay(10000L.milliseconds)
             }
         } else {
             detectedIpAddress = withContext(Dispatchers.IO) { getIosDeviceNetworkEndpoint() }
@@ -394,7 +391,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
             isStarting = true
             startupTimeoutJob.value?.cancel()
             startupTimeoutJob.value = coroutineScope.launch {
-                delay(10000L)
+                delay(10000L.milliseconds)
                 if (isStarting && !viewModel.isEngineRunning) {
                     startupTimeoutJob.value = null
                     stopEngineUi()
@@ -503,7 +500,6 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                             coroutineScope.launch { stopEngineUi() }
                         } else {
                             userSelectedCamera = true
-                            @Suppress("AssignedValueIsNeverRead")
                             isResolvingToggle = true
                             coroutineScope.launch {
                                 try {
@@ -553,7 +549,6 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                                         startEngineAction()
                                     }
                                 } finally {
-                                    @Suppress("AssignedValueIsNeverRead")
                                     isResolvingToggle = false
                                 }
                             }
@@ -573,7 +568,6 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                     InfoPopup(
                         title = stringResource(Res.string.title_observer_location),
                         onDismiss = {
-                            @Suppress("AssignedValueIsNeverRead")
                             showLocationRequiredDialog = false
                         }
                     ) {
@@ -590,13 +584,11 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                         text = stringResource(Res.string.desc_permissions_required),
                         confirmButtonText = stringResource(Res.string.btn_open_settings),
                         onConfirm = {
-                            @Suppress("AssignedValueIsNeverRead")
                             showCameraPermissionDialog = false
                             openAppSettings()
                         },
                         dismissButtonText = stringResource(Res.string.btn_cancel),
                         onDismiss = {
-                            @Suppress("AssignedValueIsNeverRead")
                             showCameraPermissionDialog = false
                         }
                     )
@@ -608,13 +600,11 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                         text = stringResource(Res.string.desc_location_permission_required),
                         confirmButtonText = stringResource(Res.string.btn_open_settings),
                         onConfirm = {
-                            @Suppress("AssignedValueIsNeverRead")
                             showLocationPermissionDialog = false
                             openAppSettings()
                         },
                         dismissButtonText = stringResource(Res.string.btn_cancel),
                         onDismiss = {
-                            @Suppress("AssignedValueIsNeverRead")
                             showLocationPermissionDialog = false
                         }
                     )

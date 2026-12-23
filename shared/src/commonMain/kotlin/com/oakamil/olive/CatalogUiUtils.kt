@@ -411,10 +411,7 @@ fun layoutCatalogItems(
                     circleOverlapsRect(d.pt.x, d.pt.y, d.discRadiusPx, inflated)
                 }
 
-    for (cand in validCandidates) {
-        val obj = cand.obj
-        val pt = cand.pt
-        val discRadius = cand.discRadiusPx
+    for ((obj, pt, discRadiusPx) in validCandidates) {
         val isTarget = isTargetObj(obj)
 
         var acceptedOffset: Offset? = null
@@ -424,7 +421,7 @@ fun layoutCatalogItems(
         var textH = 0f
 
         if (labelsPlaced < maxLabels || isTarget) {
-            val (_, themedColor) = obj.getIconAndColor(extendedColors)
+            val [_, themedColor] = obj.getIconAndColor(extendedColors)
             val textLayout = textMeasurer.measure(
                 text = obj.skyMapLabel,
                 style = TextStyle(
@@ -438,7 +435,7 @@ fun layoutCatalogItems(
             textW = textLayout.size.width.toFloat()
             textH = textLayout.size.height.toFloat()
             val baseDist = if (isTarget) targetLabelDist else labelDist
-            val dist = maxOf(baseDist, discRadius + 8f * uiScale)
+            val dist = maxOf(baseDist, discRadiusPx + 8f * uiScale)
 
             // Try 4 cardinal slots without heap list allocations:
             // 0: Right, 1: Left, 2: Bottom, 3: Top
@@ -506,7 +503,7 @@ fun layoutCatalogItems(
                 screenX = pt.x,
                 screenY = pt.y,
                 isTarget = isTarget,
-                discRadiusPx = discRadius,
+                discRadiusPx = discRadiusPx,
                 labelOffset = acceptedOffset,
                 labelWidth = textW,
                 labelHeight = textH,

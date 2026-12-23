@@ -38,7 +38,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,8 +71,9 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Clock
 import org.jetbrains.compose.resources.StringResource
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
 private sealed interface SelectedObservingView {
     data class Manual(val listId: Long) : SelectedObservingView
@@ -105,7 +105,6 @@ private data class TimedImportBanner(
  * drag-to-reorder (for both drawer lists and manual list items). Drawer swipe gestures are
  * disabled while a drawer drag reorder is active so vertical drags are not intercepted.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ObservingListsDialog(
     viewModel: MainViewModel,
@@ -242,20 +241,20 @@ fun ObservingListsDialog(
             currentDecState.value =
                 if (viewModel.isEngineRunning) viewModel.engineStats.dec else null
             currentTimeMsState.longValue = viewModel.effectiveSkyTimeMs()
-            delay(5000)
+            delay(5000.milliseconds)
         }
     }
 
     LaunchedEffect(pendingUndo) {
         if (pendingUndo != null) {
-            delay(4000)
+            delay(4000.milliseconds)
             pendingUndo = null
         }
     }
 
     LaunchedEffect(importBanner) {
         if (importBanner != null) {
-            delay(4000)
+            delay(4000.milliseconds)
             importBanner = null
         }
     }
@@ -1636,11 +1635,9 @@ fun ObservingListsDialog(
             initialName = "",
             viewModel = viewModel,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showCreateListDialog = false
             },
             onConfirm = { name ->
-                @Suppress("AssignedValueIsNeverRead")
                 showCreateListDialog = false
                 coroutineScope.launch {
                     val newId = viewModel.createManualList(name)
@@ -1660,12 +1657,10 @@ fun ObservingListsDialog(
             initialName = toRename.name,
             viewModel = viewModel,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 renamingList = null
             },
             onConfirm = { newName ->
                 val targetId = toRename.id
-                @Suppress("AssignedValueIsNeverRead")
                 renamingList = null
                 coroutineScope.launch {
                     viewModel.renameManualList(targetId, newName)
@@ -1682,7 +1677,6 @@ fun ObservingListsDialog(
             confirmButtonText = stringResource(Res.string.btn_delete),
             onConfirm = {
                 val targetId = toDelete.id
-                @Suppress("AssignedValueIsNeverRead")
                 deletingList = null
                 coroutineScope.launch {
                     viewModel.deleteManualList(targetId)
@@ -1690,7 +1684,6 @@ fun ObservingListsDialog(
             },
             dismissButtonText = stringResource(Res.string.btn_cancel),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 deletingList = null
             }
         )
@@ -1708,7 +1701,6 @@ fun ObservingListsDialog(
             confirmButtonText = stringResource(Res.string.btn_delete),
             onConfirm = {
                 val ids = nightEntryToDelete.observationIds
-                @Suppress("AssignedValueIsNeverRead")
                 deletingNightEntry = null
                 coroutineScope.launch {
                     viewModel.deleteObservations(ids)
@@ -1716,7 +1708,6 @@ fun ObservingListsDialog(
             },
             dismissButtonText = stringResource(Res.string.btn_cancel),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 deletingNightEntry = null
             }
         )
@@ -1735,7 +1726,6 @@ fun ObservingListsDialog(
             },
             viewModel = viewModel,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showAddObjectsDialog = false
             }
         )
@@ -1754,12 +1744,10 @@ fun ObservingListsDialog(
             viewModel = viewModel,
             timeMs = currentTimeMs,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 selectedObject = null
             },
             altAz = altAz,
             onCloseToMap = {
-                @Suppress("AssignedValueIsNeverRead")
                 selectedObject = null
                 onDismiss()
             },

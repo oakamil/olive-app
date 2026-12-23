@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,12 +63,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val CATALOG_PAGE_SIZE = 300
 
@@ -86,7 +86,6 @@ private data class CatalogPageResult(
  * ephemerides (planets, asteroids, comets) merged on the first page (`offset == 0`). A 5-second
  * timer keeps telescope coordinates and horizon visibility fresh while open.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkyCatalogDialog(
     viewModel: MainViewModel,
@@ -170,7 +169,7 @@ fun SkyCatalogDialog(
             currentDecState.value =
                 if (viewModel.isEngineRunning) viewModel.engineStats.dec else null
             currentTimeMsState.longValue = viewModel.effectiveSkyTimeMs()
-            delay(5000)
+            delay(5000.milliseconds)
         }
     }
 
@@ -384,7 +383,6 @@ fun SkyCatalogDialog(
     ) {
         val gen = ++fetchGeneration
         loadMoreJob?.cancel()
-        @Suppress("AssignedValueIsNeverRead")
         loadMoreJob = null
         isLoading = true
         searchResults = emptyList()
@@ -418,7 +416,6 @@ fun SkyCatalogDialog(
                     val page = performFetch(offset)
                     if (gen == fetchGeneration) {
                         searchResults = searchResults + page.items
-                        @Suppress("AssignedValueIsNeverRead")
                         sqlOffset += page.sqlCount
                         hasMore = page.sqlCount == CATALOG_PAGE_SIZE
                     }
@@ -482,7 +479,7 @@ fun SkyCatalogDialog(
                                         Text(localizedCatalogCategory(category))
                                         val currentShortCode = categoryToShortCode[category]
                                         val currentDesc = catalogDescriptions[currentShortCode]
-                                        if (currentDesc != null && currentDesc.isNotBlank()) {
+                                        if (!currentDesc.isNullOrBlank()) {
                                             IconButton(onClick = {
                                                 showInfoForCategory = category
                                             }) {
@@ -820,7 +817,6 @@ fun SkyCatalogDialog(
         InfoPopup(
             title = currentCategoryInfo,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showInfoForCategory = null
             }
         ) {
@@ -854,12 +850,10 @@ fun SkyCatalogDialog(
             viewModel = viewModel,
             timeMs = timeMs,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 selectedCatalogObj = null
             },
             altAz = altAz,
             onCloseToMap = {
-                @Suppress("AssignedValueIsNeverRead")
                 selectedCatalogObj = null
                 onDismiss()
             },
@@ -871,11 +865,9 @@ fun SkyCatalogDialog(
             canGoTo = viewModel.canTriggerGoToNow,
             isMountActive = viewModel.isMountActiveOrPending,
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showGotoRaDecPopup = false
             },
             onGoTo = { ra, dec, epoch ->
-                @Suppress("AssignedValueIsNeverRead")
                 showGotoRaDecPopup = false
                 onGoTo(ra, dec, epoch, null)
             }
@@ -888,11 +880,9 @@ fun SkyCatalogDialog(
             text = stringResource(Res.string.error_comets_download),
             confirmButtonText = stringResource(Res.string.btn_confirm),
             onConfirm = {
-                @Suppress("AssignedValueIsNeverRead")
                 showCometsError = false
             },
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 showCometsError = false
             }
         )

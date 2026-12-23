@@ -311,7 +311,7 @@ fun StartEngineDialog(
                     listOf(
                         "Auto" to stringResource(id = Res.string.value_auto),
                         "Manual" to stringResource(id = Res.string.value_manual)
-                    ).forEach { (value, label) ->
+                    ).forEach { [value, label] ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -559,21 +559,21 @@ fun StartEngineDialog(
                             val id = obj.getString("id")
                             val fov = obj.getDouble("fov")
                             val supportsRaw =
-                                if (obj.has("supports_raw")) obj.getBoolean("supports_raw") else false
+                                obj.has("supports_raw") && obj.getBoolean("supports_raw")
                             if (fov >= 10.0) {
                                 tempCameras.add(Triple(id, fov, supportsRaw))
                             }
                         }
                         tempCameras.sortBy { it.first.toIntOrNull() ?: Int.MAX_VALUE }
-                        for (cam in tempCameras) {
-                            supportsRawMap[cam.first] = cam.third
-                            val fovStr = String.format("%.1f", cam.second)
+                        for ([id, fov, supportsRaw] in tempCameras) {
+                            supportsRawMap[id] = supportsRaw
+                            val fovStr = String.format("%.1f", fov)
                             list.add(
                                 Pair(
-                                    cam.first,
+                                    id,
                                     String.format(
                                         cameraFovFormat,
-                                        cam.first,
+                                        id,
                                         fovStr
                                     )
                                 )
@@ -614,7 +614,7 @@ fun StartEngineDialog(
                                 shape = RoundedCornerShape(4.dp)
                             )
                         ) {
-                            camerasList.forEach { (id, label) ->
+                            camerasList.forEach { [id, label] ->
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -665,7 +665,7 @@ fun StartEngineDialog(
                         listOf(
                             "Processed" to stringResource(id = Res.string.value_processed),
                             "Raw" to stringResource(id = Res.string.value_raw)
-                        ).forEach { (mode, label) ->
+                        ).forEach { [mode, label] ->
                             val enabled = mode == "Processed" || isRawSupported
                             RadioButton(
                                 selected = sensorMode == mode,
@@ -717,7 +717,7 @@ fun StartEngineDialog(
                             0 to stringResource(id = Res.string.value_off),
                             2 to stringResource(id = Res.string.value_2x2),
                             4 to stringResource(id = Res.string.value_4x4)
-                        ).forEach { (value, label) ->
+                        ).forEach { [value, label] ->
                             RadioButton(
                                 selected = downsampling == value,
                                 onClick = { downsampling = value },
@@ -906,12 +906,11 @@ fun StartEngineDialog(
                     listOf(
                         0 to stringResource(id = Res.string.value_off),
                         3 to stringResource(id = Res.string.value_on)
-                    ).forEach { (value, label) ->
+                    ).forEach { [value, label] ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clickable {
-                                    @Suppress("AssignedValueIsNeverRead")
                                     explicitMotionSensorMode = value
                                     settingsManager.motionSensorMode = value
                                 }
@@ -920,7 +919,6 @@ fun StartEngineDialog(
                             RadioButton(
                                 selected = motionSensorMode == value,
                                 onClick = {
-                                    @Suppress("AssignedValueIsNeverRead")
                                     explicitMotionSensorMode = value
                                     settingsManager.motionSensorMode = value
                                 },
@@ -983,7 +981,6 @@ fun StartEngineDialog(
         "camera_selection" -> InfoPopup(
             title = stringResource(id = Res.string.label_camera_selection),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -993,7 +990,6 @@ fun StartEngineDialog(
         "camera_settings" -> InfoPopup(
             title = stringResource(id = Res.string.label_camera_settings),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1003,7 +999,6 @@ fun StartEngineDialog(
         "external_camera" -> InfoPopup(
             title = stringResource(id = Res.string.label_external_camera_section),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1013,7 +1008,6 @@ fun StartEngineDialog(
         "camera_format" -> InfoPopup(
             title = stringResource(id = Res.string.label_camera_format),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1023,7 +1017,6 @@ fun StartEngineDialog(
         "internal_camera" -> InfoPopup(
             title = stringResource(id = Res.string.label_internal_camera_section),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1033,7 +1026,6 @@ fun StartEngineDialog(
         "sensor_mode" -> InfoPopup(
             title = stringResource(id = Res.string.label_sensor_mode),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1043,7 +1035,6 @@ fun StartEngineDialog(
         "downsampling" -> InfoPopup(
             title = stringResource(id = Res.string.label_downsampling),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1053,7 +1044,6 @@ fun StartEngineDialog(
         "location" -> InfoPopup(
             title = stringResource(id = Res.string.label_location),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {
@@ -1063,7 +1053,6 @@ fun StartEngineDialog(
         "motion_sensor" -> InfoPopup(
             title = stringResource(id = Res.string.label_motion_sensor),
             onDismiss = {
-                @Suppress("AssignedValueIsNeverRead")
                 activeInfoDialog = null
             }
         ) {

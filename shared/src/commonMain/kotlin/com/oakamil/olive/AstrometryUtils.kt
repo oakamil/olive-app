@@ -179,7 +179,7 @@ data class SkyHorizontalFrame(
 
     /** Converts J2000 `(raDeg, decDeg)` to precessed horizontal [AltAz]. */
     fun calculateAltAz(raDeg: Double, decDeg: Double): AltAz {
-        val (az, alt) = raDecToAltAz(raDeg, decDeg)
+        val [az, alt] = raDecToAltAz(raDeg, decDeg)
         return AltAz(alt = alt, az = az)
     }
 
@@ -397,9 +397,9 @@ object AstrometryUtils {
         val precession = PrecessionMatrix.forEpochMs(utcTimeMs)
         if (precession === PrecessionMatrix.IDENTITY) return date
 
-        val (nx, ny, nz) = precession.dateToJ2000(date.nx, date.ny, date.nz)
-        val (ex, ey, ez) = precession.dateToJ2000(date.ex, date.ey, date.ez)
-        val (ux, uy, uz) = precession.dateToJ2000(date.ux, date.uy, date.uz)
+        val [nx, ny, nz] = precession.dateToJ2000(date.nx, date.ny, date.nz)
+        val [ex, ey, ez] = precession.dateToJ2000(date.ex, date.ey, date.ez)
+        val [ux, uy, uz] = precession.dateToJ2000(date.ux, date.uy, date.uz)
         return SkyHorizontalFrame(
             nx = nx, ny = ny, nz = nz,
             ex = ex, ey = ey, ez = ez,
@@ -461,7 +461,7 @@ object AstrometryUtils {
         val yDate = cos(epsRad) * sinLambda
         val zDate = sin(epsRad) * sinLambda
 
-        val (xJ2000, yJ2000, zJ2000) = PrecessionMatrix.forEpochMs(epochMs)
+        val [xJ2000, yJ2000, zJ2000] = PrecessionMatrix.forEpochMs(epochMs)
             .dateToJ2000(xDate, yDate, zDate)
         return vectorToRaDec(xJ2000, yJ2000, zJ2000)
     }
@@ -474,7 +474,7 @@ object AstrometryUtils {
 
     /**
      * Computes the Moon's phase angle and precomputed tangent steps toward the IAU 2015 lunar
-     * north pole and Sun in J2000 coordinates at [epochMs].
+     * North Pole and Sun in J2000 coordinates at [epochMs].
      */
     fun getMoonAppearance(
         epochMs: Long,
@@ -482,16 +482,16 @@ object AstrometryUtils {
         moonDecDeg: Double
     ): MoonAppearance {
         val d = (2440587.5 + epochMs / 86400000.0) - 2451545.0
-        val (sunRa, sunDec) = getSunCoordinates(epochMs)
-        val (mx, my, mz) = raDecToVector(moonRaDeg, moonDecDeg)
-        val (sx, sy, sz) = raDecToVector(sunRa, sunDec)
+        val [sunRa, sunDec] = getSunCoordinates(epochMs)
+        val [mx, my, mz] = raDecToVector(moonRaDeg, moonDecDeg)
+        val [sx, sy, sz] = raDecToVector(sunRa, sunDec)
         val cosPsi = (mx * sx + my * sy + mz * sz).coerceIn(-1.0, 1.0)
         val phaseAngleRad = PI - acos(cosPsi)
         val sunLonDeg = atan2(sy * COS_OBLIQUITY_J2000 + sz * SIN_OBLIQUITY_J2000, sx) * RAD_TO_DEG
         val moonLonDeg = atan2(my * COS_OBLIQUITY_J2000 + mz * SIN_OBLIQUITY_J2000, mx) * RAD_TO_DEG
         val elongationDeg = normalizeDeg360(moonLonDeg - sunLonDeg)
 
-        // IAU 2015 J2000 lunar north pole with primary 18.6-year nodal precession term.
+        // IAU 2015 J2000 lunar North Pole with primary 18.6-year nodal precession term.
         val omegaRad = normalizeDeg360(125.045 - 0.0529538083 * d) * DEG_TO_RAD
         val poleRaDeg = normalizeDeg360(269.9949 - 3.8787 * sin(omegaRad))
         val poleDecDeg = 66.5392 + 1.5419 * cos(omegaRad)
@@ -515,8 +515,8 @@ object AstrometryUtils {
         towardDecDeg: Double,
         stepDeg: Double = 0.05
     ): Pair<Double, Double>? {
-        val (fx, fy, fz) = raDecToVector(fromRaDeg, fromDecDeg)
-        val (tx, ty, tz) = raDecToVector(towardRaDeg, towardDecDeg)
+        val [fx, fy, fz] = raDecToVector(fromRaDeg, fromDecDeg)
+        val [tx, ty, tz] = raDecToVector(towardRaDeg, towardDecDeg)
         val dot = fx * tx + fy * ty + fz * tz
         val gx = tx - dot * fx
         val gy = ty - dot * fy
@@ -537,7 +537,7 @@ object AstrometryUtils {
      * Creates a CatalogObject representing the Sun at the given epoch timestamp.
      */
     fun getSun(epochMs: Long): CatalogObject {
-        val (ra, dec) = getSunCoordinates(epochMs)
+        val [ra, dec] = getSunCoordinates(epochMs)
         return CatalogObject(
             id = -10,
             catalogLabel = "Solar System",

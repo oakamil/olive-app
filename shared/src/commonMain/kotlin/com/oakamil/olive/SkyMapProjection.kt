@@ -98,7 +98,7 @@ class SkyMapProjection(
      * using a precomputed [SkyHorizontalFrame].
      */
     fun toScreenRaDecOffset(ra: Double, dec: Double, frame: SkyHorizontalFrame): Offset {
-        val (az, alt) = frame.raDecToAltAz(ra, dec)
+        val [az, alt] = frame.raDecToAltAz(ra, dec)
         return toScreenOffset(az, alt)
     }
 
@@ -107,7 +107,7 @@ class SkyMapProjection(
      * using a precomputed [SkyHorizontalFrame].
      */
     fun toScreenRaDec(ra: Double, dec: Double, frame: SkyHorizontalFrame): Pair<Float, Float>? {
-        val (az, alt) = frame.raDecToAltAz(ra, dec)
+        val [az, alt] = frame.raDecToAltAz(ra, dec)
         return toScreen(az, alt)
     }
 
@@ -257,7 +257,7 @@ class SkyMapProjection(
             val cosDec0 = cos(dec0Rad)
 
             val celestialCorners = mutableListOf<Pair<Double, Double>>()
-            for ((cx, cy) in rawCorners) {
+            for ([cx, cy] in rawCorners) {
                 // Invert CW roll rotation to camera coordinates
                 val xPx = cx * cosR + cy * sinR
                 val yPx = -cx * sinR + cy * cosR

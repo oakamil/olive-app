@@ -136,7 +136,7 @@ class IosCatalogDatabase(
         val uri = NSURL.fileURLWithPath(path).absoluteString?.let { "$it?immutable=1" }
         memScoped {
             val ppDb = alloc<CPointerVar<sqlite3>>()
-            val (openPath, flags) = if (uri != null) {
+            val [openPath, flags] = if (uri != null) {
                 uri to (SQLITE_OPEN_READONLY or SQLITE_OPEN_FULLMUTEX or SQLITE_OPEN_URI)
             } else {
                 path to (SQLITE_OPEN_READONLY or SQLITE_OPEN_FULLMUTEX)
@@ -359,7 +359,7 @@ class IosCatalogDatabase(
         extraTerms: List<String>
     ): List<CatalogObject> = mutex.withLock {
         val database = openDatabase() ?: return@withLock emptyList()
-        val (sql, args) = CatalogDatabase.buildSearchQuerySql(
+        val [sql, args] = CatalogDatabase.buildSearchQuerySql(
             searchQuery = searchQuery,
             catalogFilter = catalogFilter,
             sortBy = sortBy,
@@ -380,7 +380,7 @@ class IosCatalogDatabase(
         )
 
         executeCatalogQuery(database, sql) { stmt ->
-            for ((i, arg) in args.withIndex()) {
+            for ([i, arg] in args.withIndex()) {
                 val bindRc = olive_sqlite3_bind_text(stmt, i + 1, arg)
                 if (bindRc != SQLITE_OK) {
                     Log.e(TAG, "Failed to bind arg $i ('$arg'), rc=$bindRc")
@@ -412,7 +412,7 @@ class IosCatalogDatabase(
             val sql = CatalogDatabase.buildDesignationsQuerySql(chunk.size)
             results.addAll(
                 executeCatalogQuery(database, sql) { stmt ->
-                    chunk.forEachIndexed { idx, (label, entry) ->
+                    chunk.forEachIndexed { idx, [label, entry] ->
                         olive_sqlite3_bind_text(stmt, idx * 2 + 1, label)
                         olive_sqlite3_bind_text(stmt, idx * 2 + 2, entry)
                     }

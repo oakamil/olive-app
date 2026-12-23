@@ -86,6 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
+import kotlin.time.Duration.Companion.milliseconds
 
 private enum class MountInputField { HOST, PORT }
 
@@ -807,7 +808,7 @@ fun MountManualSlewOverlay(
             while (isActive) {
                 latestOnUserInteraction()
                 viewModel.manualMountSlew(dir.first, dir.second, viewModel.mountManualSpeed)
-                delay(MANUAL_SLEW_HEARTBEAT_MS)
+                delay(MANUAL_SLEW_HEARTBEAT_MS.milliseconds)
             }
         }
     }

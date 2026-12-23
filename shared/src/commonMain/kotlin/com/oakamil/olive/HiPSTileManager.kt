@@ -152,11 +152,10 @@ data class HiPSPackToc(
             fileLength: Long,
             expectedMaxOrder: Int = Healpix.MAX_ORDER
         ): Boolean = try {
-            if (fileLength < HEADER_BYTES.toLong()) {
-                false
-            } else {
-                readFrom(source)?.isValid(fileLength, expectedMaxOrder) == true
-            }
+            fileLength >= HEADER_BYTES.toLong() && readFrom(source)?.isValid(
+                fileLength,
+                expectedMaxOrder
+            ) == true
         } finally {
             source.close()
         }
@@ -289,7 +288,7 @@ class HiPSTileManager(
                 }
                 if (isActive) {
                     withContext(Dispatchers.Main) {
-                        for ((ipix, bmp) in decodedBase) {
+                        for ([ipix, bmp] in decodedBase) {
                             order0Tiles[ipix] = bmp
                         }
                         refreshSettledSnapshotOnMain()
@@ -364,7 +363,7 @@ class HiPSTileManager(
         val hqIdx = hqIndexSnapshot
         val entryIdx = hqIdx.findEntryIndex(packedKey)
         if (entryIdx < 0) return null
-        val (hqSrc, bytes) = hqSourceMutex.withLock {
+        val [hqSrc, bytes] = hqSourceMutex.withLock {
             if (hqIndexSnapshot !== hqIdx || hqIdx.size == 0) return null
             val src = activeHqSource ?: openHqSource?.invoke()?.also { activeHqSource = it }
             ?: return null
@@ -539,7 +538,7 @@ class HiPSTileManager(
                     }
                 }
                 candidates.sortByDescending { it.first }
-                for ((_, hqKey) in candidates) {
+                for ([_, hqKey] in candidates) {
                     if (activeRequestedKeys.size >= MAX_DYNAMIC_TILES) break
                     enqueueOrTouchOnMain(hqKey, missing)
                 }

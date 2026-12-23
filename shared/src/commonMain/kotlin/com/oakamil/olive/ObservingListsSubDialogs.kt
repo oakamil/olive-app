@@ -33,7 +33,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -370,7 +369,6 @@ fun ObservingListPickerDialog(
  * Full-screen catalog search dialog for adding/removing objects in a manual observing list.
  * Maintains `pendingOverrides` for immediate optimistic checkbox state until DB refresh catches up.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AddObjectsToListDialog(
     list: ObservingListSummary,
@@ -388,7 +386,7 @@ internal fun AddObjectsToListDialog(
     var pendingOverrides by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     LaunchedEffect(existingKeys) {
         if (pendingOverrides.isNotEmpty()) {
-            pendingOverrides = pendingOverrides.filter { (key, expected) ->
+            pendingOverrides = pendingOverrides.filter { [key, expected] ->
                 (key in existingKeys) != expected
             }
         }
@@ -579,7 +577,7 @@ internal fun AddObjectsToListDialog(
                                     }
                                 }.joinToString(" · ")
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val (iVec, iCol) = obj.getIconAndColor(extColors)
+                                    val [iVec, iCol] = obj.getIconAndColor(extColors)
                                     Icon(
                                         imageVector = iVec,
                                         contentDescription = null,

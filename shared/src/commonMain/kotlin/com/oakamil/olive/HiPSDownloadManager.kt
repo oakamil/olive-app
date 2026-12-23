@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 sealed interface HiPSFailureReason {
@@ -206,7 +207,7 @@ object HiPSDownloadManager {
                 return candidate
             }
             if (attempt == 0) {
-                delay(200)
+                delay(200.milliseconds)
             }
         }
         return null
@@ -276,7 +277,7 @@ object HiPSDownloadManager {
                                 }
                                 if (gIdx < 0) break
 
-                                val (order, ipix) = globalIndexToOrderIpix(gIdx)
+                                val [order, ipix] = globalIndexToOrderIpix(gIdx)
                                 val payload = fetchValidTileJpeg(
                                     backend = backend,
                                     mirrorBaseUrls = mirrorBaseUrls,
@@ -342,7 +343,6 @@ object HiPSDownloadManager {
                         backend.assemblePackFromStaging { count ->
                             val nowMs = packClock.elapsedNow().inWholeMilliseconds
                             if (nowMs - lastPackReportMs >= 80L || count == totalTiles) {
-                                @Suppress("AssignedValueIsNeverRead")
                                 lastPackReportMs = nowMs
                                 packProgressChannel.trySend(count)
                             }
@@ -438,7 +438,6 @@ object HiPSDownloadManager {
                 }
                 val diskBytes = backend.hqStorageSizeBytes()
                 stateMutex.withLock {
-                    @Suppress("AssignedValueIsNeverRead")
                     committedIndex = prepared.updatedIndex
                     committedCount += prepared.payloadsToWrite.size
                 }
@@ -488,7 +487,7 @@ object HiPSDownloadManager {
                                         }
                                     }
                                 }
-                                reportSnap?.let { (done, bytes) ->
+                                reportSnap?.let { [done, bytes] ->
                                     withContext(callbackDispatcher) {
                                         onProgress(done, totalTiles, bytes)
                                     }

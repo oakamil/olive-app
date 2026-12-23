@@ -60,17 +60,18 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Root application screen hosting [SkyMapView], an adaptive bottom/side action bar, the
@@ -134,7 +135,6 @@ fun MainScreen(
         LongArray(1) { Clock.System.now().toEpochMilliseconds() }
     }
 
-    @Suppress("DEPRECATION")
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
     DisposableEffect(lifecycleOwner) {
@@ -180,7 +180,7 @@ fun MainScreen(
                     viewModel.isLowPowerMode = true
                     break
                 }
-                delay(remaining)
+                delay(remaining.milliseconds)
             }
         }
     }
@@ -530,7 +530,6 @@ fun MainScreen(
                     activeCameraSelection = activeCameraSelection,
                     isLandscape = isWideLayout,
                     onBack = {
-                        @Suppress("AssignedValueIsNeverRead")
                         showCameraAlign = false
                     }
                 )
@@ -586,7 +585,6 @@ fun MainScreen(
             SkyMapSettingsDialog(
                 viewModel = viewModel,
                 onDismiss = {
-                    @Suppress("AssignedValueIsNeverRead")
                     showSkyMapSettings = false
                 },
                 onRequestEnableMountControl = {
@@ -600,11 +598,9 @@ fun MainScreen(
                 viewModel = viewModel,
                 onAccept = {
                     viewModel.mountControlEnabled = true
-                    @Suppress("AssignedValueIsNeverRead")
                     showMountDisclaimer = false
                 },
                 onDismiss = {
-                    @Suppress("AssignedValueIsNeverRead")
                     showMountDisclaimer = false
                 }
             )
@@ -623,7 +619,6 @@ fun MainScreen(
                 onCameraSelectionChanged = onCameraSelectionChanged,
                 onToggleEngine = onToggleEngine,
                 onDismiss = {
-                    @Suppress("AssignedValueIsNeverRead")
                     showStartEngineDialog = false
                 },
                 onRefreshLocation = onRefreshLocation
@@ -693,7 +688,7 @@ fun DigitalClock() {
         while (isActive) {
             val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
             timeString = formatSystemTime(now, is24Hour)
-            delay(1000)
+            delay(1000.milliseconds)
         }
     }
     Text(

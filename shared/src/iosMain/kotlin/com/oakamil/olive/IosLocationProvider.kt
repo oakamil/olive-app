@@ -82,7 +82,7 @@ class IosLocationProvider(
     override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
         val location = didUpdateLocations.lastOrNull() as? CLLocation ?: return
         val coordinate = location.coordinate
-        val (lat, lon) = coordinate.useContents { latitude to longitude }
+        val [lat, lon] = coordinate.useContents { latitude to longitude }
         onLocationUpdated(lat, lon)
     }
 

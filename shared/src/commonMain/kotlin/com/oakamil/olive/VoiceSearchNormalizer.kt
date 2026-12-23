@@ -3,9 +3,6 @@
 
 package com.oakamil.olive
 
-import com.oakamil.olive.VoiceSearchNormalizer.relevanceTier
-
-
 /**
  * Close phonetic/lexical search term paired with its normalized distance [score] (`0.0` = exact).
  */
@@ -762,13 +759,12 @@ object VoiceSearchNormalizer {
                     stripAccents(obj.designation).equals(normTerm, ignoreCase = true)
         }
         val ta = compactAlpha(term)
-        if (ta.isEmpty()) return false
-        return matchesFieldExactOrWord(obj.catalogEntry, ta) ||
+        return ta.isNotEmpty() && (matchesFieldExactOrWord(obj.catalogEntry, ta) ||
                 matchesFieldExactOrWord(obj.designation, ta) ||
                 (!obj.commonName.isNullOrBlank() && !obj.isFakeCommonName && matchesFieldExactOrWord(
                     obj.commonName,
                     ta
-                ))
+                )))
     }
 
     private fun matchesFieldExactOrWord(field: String, targetAlpha: String): Boolean {
@@ -784,13 +780,12 @@ object VoiceSearchNormalizer {
     private fun matchesWordPrefix(obj: CatalogObject, term: String): Boolean {
         if (term.any { it.isDigit() }) return false
         val ta = compactAlpha(term)
-        if (ta.isEmpty()) return false
-        return matchesFieldPrefix(obj.catalogEntry, ta) ||
+        return ta.isNotEmpty() && (matchesFieldPrefix(obj.catalogEntry, ta) ||
                 matchesFieldPrefix(obj.designation, ta) ||
                 (!obj.commonName.isNullOrBlank() && !obj.isFakeCommonName && matchesFieldPrefix(
                     obj.commonName,
                     ta
-                ))
+                )))
     }
 
     private fun matchesFieldPrefix(field: String, targetAlpha: String): Boolean {
@@ -888,11 +883,8 @@ object VoiceSearchNormalizer {
             return true
         }
         val parsed = CatalogDatabase.parseCatalogDesignation(trimmed)
-        if (parsed != null) {
-            return obj.catalogLabel.equals(parsed.first, ignoreCase = true) &&
-                    obj.catalogEntry.equals(parsed.second, ignoreCase = true)
-        }
-        return false
+        return parsed != null && obj.catalogLabel.equals(parsed.first, ignoreCase = true) &&
+                obj.catalogEntry.equals(parsed.second, ignoreCase = true)
     }
 
     private fun parseSpokenCatalogNumber(raw: String): String? {

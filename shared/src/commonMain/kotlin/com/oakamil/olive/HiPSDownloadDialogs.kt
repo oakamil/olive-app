@@ -65,7 +65,7 @@ fun HiPSDownloadDialogs(viewModel: MainViewModel) {
             val isRunningOrFailed =
                 state is HiPSDownloadState.Downloading || state is HiPSDownloadState.Failed
             val isFailed = state is HiPSDownloadState.Failed
-            val (done, total, statusText) = when (state) {
+            val [done, total, statusText] = when (state) {
                 is HiPSDownloadState.Downloading -> Triple(
                     state.completedTiles,
                     state.totalTiles,
@@ -151,7 +151,7 @@ fun HiPSDownloadDialogs(viewModel: MainViewModel) {
                     stringResource(Res.string.label_hq_object_images)
                 }
 
-                val (done, total, statusText) = when (hqState) {
+                val [done, total, statusText] = when (hqState) {
                     is HiPSHqDownloadState.Downloading -> Triple(
                         hqState.completedTiles,
                         hqState.totalTiles,
