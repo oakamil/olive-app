@@ -668,7 +668,11 @@ fun MainScreen(
                 onConfirm = {
                     dismissAlert()
                     if (canRetryGoTo) {
-                        viewModel.setGoToTarget(goToStopped.targetRa, goToStopped.targetDec)
+                        viewModel.setGoToTarget(
+                            goToStopped.targetRa,
+                            goToStopped.targetDec,
+                            isLunar = goToStopped.isLunar
+                        )
                     }
                 },
                 dismissButtonText = if (canRetryGoTo) stringResource(Res.string.btn_dismiss) else null,

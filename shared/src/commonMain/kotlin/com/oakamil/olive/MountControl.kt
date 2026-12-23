@@ -157,13 +157,15 @@ data class GoToStoppedAlert(
     val targetRa: Double,
     val targetDec: Double,
     val targetName: String? = null,
-    val noticeSeq: Int = 0
+    val noticeSeq: Int = 0,
+    val isLunar: Boolean = false
 )
 
 fun detectGoToStoppedAlert(
     prev: EngineStats,
     next: EngineStats,
-    targetName: String? = null
+    targetName: String? = null,
+    isLunar: Boolean = false
 ): GoToStoppedAlert? {
     val prevRa = prev.targetRa ?: return null
     val prevDec = prev.targetDec ?: return null
@@ -173,5 +175,5 @@ fun detectGoToStoppedAlert(
     if (next.targetRa != null || next.targetDec != null) return null
     val reason = next.mountNotice ?: return null
     if (next.mountNoticeSeq == prev.mountNoticeSeq) return null
-    return GoToStoppedAlert(reason, prevRa, prevDec, targetName, next.mountNoticeSeq)
+    return GoToStoppedAlert(reason, prevRa, prevDec, targetName, next.mountNoticeSeq, isLunar)
 }

@@ -172,7 +172,7 @@ int32_t olive_ios_get_camera_brightness(void);
 int64_t olive_ios_get_latest_frame_into(uint8_t *buffer, size_t capacity, int64_t last_timestamp_ms);
 
 // --- Telescope & Ephemeris Controls ---
-void olive_ios_set_goto_target(double ra, double dec, double epoch);
+void olive_ios_set_goto_target(double ra, double dec, double epoch, bool is_lunar);
 void olive_ios_clear_goto_target(void);
 void olive_ios_set_align_target_pixel(double x, double y);
 void olive_ios_clear_align_target_pixel(void);

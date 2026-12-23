@@ -1905,6 +1905,7 @@ open class MainViewModel(
     var activeSyncFailure by mutableStateOf<SyncFailureReason?>(null)
     var activeGoToStoppedAlert by mutableStateOf<GoToStoppedAlert?>(null)
     internal var activeTargetName: String? = null
+    private var lunarTargetCoords: Pair<Double, Double>? = null
     private var statsJob: Job? = null
     private var frameJob: Job? = null
 
@@ -1944,7 +1945,9 @@ open class MainViewModel(
         if (snapshot.stats.targetRa != null || !snapshot.stats.mountState.isEnabled) {
             activeGoToStoppedAlert = null
         } else {
-            detectGoToStoppedAlert(prevStats, snapshot.stats, activeTargetName)?.let {
+            val isLunar =
+                lunarTargetCoords?.let { prevStats.isTargetMatch(it.first, it.second) } == true
+            detectGoToStoppedAlert(prevStats, snapshot.stats, activeTargetName, isLunar)?.let {
                 activeGoToStoppedAlert = it
             }
         }
@@ -2095,6 +2098,7 @@ open class MainViewModel(
         activeMountEndpoint = null
         activeGoToStoppedAlert = null
         activeTargetName = null
+        lunarTargetCoords = null
     }
 
     private fun resetEngineUiState() {
@@ -2587,12 +2591,21 @@ open class MainViewModel(
     var activeListPlayback by mutableStateOf<ObservingListPlayback?>(null)
         private set
 
-    private fun applyGoToTarget(ra: Double, dec: Double, epoch: Double = 2000.0) {
+    private fun applyGoToTarget(
+        ra: Double,
+        dec: Double,
+        epoch: Double = 2000.0,
+        isLunar: Boolean = false
+    ) {
         if (canTriggerGoToNow) {
-            engine.setGoToTarget(ra, dec, epoch)
+            lunarTargetCoords = if (isLunar) ra to dec else null
+            engine.setGoToTarget(ra, dec, epoch, isLunar)
             skyMapCenterTarget = null
             skyMapCameraLocked = true
-            Log.i("MainViewModel", "GoTo Target set: RA=$ra, Dec=$dec, Epoch=$epoch")
+            Log.i(
+                "MainViewModel",
+                "GoTo Target set: RA=$ra, Dec=$dec, Epoch=$epoch, lunar=$isLunar"
+            )
         } else {
             Log.w(
                 "MainViewModel",
@@ -2603,7 +2616,7 @@ open class MainViewModel(
 
     private fun activatePlaybackObject(obj: CatalogObject) {
         if (isEngineRunning && canTriggerGoToNow) {
-            applyGoToTarget(obj.ra, obj.dec, 2000.0)
+            applyGoToTarget(obj.ra, obj.dec, 2000.0, isLunar = obj.isMoonObject())
         } else {
             if (isEngineRunning) {
                 engine.clearGoToTarget()
@@ -2655,7 +2668,9 @@ open class MainViewModel(
         ra: Double,
         dec: Double,
         epoch: Double = 2000.0,
-        targetKey: String? = null
+        targetKey: String? = null,
+        isLunar: Boolean = targetKey == UserDatabase.objectKey("Planet", "Moon") ||
+                targetKey == UserDatabase.objectKey("Solar System", "Moon")
     ) {
         val playback = activeListPlayback
         if (playback != null) {
@@ -2690,11 +2705,12 @@ open class MainViewModel(
                 null
             }
         }
-        applyGoToTarget(ra, dec, epoch)
+        applyGoToTarget(ra, dec, epoch, isLunar)
     }
 
     fun clearGoToTarget() {
         activeListPlayback = null
+        lunarTargetCoords = null
         if (isEngineRunning) {
             engine.clearGoToTarget()
             Log.i("MainViewModel", "GoTo Target cleared")

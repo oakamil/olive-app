@@ -407,8 +407,8 @@ class IosEngineBridge : EngineBridge {
         return res
     }
 
-    override fun setGoToTarget(ra: Double, dec: Double, epoch: Double) {
-        olive_ios_set_goto_target(ra, dec, epoch)
+    override fun setGoToTarget(ra: Double, dec: Double, epoch: Double, isLunar: Boolean) {
+        olive_ios_set_goto_target(ra, dec, epoch, isLunar)
     }
 
     override fun clearGoToTarget() {

@@ -1348,17 +1348,20 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_setGoToTarget(
     ra: jdouble,
     dec: jdouble,
     epoch: jdouble,
+    is_lunar: jboolean,
 ) {
+    let lunar = is_lunar != 0;
     if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref() {
         if let Ok(mut state) = state_arc.write() {
             state.requested_target_ra = Some(ra as f64);
             state.requested_target_dec = Some(dec as f64);
             state.requested_target_epoch = Some(epoch as f64);
+            state.requested_target_lunar = lunar;
             state.requested_target_clear = false;
             state.mount_clear_dispatched = false;
             info!(
-                "Target slew requested via JNI (EngineState): RA={}, Dec={}, Epoch={}",
-                ra, dec, epoch
+                "Target slew requested via JNI (EngineState): RA={}, Dec={}, Epoch={}, lunar={}",
+                ra, dec, epoch, lunar
             );
         }
     } else {
@@ -1383,6 +1386,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_clearGoToTarget(
         state.requested_target_ra = None;
         state.requested_target_dec = None;
         state.requested_target_epoch = None;
+        state.requested_target_lunar = false;
         state.set_target(None);
         state.requested_target_clear = true;
         // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's

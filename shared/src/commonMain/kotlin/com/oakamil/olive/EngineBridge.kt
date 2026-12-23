@@ -84,7 +84,7 @@ interface EngineBridge {
         jsonArray: String
     ): String
 
-    fun setGoToTarget(ra: Double, dec: Double, epoch: Double)
+    fun setGoToTarget(ra: Double, dec: Double, epoch: Double, isLunar: Boolean = false)
     fun clearGoToTarget()
     fun setAlignTargetPixel(x: Double, y: Double)
     fun clearAlignTargetPixel()

@@ -279,7 +279,7 @@ object OliveEngine : EngineBridge {
         jsonArray: String
     ): String
 
-    external override fun setGoToTarget(ra: Double, dec: Double, epoch: Double)
+    external override fun setGoToTarget(ra: Double, dec: Double, epoch: Double, isLunar: Boolean)
     external override fun clearGoToTarget()
     external override fun setAlignTargetPixel(x: Double, y: Double)
     external override fun clearAlignTargetPixel()

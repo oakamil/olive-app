@@ -869,18 +869,19 @@ pub extern "C" fn olive_ios_get_latest_frame_into(
 // --- Telescope & Ephemeris Controls ---
 
 #[unsafe(no_mangle)]
-pub extern "C" fn olive_ios_set_goto_target(ra: f64, dec: f64, epoch: f64) {
+pub extern "C" fn olive_ios_set_goto_target(ra: f64, dec: f64, epoch: f64, is_lunar: bool) {
     if let Some(state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").as_ref()
         && let Ok(mut state) = state_arc.write()
     {
         state.requested_target_ra = Some(ra);
         state.requested_target_dec = Some(dec);
         state.requested_target_epoch = Some(epoch);
+        state.requested_target_lunar = is_lunar;
         state.requested_target_clear = false;
         state.mount_clear_dispatched = false;
         info!(
-            "Target slew requested via iOS C-ABI: RA={}, Dec={}, Epoch={}",
-            ra, dec, epoch
+            "Target slew requested via iOS C-ABI: RA={}, Dec={}, Epoch={}, lunar={}",
+            ra, dec, epoch, is_lunar
         );
     }
 }
@@ -898,6 +899,7 @@ pub extern "C" fn olive_ios_clear_goto_target() {
         state.requested_target_ra = None;
         state.requested_target_dec = None;
         state.requested_target_epoch = None;
+        state.requested_target_lunar = false;
         state.set_target(None);
         state.requested_target_clear = true;
         // Dispatch under ENGINE_STATE write lock (matching t2's lock order) so ClearTarget's
