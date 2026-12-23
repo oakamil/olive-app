@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * into [OliveEngine.pushExternalUvcFrame] and exposing `@Keep` gain/brightness/AE hooks called
  * back from Rust via JNI.
  */
-class UvcCameraWrapper() : UvcCameraHandler {
+class UvcCameraWrapper : UvcCameraHandler {
     var uvcCameraInstance: UVCCamera? = null
     override var previewWidth: Int = 640
         private set
@@ -208,7 +208,7 @@ class UvcCameraWrapper() : UvcCameraHandler {
                 }
             }
 
-            if (!initialized && supportedSizes != null && supportedSizes.isNotEmpty()) {
+            if (!initialized && !supportedSizes.isNullOrEmpty()) {
                 for (fallbackSize in supportedSizes) {
                     try {
                         uvcCameraInstance?.setPreviewSize(

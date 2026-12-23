@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.content.PermissionChecker
 import androidx.core.content.edit
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.location.LocationManagerCompat
@@ -170,6 +171,7 @@ class MainActivity : ComponentActivity() {
     private var showLocationPermissionDialog by mutableStateOf(false)
     private var showLocationServicesDisabledDialog by mutableStateOf(false)
     private var showBatteryOptimizationDialog by mutableStateOf(false)
+    private var showLocalNetworkPermissionDialog by mutableStateOf(false)
     private var showLocationRequiredDialog by mutableStateOf(false)
     private var pendingLocationRefresh = false
     private val windowController by lazy { AndroidWindowController(this) }
@@ -240,37 +242,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val requestOptionalServicePermissionsLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ -> }
+    private val requestNotificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
-    private fun maybeRequestOptionalServicePermissions(includeNotifications: Boolean) {
+    private val requestLocalNetworkPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            resumeEngineStartIfIdle()
+        }
+
+    private fun resumeEngineStartIfIdle() {
+        if (!viewModel.isEngineRunning && !isStarting) {
+            toggleEngine()
+        }
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val prefs = getPreferences(MODE_PRIVATE)
-        val toRequest = mutableListOf<String>()
-        if (includeNotifications &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED &&
-            !prefs.getBoolean("has_prompted_post_notifications", false)
-        ) {
-            toRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (!prefs.getBoolean("has_prompted_post_notifications", false)) {
+            prefs.edit { putBoolean("has_prompted_post_notifications", true) }
+            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) !=
-            PackageManager.PERMISSION_GRANTED &&
-            !prefs.getBoolean("has_prompted_local_network", false)
-        ) {
-            toRequest.add(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        }
-        if (toRequest.isEmpty()) return
-        prefs.edit {
-            if (Manifest.permission.POST_NOTIFICATIONS in toRequest) {
-                putBoolean("has_prompted_post_notifications", true)
-            }
-            if (Manifest.permission.ACCESS_LOCAL_NETWORK in toRequest) {
-                putBoolean("has_prompted_local_network", true)
-            }
-        }
-        requestOptionalServicePermissionsLauncher.launch(toRequest.toTypedArray())
     }
 
     private fun getRequiredEnginePermissions(): List<String> {
@@ -620,6 +617,40 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                     toggleEngine() // Skip settings and continue start flow
+                                }
+                            )
+                        }
+
+                        if (showLocalNetworkPermissionDialog) {
+                            NightVisionDialog(
+                                title = stringResource(Res.string.title_local_network_permission),
+                                text = stringResource(Res.string.body_local_network_permission),
+                                confirmButtonText = stringResource(Res.string.btn_continue),
+                                onConfirm = {
+                                    showLocalNetworkPermissionDialog = false
+                                    getPreferences(MODE_PRIVATE).edit {
+                                        putBoolean("has_prompted_local_network", true)
+                                    }
+                                    try {
+                                        requestLocalNetworkPermissionLauncher.launch(
+                                            Manifest.permission.ACCESS_LOCAL_NETWORK
+                                        )
+                                    } catch (e: Exception) {
+                                        Log.w(
+                                            "OliveUI",
+                                            "Failed to launch local network permission prompt",
+                                            e
+                                        )
+                                        resumeEngineStartIfIdle()
+                                    }
+                                },
+                                dismissButtonText = stringResource(Res.string.btn_skip),
+                                onDismiss = {
+                                    showLocalNetworkPermissionDialog = false
+                                    getPreferences(MODE_PRIVATE).edit {
+                                        putBoolean("has_prompted_local_network", true)
+                                    }
+                                    resumeEngineStartIfIdle()
                                 }
                             )
                         }
@@ -1064,10 +1095,10 @@ class MainActivity : ComponentActivity() {
         }
         if (promoteForeground) {
             ContextCompat.startForegroundService(this, serviceIntent)
+            maybeRequestNotificationPermission()
         } else {
             startService(serviceIntent)
         }
-        maybeRequestOptionalServicePermissions(includeNotifications = promoteForeground)
     }
 
     private fun stopBackgroundService() {
@@ -1227,6 +1258,18 @@ class MainActivity : ComponentActivity() {
         if (!hasPrompted && !powerManager.isIgnoringBatteryOptimizations(packageName)) {
             isStarting = false
             showBatteryOptimizationDialog = true
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            !prefs.getBoolean("has_prompted_local_network", false) &&
+            PermissionChecker.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_LOCAL_NETWORK
+            ) == PermissionChecker.PERMISSION_DENIED
+        ) {
+            isStarting = false
+            showLocalNetworkPermissionDialog = true
             return
         }
 

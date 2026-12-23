@@ -246,6 +246,11 @@
     <string name="body_battery_optimization">To continue tracking in the background while using a planetarium app, please allow unrestricted battery usage for Olive in the App Info settings. Otherwise, Android may freeze the connection.</string>
     <string name="btn_open_settings">Open Settings</string>
     <string name="btn_skip">Skip</string>
+
+    <!-- Local Network Permission Dialog -->
+    <string name="title_local_network_permission">Local Network Access</string>
+    <string name="body_local_network_permission">To connect Wi-Fi mounts or planetarium apps to Olive, allow Nearby devices permission on the next screen.</string>
+
     <string name="no_target">No Target</string>
     <string name="label_designation">Designation</string>
     <string name="label_also_known_as">Also Known As</string>

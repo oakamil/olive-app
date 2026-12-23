@@ -321,7 +321,7 @@ class CatalogDatabaseHelper(
         currentTimeMs: Long,
         extraTerms: List<String>
     ): List<CatalogObject> {
-        val (sql, args) = CatalogDatabase.buildSearchQuerySql(
+        val [sql, args] = CatalogDatabase.buildSearchQuerySql(
             searchQuery = searchQuery,
             catalogFilter = catalogFilter,
             sortBy = sortBy,
