@@ -407,7 +407,9 @@ fun SkyMapView(
     var selectedObject by remember { mutableStateOf<CatalogObject?>(null) }
     var showFullStats by remember { mutableStateOf(false) }
     var showTelescopeControlInfo by remember { mutableStateOf(false) }
-    var showTargetPopup by remember { mutableStateOf(false) }
+    var targetPopup by remember {
+        mutableStateOf<Pair<Pair<Double, Double>, CatalogObject?>?>(null)
+    }
     var showTimeBar by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var selectedTimeStep by remember { mutableStateOf(SkyTimeStep.ONE_HOUR) }
@@ -473,6 +475,7 @@ fun SkyMapView(
 
     LaunchedEffect(viewModel.simulatedTimeMs) {
         selectedObject = null
+        targetPopup = null
     }
 
     LaunchedEffect(viewModel.isEngineRunning, viewModel.isLowPowerMode) {
@@ -485,7 +488,7 @@ fun SkyMapView(
     LaunchedEffect(viewModel.isLowPowerMode) {
         if (viewModel.isLowPowerMode) {
             selectedObject = null
-            showTargetPopup = false
+            targetPopup = null
             showFullStats = false
             showTelescopeControlInfo = false
         }
@@ -548,19 +551,24 @@ fun SkyMapView(
             if (viewModel.engineStats.targetRa == targetRa && viewModel.engineStats.targetDec == targetDec) {
                 viewModel.activeTargetName = targetObject?.skyMapLabel
             }
+            val resolved =
+                targetObject?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
+            val currentPopup = targetPopup
+            if (resolved != null && currentPopup != null && currentPopup.second == null &&
+                currentPopup.first == (targetRa to targetDec)
+            ) {
+                targetPopup = currentPopup.first to resolved
+            }
         } else {
             targetObject = null
-            if (playback == null) {
-                showTargetPopup = false
-            }
         }
     }
 
-    BackHandler(enabled = selectedObject != null || showTargetPopup || showFullStats || showTelescopeControlInfo || showTimeBar) {
+    BackHandler(enabled = selectedObject != null || targetPopup != null || showFullStats || showTelescopeControlInfo || showTimeBar) {
         when {
             showTelescopeControlInfo -> showTelescopeControlInfo = false
             showFullStats -> showFullStats = false
-            showTargetPopup -> showTargetPopup = false
+            targetPopup != null -> targetPopup = null
             selectedObject != null -> selectedObject = null
             showTimeBar -> showTimeBar = false
         }
@@ -2785,7 +2793,21 @@ fun SkyMapView(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showTargetPopup = true },
+                                .clickable {
+                                    val coords = when {
+                                        hasActiveTarget -> targetRa to targetDec
+                                        playbackCurrentLive != null ->
+                                            playbackCurrentLive.ra to playbackCurrentLive.dec
+
+                                        else -> null
+                                    }
+                                    if (coords != null) {
+                                        val obj =
+                                            (if (hasActiveTarget) targetObject else playbackCurrentLive)
+                                                ?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
+                                        targetPopup = coords to obj
+                                    }
+                                },
                             colors = CardDefaults.cardColors(
                                 containerColor = extColors.mapOverlaySurface,
                                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -2950,32 +2972,23 @@ fun SkyMapView(
             )
         }
 
-        // Target Object Info Popup (opened by tapping Target Object Bubble)
-        if (showTargetPopup) {
-            val popupCoords = when {
-                hasActiveTarget -> targetRa to targetDec
-                playbackCurrentLive != null -> playbackCurrentLive.ra to playbackCurrentLive.dec
-                else -> null
-            }
-            val popupCatalogObj = when {
-                hasActiveTarget -> targetObject
-                else -> playbackCurrentLive
-            }?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
-            if (popupCoords != null) {
-                ObjectInfoPopup(
-                    coords = popupCoords,
-                    catalogObject = popupCatalogObj,
-                    viewModel = viewModel,
-                    timeMs = effectiveTimeMs,
-                    onDismiss = { showTargetPopup = false },
-                    altAz = calculateOptionalAltAz(
-                        viewModel.hasValidLocation,
-                        popupCoords.first,
-                        popupCoords.second,
-                        horizontalFrame
-                    ),
-                )
-            }
+        // Target Object Info Popup (opened by tapping Target Object Bubble; pinned to the tapped object)
+        val activeTargetPopup = targetPopup
+        if (activeTargetPopup != null) {
+            val (popupCoords, popupCatalogObj) = activeTargetPopup
+            ObjectInfoPopup(
+                coords = popupCoords,
+                catalogObject = popupCatalogObj,
+                viewModel = viewModel,
+                timeMs = effectiveTimeMs,
+                onDismiss = { targetPopup = null },
+                altAz = calculateOptionalAltAz(
+                    viewModel.hasValidLocation,
+                    popupCoords.first,
+                    popupCoords.second,
+                    horizontalFrame
+                ),
+            )
         }
 
         // Engine Stats Full Popup

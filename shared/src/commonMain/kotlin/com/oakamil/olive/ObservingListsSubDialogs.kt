@@ -258,6 +258,7 @@ fun ListNameDialog(
  */
 @Composable
 fun ObservingListPickerDialog(
+    targetName: String,
     lists: List<ObservingListSummary>,
     memberListIds: Set<Long>,
     lastSelectedListId: Long,
@@ -299,6 +300,16 @@ fun ObservingListPickerDialog(
         }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (targetName.isNotBlank()) {
+                Text(
+                    text = targetName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = extColors.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
             orderedLists.forEach { list ->
                 val isMember = list.id in memberListIds
                 val isPinned = list.id == pinnedListId

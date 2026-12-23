@@ -1143,6 +1143,7 @@ fun ObjectInfoPopup(
 
     if (showListPicker) {
         ObservingListPickerDialog(
+            targetName = title,
             lists = manualLists,
             memberListIds = memberListIds,
             lastSelectedListId = viewModel.lastSelectedObservingListId,
