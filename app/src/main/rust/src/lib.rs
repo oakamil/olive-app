@@ -15,13 +15,14 @@ use jni::sys::{
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
 use olive_engine::mount::{
-    MANUAL_SLEW_MAX_SPEED, MAX_RESOLVE_ADDRS, MOUNT_CONNECT_TIMEOUT, MOUNT_SHUTDOWN_GRACE,
-    MountCancel, MountConfig, MountHandle, MountProtocol, TcpConnector, UdpConnector,
-    bind_and_connect_udp, cancelled_err, connect_socket_cancellable, connect_tcp_default,
-    connect_udp_default,
+    ByteTransport, MANUAL_SLEW_MAX_SPEED, MAX_RESOLVE_ADDRS, MOUNT_CONNECT_TIMEOUT,
+    MOUNT_SHUTDOWN_GRACE, MountCancel, MountConfig, MountHandle, MountProtocol, SerialConnector,
+    TcpConnector, UdpConnector, bind_and_connect_udp, cancelled_err, connect_socket_cancellable,
+    connect_tcp_default, connect_udp_default,
 };
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
@@ -436,9 +437,184 @@ fn build_android_wifi_udp_connector() -> UdpConnector {
     })
 }
 
+struct AndroidUsbTransport {
+    handle: jint,
+    rx_buf: VecDeque<u8>,
+    write_timeout: Duration,
+    needs_hw_drain: bool,
+}
+
+fn with_jni_frame<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> Result<T, JniError>) -> IoResult<T> {
+    let bridge = ANDROID_JNI
+        .get()
+        .ok_or_else(|| IoError::other("Android JNI bridge not initialized"))?;
+    let mut env = bridge
+        .jvm
+        .attach_current_thread()
+        .map_err(|e| IoError::other(format!("JVM attach failed: {:?}", e)))?;
+    let cls = <&JClass>::from(bridge.olive_engine_class.as_obj());
+    // Clear any pending Java exception before `PopLocalFrame` to satisfy ART `CheckJNI`,
+    // and again after `with_local_frame` in case `PushLocalFrame` itself failed.
+    let inner = env.with_local_frame(8, |env| {
+        let res = f(env, cls);
+        let had_exc = clear_jni_exception(env);
+        Ok::<_, JniError>((res, had_exc))
+    });
+    clear_jni_exception(&mut env);
+    match inner {
+        Ok((Ok(val), false)) => Ok(val),
+        Ok((_, true)) => Err(IoError::other("Java exception in USB serial JNI call")),
+        Ok((Err(e), false)) | Err(e) => {
+            Err(IoError::other(format!("USB serial JNI error: {:?}", e)))
+        }
+    }
+}
+
+impl AndroidUsbTransport {
+    fn open(vid_pid: &str, baud: u32, cancel: &MountCancel) -> IoResult<Self> {
+        if cancel.is_cancelled() {
+            return Err(cancelled_err());
+        }
+        let handle = with_jni_frame(|env, cls| {
+            let jdev = env.new_string(vid_pid)?;
+            env.call_static_method(
+                cls,
+                "usbSerialOpen",
+                "(Ljava/lang/String;I)I",
+                &[(&jdev).into(), (baud as jint).into()],
+            )?
+            .i()
+        })?;
+        if handle <= 0 {
+            return Err(IoError::new(
+                IoErrorKind::NotConnected,
+                format!("Unable to open USB serial adapter {} @ {}", vid_pid, baud),
+            ));
+        }
+        Ok(Self {
+            handle,
+            rx_buf: VecDeque::with_capacity(256),
+            write_timeout: MOUNT_CONNECT_TIMEOUT,
+            needs_hw_drain: false,
+        })
+    }
+
+    fn read_usb_chunk(&self, timeout_ms: jint) -> IoResult<Option<Vec<u8>>> {
+        with_jni_frame(|env, cls| {
+            let obj = env
+                .call_static_method(
+                    cls,
+                    "usbSerialRead",
+                    "(II)[B",
+                    &[self.handle.into(), timeout_ms.max(1).into()],
+                )?
+                .l()?;
+            if obj.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(env.convert_byte_array(&JByteArray::from(obj))?))
+        })
+    }
+}
+
+impl Drop for AndroidUsbTransport {
+    fn drop(&mut self) {
+        let _ = with_jni_frame(|env, cls| {
+            env.call_static_method(cls, "usbSerialClose", "(I)V", &[self.handle.into()])
+                .map(|_| ())
+        });
+    }
+}
+
+impl ByteTransport for AndroidUsbTransport {
+    fn write_all(&mut self, buf: &[u8]) -> IoResult<()> {
+        let timeout_ms = self.write_timeout.as_millis().clamp(1, i32::MAX as u128) as jint;
+        let ok = with_jni_frame(|env, cls| {
+            let jdata = env.byte_array_from_slice(buf)?;
+            env.call_static_method(
+                cls,
+                "usbSerialWrite",
+                "(I[BI)Z",
+                &[self.handle.into(), (&jdata).into(), timeout_ms.into()],
+            )?
+            .z()
+        })?;
+        if ok {
+            Ok(())
+        } else {
+            Err(IoError::new(
+                IoErrorKind::BrokenPipe,
+                "USB serial write failed",
+            ))
+        }
+    }
+
+    fn read_timeout(&mut self, buf: &mut [u8], timeout: Duration) -> IoResult<usize> {
+        if !self.rx_buf.is_empty() {
+            let n = buf.len().min(self.rx_buf.len());
+            for slot in &mut buf[..n] {
+                *slot = self.rx_buf.pop_front().unwrap();
+            }
+            return Ok(n);
+        }
+        let timeout_ms = timeout.as_millis().clamp(1, i32::MAX as u128) as jint;
+        let Some(chunk) = self.read_usb_chunk(timeout_ms)? else {
+            return Ok(0);
+        };
+        if chunk.is_empty() {
+            self.needs_hw_drain = true;
+            return Err(IoError::new(
+                IoErrorKind::TimedOut,
+                "USB serial read timed out",
+            ));
+        }
+        self.needs_hw_drain = false;
+        let n = buf.len().min(chunk.len());
+        buf[..n].copy_from_slice(&chunk[..n]);
+        self.rx_buf.extend(&chunk[n..]);
+        Ok(n)
+    }
+
+    fn drain_rx(&mut self) -> IoResult<()> {
+        self.rx_buf.clear();
+        if self.needs_hw_drain {
+            self.needs_hw_drain = false;
+            for _ in 0..4 {
+                match self.read_usb_chunk(20)? {
+                    None => {
+                        return Err(IoError::new(
+                            IoErrorKind::UnexpectedEof,
+                            "USB serial adapter detached",
+                        ));
+                    }
+                    Some(chunk) if chunk.is_empty() => break,
+                    Some(_) => continue,
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn set_write_timeout(&mut self, timeout: Option<Duration>) -> IoResult<()> {
+        if let Some(t) = timeout {
+            self.write_timeout = t;
+        }
+        Ok(())
+    }
+}
+
+fn build_android_usb_serial_connector() -> SerialConnector {
+    Arc::new(
+        |vid_pid: &str, baud: u32, cancel: &MountCancel| -> IoResult<Box<dyn ByteTransport>> {
+            Ok(Box::new(AndroidUsbTransport::open(vid_pid, baud, cancel)?))
+        },
+    )
+}
+
 fn attach_mount_handle(mount_handle: Arc<MountHandle>) {
     mount_handle.set_tcp_connector(Some(build_android_wifi_connector()));
     mount_handle.set_udp_connector(Some(build_android_wifi_udp_connector()));
+    mount_handle.set_serial_connector(Some(build_android_usb_serial_connector()));
     let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").replace(mount_handle);
     if let Some(old) = old_mount {
         old.shutdown();
@@ -1469,7 +1645,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
     }
 }
 
-/// Connects to the Wi-Fi mount (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200"`).
+/// Configures the Wi-Fi (`port > 0`) or USB-serial (`port == 0`, `host` = `"vid:pid"`) mount
+/// (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200"`).
 /// Returns `1` when accepted by an active `MOUNT_HANDLE`, or `0` if rejected/stopped.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
@@ -1497,25 +1674,24 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
             return 0;
         }
     };
-    let Some(port_u16) = u16::try_from(port).ok().filter(|&p| p != 0) else {
-        warn!(
-            "Ignoring invalid mount endpoint host={:?} port={}",
-            host_str, port
-        );
-        return 0;
+    let cfg = match (host_str.is_empty(), port) {
+        (false, 0) => MountConfig::serial(parsed_protocol, host_str, 0),
+        (false, p) if u16::try_from(p).is_ok() => {
+            MountConfig::new(parsed_protocol, host_str, p as u16)
+        }
+        _ => {
+            warn!(
+                "Ignoring invalid mount endpoint host={:?} port={}",
+                host_str, port
+            );
+            return 0;
+        }
     };
-    if host_str.is_empty() {
-        warn!(
-            "Ignoring invalid mount endpoint host={:?} port={}",
-            host_str, port
-        );
-        return 0;
-    }
     let Some(mount) = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone() else {
         warn!("configureMount called but MOUNT_HANDLE is not initialized");
         return 0;
     };
-    mount.configure(Some(MountConfig::new(parsed_protocol, host_str, port_u16)));
+    mount.configure(Some(cfg));
     1
 }
 

@@ -75,6 +75,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("com.github.requery:sqlite-android:3.49.0")
     implementation("com.github.ernestp:AndroidUSBCamera:3.6.0")
+    implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
     testImplementation("junit:junit:4.13.2")
 }
 

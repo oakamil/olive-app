@@ -94,6 +94,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class MainActivity : ComponentActivity() {
     companion object {
         private const val ACTION_USB_PERMISSION = "com.oakamil.olive.USB_PERMISSION"
+        private const val ACTION_USB_SERIAL_PERMISSION = "com.oakamil.olive.USB_SERIAL_PERMISSION"
         private val BUILT_IN_WEBCAM_REGEX = Regex(
             "integrated|built-?in|internal|front|user.?facing|truevision|wide.?vision|easycamera|bisoncam",
             RegexOption.IGNORE_CASE
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
     private var isStarting by mutableStateOf(false)
 
     private var connectedDevices: Map<String, UsbDevice>? = null
+    private var pendingUsbSerialPermissionCallback: Pair<String, (Boolean) -> Unit>? = null
 
     private var isInPipMode by mutableStateOf(false)
 
@@ -217,8 +219,25 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (isFinishing || isDestroyed) return
             when (intent?.action) {
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> checkForCameras(attachedUsbDevice(intent))
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> checkForCameras()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    val attached = attachedUsbDevice(intent)
+                    checkForCameras(attached)
+                    checkForSerialMounts(attached)
+                }
+
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    val detached = IntentCompat.getParcelableExtra(
+                        intent,
+                        UsbManager.EXTRA_DEVICE,
+                        UsbDevice::class.java
+                    )
+                    if (detached != null) {
+                        UsbSerialMountBridge.onDeviceDetached(detached.deviceName)
+                    }
+                    checkForCameras()
+                    checkForSerialMounts()
+                }
+
                 ACTION_USB_PERMISSION -> {
                     if (!isStarting || activeCameraSelection != "external") return
                     val device = IntentCompat.getParcelableExtra(
@@ -237,6 +256,32 @@ class MainActivity : ComponentActivity() {
                         startupTimeoutJob?.cancel()
                         startupTimeoutJob = null
                         isStarting = false
+                    }
+                }
+
+                ACTION_USB_SERIAL_PERMISSION -> {
+                    val device = IntentCompat.getParcelableExtra(
+                        intent,
+                        UsbManager.EXTRA_DEVICE,
+                        UsbDevice::class.java
+                    )
+                    val granted = device != null && intent.getBooleanExtra(
+                        UsbManager.EXTRA_PERMISSION_GRANTED,
+                        false
+                    )
+                    val pending = pendingUsbSerialPermissionCallback
+                    pendingUsbSerialPermissionCallback = null
+                    val grantedVidPid = device?.let(UsbSerialMountBridge::vidPid)
+                    if (pending != null) {
+                        pending.second(
+                            granted && grantedVidPid.equals(
+                                pending.first,
+                                ignoreCase = true
+                            )
+                        )
+                    } else if (granted && grantedVidPid != null) {
+                        // Wake MountController's Reconnecting backoff immediately after cable replug.
+                        viewModel.reconnectActiveSerialMount(grantedVidPid)
                     }
                 }
             }
@@ -452,6 +497,7 @@ class MainActivity : ComponentActivity() {
                 usbReceiver,
                 IntentFilter().apply {
                     addAction(ACTION_USB_PERMISSION)
+                    addAction(ACTION_USB_SERIAL_PERMISSION)
                     addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
                     addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
                 },
@@ -487,7 +533,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        checkForCameras(if (hasUsbHost && savedInstanceState == null) attachedUsbDevice(intent) else null)
+        val initialUsb =
+            if (hasUsbHost && savedInstanceState == null) attachedUsbDevice(intent) else null
+        viewModel.usbSerialPermissionRequester = { vidPid, onResult ->
+            requestUsbSerialPermission(vidPid, onResult)
+        }
+        checkForCameras(initialUsb)
+        checkForSerialMounts(initialUsb)
 
         setContent {
             CompositionLocalProvider(
@@ -754,7 +806,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (hasUsbHost && intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            checkForCameras(attachedUsbDevice(intent))
+            val attached = attachedUsbDevice(intent)
+            checkForCameras(attached)
+            checkForSerialMounts(attached)
         }
     }
 
@@ -855,6 +909,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hideSystemUI()
         checkForCameras()
+        checkForSerialMounts()
         if (hasLocationHardware && settingsManager.locationMode == "Auto" && hasLocationPermission && !viewModel.hasValidLocation) {
             fetchLocation(isManualRefresh = false)
         }
@@ -872,6 +927,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pendingUsbSerialPermissionCallback = null
+        viewModel.usbSerialPermissionRequester = null
         try {
             unregisterReceiver(engineTimeoutReceiver)
         } catch (_: Exception) {
@@ -976,6 +1033,61 @@ class MainActivity : ComponentActivity() {
             if (device.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_VIDEO) return true
         }
         return false
+    }
+
+    private fun checkForSerialMounts(attachedDevice: UsbDevice? = null) {
+        if (isFinishing || isDestroyed) return
+        if (!hasUsbHost) {
+            viewModel.usbSerialAdapter = null
+            return
+        }
+        val detected = UsbSerialMountBridge.detectAdapter(this, attachedDevice?.deviceName)
+        viewModel.usbSerialAdapter = detected
+        // On USB replug during an active/reconnecting session, re-request transient permission.
+        val activeVidPid = viewModel.activeSerialVidPid
+        if (attachedDevice != null && activeVidPid != null &&
+            UsbSerialMountBridge.vidPid(attachedDevice).equals(activeVidPid, ignoreCase = true)
+        ) {
+            val usbManager = getSystemService(USB_SERVICE) as? UsbManager ?: return
+            if (usbManager.hasPermission(attachedDevice)) {
+                viewModel.reconnectActiveSerialMount(activeVidPid)
+            } else {
+                requestUsbSerialPermission(activeVidPid, onResult = null)
+            }
+        }
+    }
+
+    private fun requestUsbSerialPermission(vidPid: String, onResult: ((Boolean) -> Unit)?) {
+        pendingUsbSerialPermissionCallback = null
+        val usbManager = getSystemService(USB_SERVICE) as? UsbManager
+        val device = UsbSerialMountBridge.findUsbDevice(this, vidPid)
+        if (usbManager == null || device == null) {
+            onResult?.invoke(false)
+            return
+        }
+        if (usbManager.hasPermission(device)) {
+            onResult?.invoke(true)
+            return
+        }
+        pendingUsbSerialPermissionCallback = onResult?.let { vidPid to it }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val permissionIntent = PendingIntent.getBroadcast(
+            this,
+            1,
+            Intent(ACTION_USB_SERIAL_PERMISSION).setPackage(packageName),
+            flags
+        )
+        try {
+            usbManager.requestPermission(device, permissionIntent)
+        } catch (e: Exception) {
+            Log.e("OliveUI", "Failed to request USB serial permission", e)
+            pendingUsbSerialPermissionCallback = null
+            onResult?.invoke(false)
+        }
     }
 
 
@@ -1256,6 +1368,7 @@ class MainActivity : ComponentActivity() {
 
     private fun executeStartEngine() {
         checkForCameras()
+        checkForSerialMounts()
         isStarting = true
         val prefs = getPreferences(MODE_PRIVATE)
         val hasPrompted = prefs.getBoolean("has_prompted_battery_opt", false)

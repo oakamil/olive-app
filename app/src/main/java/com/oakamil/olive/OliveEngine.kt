@@ -145,6 +145,33 @@ object OliveEngine : EngineBridge {
         }
     }
 
+    @Keep
+    @Suppress("unused")
+    @JvmStatic
+    fun usbSerialOpen(vidPid: String, baud: Int): Int {
+        val ctx = appContext ?: return -1
+        return UsbSerialMountBridge.open(ctx, vidPid, baud)
+    }
+
+    @Keep
+    @Suppress("unused")
+    @JvmStatic
+    fun usbSerialWrite(handle: Int, data: ByteArray, timeoutMs: Int): Boolean =
+        UsbSerialMountBridge.write(handle, data, timeoutMs)
+
+    @Keep
+    @Suppress("unused")
+    @JvmStatic
+    fun usbSerialRead(handle: Int, timeoutMs: Int): ByteArray? =
+        UsbSerialMountBridge.read(handle, timeoutMs)
+
+    @Keep
+    @Suppress("unused")
+    @JvmStatic
+    fun usbSerialClose(handle: Int) {
+        UsbSerialMountBridge.close(handle)
+    }
+
     // Must remain an instance method on `object OliveEngine` (do not add `@JvmStatic`) so JNI
     // receives `OliveEngine.INSTANCE` and caches `OliveEngine.class` via `get_object_class`.
     external fun initJni(filesDir: String)
@@ -192,6 +219,7 @@ object OliveEngine : EngineBridge {
             nativeStopEngine()
         } finally {
             releaseMountWifiLock()
+            UsbSerialMountBridge.closeAll()
         }
     }
 
@@ -302,6 +330,11 @@ object OliveEngine : EngineBridge {
         if (!nativeConfigureMount(protocol, host, port)) {
             releaseMountWifiLock()
         }
+    }
+
+    override fun configureMountSerial(protocol: String, device: String) {
+        releaseMountWifiLock()
+        nativeConfigureMount(protocol, device, 0)
     }
 
     override fun disconnectMount() {

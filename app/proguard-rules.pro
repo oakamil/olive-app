@@ -29,3 +29,6 @@
 
 # Preserve UVCCamera library classes and members accessed via reflection and JNI
 -keep class com.jiangdg.uvc.** { *; }
+
+# Preserve usb-serial-for-android driver constructors instantiated via reflection by UsbSerialProber
+-keep class com.hoho.android.usbserial.driver.** { *; }

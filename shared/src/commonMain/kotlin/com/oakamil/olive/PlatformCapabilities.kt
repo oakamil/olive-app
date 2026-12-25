@@ -9,6 +9,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 interface PlatformCapabilities {
     val isApple: Boolean
     val supportsUsbCamera: Boolean
+    val supportsUsbSerial: Boolean get() = false
     val hasInternalCamera: Boolean
     val supportsLocation: Boolean
     val supportsPip: Boolean
@@ -28,6 +29,7 @@ open class AndroidPlatformCapabilities(
     override val isTestingBuild: Boolean = appVersion.trim().endsWith('d')
 ) : PlatformCapabilities {
     override val isApple: Boolean = false
+    override val supportsUsbSerial: Boolean get() = supportsUsbCamera
     override val supportsPip: Boolean = true
     override val supportsVolumeSlewSpeed: Boolean = true
     override val defaultFocus: Float = 0.0f // 0.0 diopters = optical infinity

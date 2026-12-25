@@ -102,20 +102,26 @@ private val JOYSTICK_CHEVRON_DIRECTIONS = arrayOf(0 to 1, 0 to -1, -1 to 0, 1 to
 private const val DISABLED_BUTTON_TEXT_ALPHA = 0.38f
 
 @Composable
-private fun supportedMountName(mount: SupportedMount): String = when (mount) {
-    SupportedMount.IOPTRON_WIFI -> stringResource(Res.string.mount_ioptron_wifi)
-    SupportedMount.CELESTRON_NEXSTAR_WIFI -> stringResource(Res.string.mount_celestron_wifi)
-    SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> stringResource(Res.string.mount_skywatcher_wifi)
-    SupportedMount.LX200_WIFI -> stringResource(Res.string.mount_lx200_wifi)
-}
+private fun supportedMountName(mount: SupportedMount, supportsUsb: Boolean): String =
+    stringResource(
+        when (mount) {
+            SupportedMount.IOPTRON_WIFI -> if (supportsUsb) Res.string.mount_ioptron else Res.string.mount_ioptron_wifi
+            SupportedMount.CELESTRON_NEXSTAR_WIFI -> if (supportsUsb) Res.string.mount_celestron else Res.string.mount_celestron_wifi
+            SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> if (supportsUsb) Res.string.mount_skywatcher else Res.string.mount_skywatcher_wifi
+            SupportedMount.LX200_WIFI -> if (supportsUsb) Res.string.mount_lx200 else Res.string.mount_lx200_wifi
+        }
+    )
 
 @Composable
-private fun supportedMountDescription(mount: SupportedMount): String = when (mount) {
-    SupportedMount.IOPTRON_WIFI -> stringResource(Res.string.mount_ioptron_wifi_desc)
-    SupportedMount.CELESTRON_NEXSTAR_WIFI -> stringResource(Res.string.mount_celestron_wifi_desc)
-    SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> stringResource(Res.string.mount_skywatcher_wifi_desc)
-    SupportedMount.LX200_WIFI -> stringResource(Res.string.mount_lx200_wifi_desc)
-}
+private fun supportedMountDescription(mount: SupportedMount, useUsb: Boolean): String =
+    stringResource(
+        when (mount) {
+            SupportedMount.IOPTRON_WIFI -> if (useUsb) Res.string.mount_ioptron_usb_desc else Res.string.mount_ioptron_wifi_desc
+            SupportedMount.CELESTRON_NEXSTAR_WIFI -> if (useUsb) Res.string.mount_celestron_usb_desc else Res.string.mount_celestron_wifi_desc
+            SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> if (useUsb) Res.string.mount_skywatcher_usb_desc else Res.string.mount_skywatcher_wifi_desc
+            SupportedMount.LX200_WIFI -> if (useUsb) Res.string.mount_lx200_usb_desc else Res.string.mount_lx200_wifi_desc
+        }
+    )
 
 private fun sanitizePortFieldValue(value: TextFieldValue): TextFieldValue {
     val filtered = value.text.filter { it.isDigit() }.take(MAX_PORT_DIGITS)
@@ -297,10 +303,15 @@ fun MountControlDialog(
     val isMountActive = mountState.isEnabled
     val extColors = LocalOliveExtendedColors.current
     val focusManager = LocalFocusManager.current
+    val capabilities = LocalPlatformCapabilities.current
+    val supportsUsb = capabilities.supportsUsbSerial
     val requestLocalNetworkPermission = rememberLocalNetworkPermissionRequester()
 
     var selectedMount by remember {
         mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
+    }
+    var useUsb by remember(supportsUsb) {
+        mutableStateOf(supportsUsb && settingsManager.mountUsbMode)
     }
     var hostValue by remember {
         mutableStateOf(textFieldValueAtEnd(settingsManager.getMountHost(selectedMount)))
@@ -308,8 +319,10 @@ fun MountControlDialog(
     var portValue by remember {
         mutableStateOf(textFieldValueAtEnd(settingsManager.getMountPort(selectedMount).toString()))
     }
+    val usbAdapter = viewModel.usbSerialAdapter
     var activeField by remember { mutableStateOf<MountInputField?>(null) }
     var localNetworkPermissionDenied by remember { mutableStateOf(false) }
+    var usbPermissionDenied by remember(usbAdapter?.first) { mutableStateOf(false) }
     var showSetZeroConfirm by remember { mutableStateOf(false) }
 
     val loadSavedMountEndpoint: (SupportedMount) -> Unit = { mount ->
@@ -350,11 +363,11 @@ fun MountControlDialog(
 
     val validHost = validateMountHost(hostValue.text)
     val validPort = validateMountPort(portValue.text)
-    val endpointValid = validHost != null && validPort != null
+    val canConnect = if (useUsb) usbAdapter != null else (validHost != null && validPort != null)
 
     MountKeyboardDialogShell(
         title = stringResource(Res.string.title_mount_control),
-        showKeyboard = !isMountActive && activeField != null,
+        showKeyboard = !isMountActive && !useUsb && activeField != null,
         landscapeKeyboardOnRight = viewModel.landscapeKeyboardOnRight,
         onDismiss = onDismiss,
         onDismissOrHideKeyboard = handleDismissOrHideKeyboard,
@@ -378,6 +391,48 @@ fun MountControlDialog(
         },
         bodyContent = {
             if (!isMountActive) {
+                if (supportsUsb) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val modeShape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
+                        listOf(
+                            false to stringResource(Res.string.mount_connection_wifi),
+                            true to stringResource(Res.string.mount_connection_usb)
+                        ).forEach { [isUsbOption, label] ->
+                            val selected = useUsb == isUsbOption
+                            OutlinedButton(
+                                onClick = {
+                                    if (useUsb != isUsbOption) {
+                                        useUsb = isUsbOption
+                                        usbPermissionDenied = false
+                                        localNetworkPermissionDenied = false
+                                        if (isUsbOption) hideKeyboard()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = modeShape,
+                                colors = if (selected) {
+                                    ButtonDefaults.buttonColors()
+                                } else {
+                                    ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                border = if (selected) {
+                                    null
+                                } else {
+                                    BorderStroke(SUBTLE_BORDER_WIDTH_DP.dp, extColors.subtleBorder)
+                                },
+                                contentPadding = PaddingValues(vertical = 8.dp)
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+
                 Text(
                     text = stringResource(Res.string.label_select_mount),
                     style = MaterialTheme.typography.titleMedium,
@@ -411,12 +466,12 @@ fun MountControlDialog(
                         )
                         Column(modifier = Modifier.padding(start = 8.dp)) {
                             Text(
-                                text = supportedMountName(mount),
+                                text = supportedMountName(mount, supportsUsb),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = supportedMountDescription(mount),
+                                text = supportedMountDescription(mount, useUsb),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = extColors.secondaryText
                             )
@@ -424,81 +479,106 @@ fun MountControlDialog(
                     }
                 }
 
-                DisableSystemKeyboard(disable = true) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = hostValue,
-                            onValueChange = { hostValue = it },
-                            label = { Text(stringResource(Res.string.label_mount_host)) },
-                            singleLine = true,
-                            isError = validHost == null,
-                            modifier = Modifier
-                                .weight(1.7f)
-                                .onFocusChanged { state ->
-                                    if (state.isFocused) {
-                                        activeField = MountInputField.HOST
-                                    }
-                                }
+                if (useUsb) {
+                    val statusText = usbAdapter?.let { [_, label] ->
+                        stringResource(Res.string.label_mount_usb_detected, label)
+                    } ?: stringResource(Res.string.label_mount_usb_none)
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (usbAdapter != null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            extColors.secondaryText
+                        }
+                    )
+                    if (usbPermissionDenied && usbAdapter != null) {
+                        MountNoticeBanner(
+                            notice = stringResource(Res.string.msg_mount_usb_permission_required)
                         )
-                        OutlinedTextField(
-                            value = portValue,
-                            onValueChange = { portValue = sanitizePortFieldValue(it) },
-                            label = { Text(stringResource(Res.string.label_mount_port)) },
-                            singleLine = true,
-                            isError = validPort == null,
-                            modifier = Modifier
-                                .weight(1f)
-                                .onFocusChanged { state ->
-                                    if (state.isFocused) {
-                                        activeField = MountInputField.PORT
-                                    }
-                                }
-                        )
-                        IconButton(
-                            onClick = { resetMountDefaults(selectedMount) }
+                    }
+                    Text(
+                        text = stringResource(Res.string.label_mount_usb_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extColors.secondaryText
+                    )
+                } else {
+                    DisableSystemKeyboard(disable = true) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.SettingsBackupRestore,
-                                contentDescription = stringResource(Res.string.btn_reset_defaults),
-                                tint = MaterialTheme.colorScheme.primary
+                            OutlinedTextField(
+                                value = hostValue,
+                                onValueChange = { hostValue = it },
+                                label = { Text(stringResource(Res.string.label_mount_host)) },
+                                singleLine = true,
+                                isError = validHost == null,
+                                modifier = Modifier
+                                    .weight(1.7f)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) {
+                                            activeField = MountInputField.HOST
+                                        }
+                                    }
                             )
+                            OutlinedTextField(
+                                value = portValue,
+                                onValueChange = { portValue = sanitizePortFieldValue(it) },
+                                label = { Text(stringResource(Res.string.label_mount_port)) },
+                                singleLine = true,
+                                isError = validPort == null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) {
+                                            activeField = MountInputField.PORT
+                                        }
+                                    }
+                            )
+                            IconButton(
+                                onClick = { resetMountDefaults(selectedMount) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SettingsBackupRestore,
+                                    contentDescription = stringResource(Res.string.btn_reset_defaults),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
-                }
 
-                if (validHost == null) {
+                    if (validHost == null) {
+                        Text(
+                            text = stringResource(Res.string.error_invalid_mount_host),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extColors.ctaStop
+                        )
+                    } else if (validPort == null) {
+                        Text(
+                            text = stringResource(Res.string.error_invalid_mount_port),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extColors.ctaStop
+                        )
+                    }
+
+                    if (localNetworkPermissionDenied) {
+                        MountNoticeBanner(
+                            notice = stringResource(Res.string.msg_mount_local_network_permission_required)
+                        )
+                    }
+
                     Text(
-                        text = stringResource(Res.string.error_invalid_mount_host),
+                        text = stringResource(Res.string.label_mount_wifi_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = extColors.ctaStop
-                    )
-                } else if (validPort == null) {
-                    Text(
-                        text = stringResource(Res.string.error_invalid_mount_port),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extColors.ctaStop
+                        color = extColors.secondaryText
                     )
                 }
-
-                if (localNetworkPermissionDenied) {
-                    MountNoticeBanner(
-                        notice = stringResource(Res.string.msg_mount_local_network_permission_required)
-                    )
-                }
-
-                Text(
-                    text = stringResource(Res.string.label_mount_wifi_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = extColors.secondaryText
-                )
             } else {
                 val statusCardShape = RoundedCornerShape(10.dp)
                 val modelDisplay = stats.mountModel
-                    ?: supportedMountName(viewModel.activeMountType)
+                    ?: supportedMountName(viewModel.activeMountType, supportsUsb)
                 val endpoint = viewModel.activeMountEndpoint
                 val isGoToReady = viewModel.canTriggerGoToNow
                 val readinessText = when {
@@ -556,7 +636,7 @@ fun MountControlDialog(
                     if (endpoint != null) {
                         LabeledValueRow(
                             label = infoLabel(Res.string.label_mount_address),
-                            value = "${endpoint.first}:${endpoint.second}"
+                            value = endpoint
                         )
                     }
                 }
@@ -599,24 +679,41 @@ fun MountControlDialog(
                 if (!isMountActive) {
                     Button(
                         onClick = {
-                            val host = validHost ?: return@Button
-                            val port = validPort ?: return@Button
                             val mount = selectedMount
                             hideKeyboard()
-                            requestLocalNetworkPermission { granted ->
-                                if (granted) {
-                                    localNetworkPermissionDenied = false
-                                    viewModel.connectMount(
-                                        mount = mount,
-                                        host = host,
-                                        port = port
-                                    )
+                            if (useUsb) {
+                                val [vidPid, label] = usbAdapter ?: return@Button
+                                val requester = viewModel.usbSerialPermissionRequester
+                                if (requester != null) {
+                                    requester(vidPid) { granted ->
+                                        if (granted) {
+                                            usbPermissionDenied = false
+                                            viewModel.connectMountSerial(mount, vidPid, label)
+                                        } else {
+                                            usbPermissionDenied = true
+                                        }
+                                    }
                                 } else {
-                                    localNetworkPermissionDenied = true
+                                    viewModel.connectMountSerial(mount, vidPid, label)
+                                }
+                            } else {
+                                val host = validHost ?: return@Button
+                                val port = validPort ?: return@Button
+                                requestLocalNetworkPermission { granted ->
+                                    if (granted) {
+                                        localNetworkPermissionDenied = false
+                                        viewModel.connectMount(
+                                            mount = mount,
+                                            host = host,
+                                            port = port
+                                        )
+                                    } else {
+                                        localNetworkPermissionDenied = true
+                                    }
                                 }
                             }
                         },
-                        enabled = endpointValid && viewModel.isEngineRunning,
+                        enabled = canConnect && viewModel.isEngineRunning,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
                     ) {

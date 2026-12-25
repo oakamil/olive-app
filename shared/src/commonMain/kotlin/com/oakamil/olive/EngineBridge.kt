@@ -93,6 +93,9 @@ interface EngineBridge {
 
     /** Connects to a Wi-Fi mount using a canonical [SupportedMount.id] `protocol`. */
     fun configureMount(protocol: String, host: String, port: Int)
+
+    /** Connects to a USB-serial mount using a canonical [SupportedMount.id] `protocol` and `"vid:pid"`. */
+    fun configureMountSerial(protocol: String, device: String) {}
     fun disconnectMount()
     fun abortMountSlew()
 

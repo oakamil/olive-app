@@ -256,8 +256,15 @@ open class MainViewModel(
             settingsManager.mountManualSpeed = clamped
         }
 
-    var activeMountEndpoint by mutableStateOf<Pair<String, Int>?>(null)
+    var activeMountEndpoint by mutableStateOf<String?>(null)
         private set
+
+    var activeSerialVidPid: String? = null
+        private set
+
+    var usbSerialAdapter by mutableStateOf<Pair<String, String>?>(null)
+
+    var usbSerialPermissionRequester: ((String, (Boolean) -> Unit) -> Unit)? = null
 
     var activeMountType by mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
         private set
@@ -2097,6 +2104,7 @@ open class MainViewModel(
     private fun resetMountSessionState() {
         engineSessionGeneration++
         activeMountEndpoint = null
+        activeSerialVidPid = null
         activeGoToStoppedAlert = null
         activeTargetName = null
         lunarTargetCoords = null
@@ -2733,15 +2741,17 @@ open class MainViewModel(
         if (!mountControlEnabled || !isEngineRunning) return
         val validHost = validateMountHost(host) ?: return
         if (port !in MOUNT_PORT_RANGE) return
-        val targetEndpoint = validHost to port
+        val targetEndpoint = "$validHost:$port"
         if (!engineStats.mountState.isEnabled || activeMountType != mount || activeMountEndpoint != targetEndpoint) {
             clearGoToTarget()
         }
         settingsManager.mountType = mount.id
+        settingsManager.mountUsbMode = false
         settingsManager.setMountHost(mount, validHost)
         settingsManager.setMountPort(mount, port)
         activeMountType = mount
         activeMountEndpoint = targetEndpoint
+        activeSerialVidPid = null
         val session = engineSessionGeneration
         viewModelScope.launch(mountCommandDispatcher) {
             if (engineSessionGeneration != session) return@launch
@@ -2749,10 +2759,50 @@ open class MainViewModel(
         }
     }
 
+    fun connectMountSerial(
+        mount: SupportedMount,
+        vidPid: String,
+        label: String
+    ) {
+        if (!mountControlEnabled || !isEngineRunning) return
+        val targetEndpoint = "USB · $label"
+        if (!engineStats.mountState.isEnabled ||
+            activeMountType != mount ||
+            !vidPid.equals(activeSerialVidPid, ignoreCase = true)
+        ) {
+            clearGoToTarget()
+        }
+        settingsManager.mountType = mount.id
+        settingsManager.mountUsbMode = true
+        activeMountType = mount
+        activeMountEndpoint = targetEndpoint
+        activeSerialVidPid = vidPid
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.configureMountSerial(mount.id, vidPid)
+        }
+    }
+
+    fun reconnectActiveSerialMount(vidPid: String) {
+        if (!mountControlEnabled || !isEngineRunning || !vidPid.equals(
+                activeSerialVidPid,
+                ignoreCase = true
+            )
+        ) return
+        val mount = activeMountType
+        val session = engineSessionGeneration
+        viewModelScope.launch(mountCommandDispatcher) {
+            if (engineSessionGeneration != session) return@launch
+            engine.configureMountSerial(mount.id, vidPid)
+        }
+    }
+
     fun disconnectMount() {
         val shouldNotifyEngine = isEngineRunning || engineStats.mountState.isEnabled
         stopManualMountSlew()
         activeMountEndpoint = null
+        activeSerialVidPid = null
         if (!shouldNotifyEngine) return
         val session = engineSessionGeneration
         viewModelScope.launch(mountCommandDispatcher) {

@@ -256,6 +256,10 @@ SettingsManager(
         ).id
         set(value) = storage.putString("mount_type", SupportedMount.fromId(value).id)
 
+    var mountUsbMode: Boolean
+        get() = storage.getBoolean("mount_usb_mode", false)
+        set(value) = storage.putBoolean("mount_usb_mode", value)
+
     fun getMountHost(mount: SupportedMount): String =
         storage.getString("mount_host_${mount.id}", null)
             ?.let(::validateMountHost)
