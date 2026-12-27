@@ -750,7 +750,7 @@ fun SkyMapView(
         nonStars.addAll(
             (tier1Dso + dynamicCatalogObjects)
                 .filter { obj ->
-                    if (obj.objectType.contains("Star") || obj.objectType == "Unknown") return@filter false
+                    if (obj.objectType.contains("Star") || obj.objectType == "Unknown" || obj.objectType == "Not Found") return@filter false
                     if (isCurrentTarget(obj)) return@filter true
                     val typeMatches =
                         isAllTypes || obj.objectType in currentTypeFilters || obj.broadCategory in currentTypeFilters

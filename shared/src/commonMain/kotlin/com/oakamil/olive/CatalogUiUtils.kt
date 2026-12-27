@@ -176,7 +176,7 @@ val catalogCategories = listOf(
     "Messier", "Caldwell", "Collinder", "NGC", "IC", "Asteroids", "Comets",
     "Herschel 400", "Barnard", "Sharpless", "Abell", "Arp",
     "SAC Asterisms", "SAC Doubles", "SAC Red Stars", "TAAS 200",
-    "Harris", "RASC Doubles", "EGC"
+    "Harris", "RASC Doubles", "EGC", "Lynga"
 )
 
 /**
@@ -211,6 +211,7 @@ fun getCatalogPriority(obj: CatalogObject): Int {
         "Har" -> 20
         "RDS" -> 21
         "EGC" -> 22
+        "Lyn" -> 23
         else -> {
             when (obj.objectType) {
                 "Planet", "Moon" -> 2
@@ -243,6 +244,7 @@ fun getLocalizedObjectType(type: String): String = when (type) {
     "Planetary Nebula" -> stringResource(Res.string.type_planetary_nebula)
     "Asteroid" -> stringResource(Res.string.type_asteroid)
     "Comet" -> stringResource(Res.string.type_comet)
+    "Not Found" -> stringResource(Res.string.type_not_found)
     UserDatabase.CUSTOM_CATALOG_LABEL -> stringResource(Res.string.type_custom)
     else -> type
 }

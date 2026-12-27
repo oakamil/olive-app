@@ -250,7 +250,21 @@ object HiPSObjectPlanner {
     )
 
     private val ELIGIBLE_SUB_CATALOGS = setOf(
-        "M", "C", "H", "Ta2", "B", "Sh2", "Abl", "Arp", "Har", "EGC", "Col", "SaA", "IC", "NGC"
+        "M",
+        "C",
+        "H",
+        "Ta2",
+        "B",
+        "Sh2",
+        "Abl",
+        "Arp",
+        "Har",
+        "EGC",
+        "Col",
+        "Lyn",
+        "SaA",
+        "IC",
+        "NGC"
     )
 
     private val DEFAULT_SIZE_ARCMIN = mapOf(

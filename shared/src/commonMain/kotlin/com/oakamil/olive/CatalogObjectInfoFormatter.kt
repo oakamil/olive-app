@@ -102,6 +102,7 @@ object CatalogObjectInfoFormatter {
         val primaryNotes = mutableListOf<RankedNote>()
         val fallbackDreyerNotes = mutableListOf<String>()
         val colNotes = mutableListOf<String>()
+        val lynNotes = mutableListOf<String>()
         var hasRichNarrative = false
         var hasSh2OrFullMessierProse = false
 
@@ -110,6 +111,7 @@ object CatalogObjectInfoFormatter {
             when (row.catalogLabel) {
                 in DREYER_FALLBACK_LABELS -> fallbackDreyerNotes.add(cleaned)
                 "Col" -> colNotes.add(cleaned)
+                "Lyn" -> lynNotes.add(cleaned)
                 else -> {
                     if (row.catalogLabel in RICH_NARRATIVE_LABELS) {
                         hasRichNarrative = true
@@ -140,6 +142,7 @@ object CatalogObjectInfoFormatter {
         if (!hasSh2OrFullMessierProse) {
             ordered.addAll(colNotes)
         }
+        ordered.addAll(lynNotes)
 
         return ordered
             .distinctBy { it.lowercase() }

@@ -224,6 +224,24 @@ class CatalogObjectInfoFormatterTest {
             m17.description,
             CatalogObjectInfoFormatter.extractMetadata(m17, listOf(col377)).notes
         )
+
+        val lyn13 = obj(
+            id = 50013,
+            catalogLabel = "Lyn",
+            catalogEntry = "13",
+            objectType = "Open Cluster",
+            broadCategory = "cluster",
+            distance = "2.9 kpc",
+            description = "Age: 29 Myr\nTrumpler class: 22p",
+        )
+        val m46WithLyn = CatalogObjectInfoFormatter.extractMetadata(m46, listOf(col159, lyn13))
+        assertEquals("2.9 kpc", m46WithLyn.distance)
+        assertEquals(
+            "Remarkable object: cluster, very bright, very rich, very large, involved planetary nebula\n\n125 stars, like Praesepe\n\nAge: 29 Myr\nTrumpler class: 22p",
+            m46WithLyn.notes
+        )
+        val m17WithLyn = CatalogObjectInfoFormatter.extractMetadata(m17, listOf(col377, lyn13))
+        assertEquals("${m17.description}\n\nAge: 29 Myr\nTrumpler class: 22p", m17WithLyn.notes)
     }
 
     @Test
@@ -343,7 +361,7 @@ class CatalogObjectInfoFormatterTest {
         assertNull(CatalogDatabase.parseCometLine("   "))
         assertNull(CatalogDatabase.parseCometLine("too short"))
 
-        val (selection, args) = CatalogDatabase.buildSearchSelectionSql(
+        val [selection, args] = CatalogDatabase.buildSearchSelectionSql(
             searchQuery = "M42",
             catalogFilter = "M",
             magLimit = 10.0,
@@ -362,13 +380,14 @@ class CatalogObjectInfoFormatterTest {
         assertTrue(selection.contains("object_type IN (?,?)"))
         assertTrue(selection.contains("object_type NOT LIKE '%Star%'"))
         assertTrue(selection.contains("object_type != 'Unknown'"))
+        assertTrue(selection.contains("object_type != 'Not Found'"))
         assertTrue(selection.contains("magnitude IS NOT NULL AND magnitude <= 10.0"))
         assertTrue(selection.contains("SIN(dec *"))
         assertTrue(args.contains("M"))
         assertTrue(args.contains("Nebula"))
         assertTrue(args.contains("Galaxy"))
 
-        val (emptyTypesSql, _) = CatalogDatabase.buildSearchSelectionSql(
+        val [emptyTypesSql, _] = CatalogDatabase.buildSearchSelectionSql(
             searchQuery = "",
             catalogFilter = "All Objects",
             magLimit = null,
@@ -401,27 +420,38 @@ class CatalogObjectInfoFormatterTest {
             currentTimeMs = 0L,
         )
 
-        val (sh2Sql, sh2Args) = prefixArgs("sh2")
+        val [sh2Sql, sh2Args] = prefixArgs("sh2")
         assertFalse(sh2Sql.contains("catalog_label = ? AND catalog_entry = ?"))
         assertFalse(sh2Sql.contains("object_type != 'Unknown'"))
+        assertFalse(sh2Sql.contains("object_type != 'Not Found'"))
         assertTrue(sh2Sql.contains("OR catalog_label = ?"))
         assertEquals("Sh2", sh2Args.last())
 
-        val (sh2EntrySql, sh2EntryArgs) = prefixArgs("sh2 184")
+        val [blankBrowseSql, _] = prefixArgs("")
+        assertTrue(blankBrowseSql.contains("object_type != 'Not Found'"))
+        val [ngc1619Sql, _] = prefixArgs("NGC 1619")
+        assertFalse(ngc1619Sql.contains("object_type != 'Not Found'"))
+        val [_, lynga5Args] = prefixArgs("Lynga 5")
+        assertEquals(listOf("Lyn", "5"), lynga5Args.takeLast(2))
+        val [compactLynga5Sql, compactLynga5Args] = prefixArgs("Lynga5")
+        assertTrue(compactLynga5Sql.contains("REPLACE(common_name, ' ', '') LIKE ?"))
+        assertEquals(listOf("Lyn", "5"), compactLynga5Args.takeLast(2))
+
+        val [sh2EntrySql, sh2EntryArgs] = prefixArgs("sh2 184")
         assertTrue(sh2EntrySql.contains("catalog_label = ? AND catalog_entry = ?"))
         assertEquals(listOf("Sh2", "184"), sh2EntryArgs.takeLast(2))
 
-        val (ta2EntrySql, ta2EntryArgs) = prefixArgs("ta2 11")
+        val [ta2EntrySql, ta2EntryArgs] = prefixArgs("ta2 11")
         assertTrue(ta2EntrySql.contains("catalog_label = ? AND catalog_entry = ?"))
         assertEquals(listOf("Ta2", "11"), ta2EntryArgs.takeLast(2))
 
-        val (_, m01Args) = prefixArgs("m01")
+        val [_, m01Args] = prefixArgs("m01")
         assertEquals(listOf("M", "1"), m01Args.takeLast(2))
 
-        val (_, m042Args) = prefixArgs("m 042")
+        val [_, m042Args] = prefixArgs("m 042")
         assertEquals(listOf("M", "42"), m042Args.takeLast(2))
 
-        val (_, saaArgs) = prefixArgs("saa 01")
+        val [_, saaArgs] = prefixArgs("saa 01")
         assertEquals(listOf("SaA", "1"), saaArgs.takeLast(2))
 
         val errors = mutableListOf<String>()
@@ -443,7 +473,7 @@ class CatalogObjectInfoFormatterTest {
         assertNull(CatalogDatabase.parseCometLinesToJson(listOf("{\"error\":\"rate limited\"}")))
         assertEquals("a\\\\b\\\"c\\nd", CatalogDatabase.escapeJson("a\\b\"c\nd"))
 
-        val (fullSql, fullArgs) = CatalogDatabase.buildSearchQuerySql(
+        val [fullSql, fullArgs] = CatalogDatabase.buildSearchQuerySql(
             searchQuery = "sh2 184",
             catalogFilter = "All Objects",
             sortBy = "priority",

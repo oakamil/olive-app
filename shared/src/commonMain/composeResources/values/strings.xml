@@ -220,11 +220,13 @@
     <string name="cat_barnard">Barnard</string>
     <string name="cat_caldwell">Caldwell</string>
     <string name="cat_collinder">Collinder</string>
+    <string name="cat_lynga">Lynga</string>
     <string name="cat_rasc_doubles">RASC Doubles</string>
     <string name="cat_sac_asterisms">SAC Asterisms</string>
     <string name="type_asteroid">Asteroid</string>
     <string name="type_comet">Comet</string>
     <string name="type_custom">Custom</string>
+    <string name="type_not_found">Not Found</string>
     <string name="label_camera_settings">Camera Settings</string>
     <string name="info_camera_settings">In Auto mode the engine dynamically chooses the camera settings including effective exposure. &lt;br&gt;&lt;br&gt;The app automatically saves successful Auto settings for the phone\'s internal camera. Use the reset button to clear these saved settings and start over if they are no longer working.</string>
     <string name="label_camera_format">Camera Frame Rate</string>

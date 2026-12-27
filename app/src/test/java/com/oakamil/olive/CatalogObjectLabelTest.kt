@@ -181,6 +181,35 @@ class CatalogObjectLabelTest {
         assertTrue(nlPlaceholder.isFakeCommonName)
         assertEquals("Col62", nlPlaceholder.displayName)
         assertEquals("Col62", nlPlaceholder.skyMapLabel)
+
+        val berkeley58 = catalogObj(
+            catalogLabel = "Lyn",
+            catalogEntry = "1",
+            objectType = "Open Cluster",
+            commonName = "Berkeley 58"
+        )
+        assertFalse(berkeley58.isFakeCommonName)
+        assertEquals("Berkeley 58", berkeley58.displayName)
+        assertEquals("Berkeley 58", berkeley58.skyMapLabel)
+
+        val winnecke4 = catalogObj(
+            catalogLabel = "M",
+            catalogEntry = "40",
+            objectType = "Multiple Star",
+            commonName = "Winnecke 4"
+        )
+        assertFalse(winnecke4.isFakeCommonName)
+        assertEquals("Winnecke 4", winnecke4.displayName)
+
+        assertTrue(catalogObj(commonName = "NGC 224").isFakeCommonName)
+        assertTrue(catalogObj(commonName = "Mel 15").isFakeCommonName)
+        assertTrue(
+            catalogObj(
+                catalogLabel = "Lyn",
+                catalogEntry = "1",
+                commonName = "Lyn 1"
+            ).isFakeCommonName
+        )
     }
 
     @Test

@@ -8,15 +8,17 @@ deterministic data-quality cleanups (type fixes, shorthand expansion, note enric
 creates query/spatial indexes, and compacts the database atomically.
 
 Expected inputs for `--rebuild`:
-    - `../pifinder/astro_data/pifinder_objects.db`: PiFinder DSO catalog and names.
+    - `../pifinder/astro_data/pifinder_objects.db` (or `--source-db`, pinned to
+      `brickbots/PiFinder@4d6e6d67`): PiFinder DSO catalog and names.
     - `bsc5-all.json` (cwd or `~/Downloads/bsc5-all.json`): Bright Star Catalogue (`Str`).
     - `catalog_descriptions.md`: Markdown sections (`## <label>`) for catalog metadata.
     - `asteroids.dat`: MPCORB-format orbital elements for the `asteroids` table.
 
-CLI flags (mutually exclusive):
-    --rebuild   Rebuild `app/src/main/assets/catalog.db` from source inputs and clean it.
-    --clean     Clean and compact an existing `app/src/main/assets/catalog.db` in place
-                (default when the PiFinder source DB is absent).
+CLI flags:
+    --rebuild           Rebuild `app/src/main/assets/catalog.db` from source inputs and clean it.
+    --clean             Clean and compact an existing `app/src/main/assets/catalog.db` in place
+                        (default when the PiFinder source DB is absent).
+    --source-db <path>  Override path to `pifinder_objects.db` for `--rebuild`.
 
 Output:
     Uncompressed SQLite database at `app/src/main/assets/catalog.db` (removes any
@@ -25,6 +27,7 @@ Output:
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -35,55 +38,17 @@ ASSETS_DIR = "app/src/main/assets"
 OUTPUT_DB = "catalog.db"
 OUTPUT_GZ = "catalog.db.gz"
 
-# Leaked co-located star suffixes in DSO common_name fields.
-STAR_SUFFIX_MAP = {
-    "Nu Sco / Lesath": None,
-    "Nu1 Lyr / Gamma Lep": None,
-    "Xi Peg / Menkib": None,
-    "Nu Aur": None,
-    "107 Aqr": None,
-    "60 Her": None,
-    "N Hya / 17 Crt": None,
-    "Trifid nebula / 20 Peg": "Trifid nebula",
-    "Antennae / V774 Tau": "Antennae",
-    "Whirlpool galaxy / 61 Cet": "Whirlpool galaxy",
-}
-
 PLACEHOLDER_NAMES = {"none", "nl", "null", "n/a", "-"}
-PLACEHOLDER_SIZES = {"", "0", "nl", "n/a", "none", "null", "-"}
 
 CROSS_CATALOG_NAME_RE = re.compile(
-    r"^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel)"
-    r"\s*(?:[IVX]+\s+)?\d+[a-zA-Z]?$"
-)
-
-# Exact coordinate-corrupted and nonexistent catalog entries verified against SIMBAD/WDS/NGC.
-CORRUPTED_SAM_ENTRIES = (
-    "137", "168", "463", "649", "953", "999", "1042", "1257", "1258",
-    "1501", "1521", "1522", "1629", "1726", "1771", "1887", "1940",
-)
-
-NONEXISTENT_NGC_ENTRIES = (
-    "1619", "2589", "3616", "4913", "6082", "6450", "7447",
-)
-
-DELETED_CATALOG_ENTRIES = (
-    ("Har", ("133",)),
-    ("SaM", CORRUPTED_SAM_ENTRIES),
-    ("SaR", ("186",)),
-    ("NGC", NONEXISTENT_NGC_ENTRIES),
-)
-
-OBJECT_TYPE_OVERRIDES = (
-    ("Galaxy", "galaxy", "NGC", ("660",)),
-    ("Galaxy", "galaxy", "IC", ("614", "1370", "1689", "3167", "3284", "3637", "3840", "4363", "5022", "5289")),
-    ("Planetary Nebula", "nebula", "IC", ("4544", "4658")),
-    ("Open Cluster", "cluster", "NGC", ("2189", "2198", "2218", "6529")),
-    ("Nebula", "nebula", "NGC", ("1927",)),
+    r"^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel|Lyn)"
+    r"\s*(?:[IVX]+\s+)?\d+[a-zA-Z]?$",
+    re.IGNORECASE,
 )
 
 DISTANCE_DZ_RE = re.compile(r"D\(z\)\s*=\s*([0-9.]+)\s*Mpc")
 DISTANCE_SUN_RE = re.compile(r"(?im)^Distance from Sun:\s*([0-9.]+)\s*kpc$")
+DISTANCE_PC_RE = re.compile(r"(?im)^Distance:\s*([0-9]+(?:\.[0-9]+)?)\s*pc(?:\s*\([^)]*\))?\s*$")
 DZ_STRIP_RE = re.compile(r"D\(z\)\s*=\s*[^,\n]*,?\s*")
 SB_STRIP_RE = re.compile(r"SB\s*=\s*[^\n]*")
 SAM_TELEMETRY_LINE_RE = re.compile(r"^(?:PA|Sep|Components)\s*:", re.IGNORECASE)
@@ -232,7 +197,7 @@ DREYER_MULTI_PHRASES = (
     (re.compile(r"(?<!\w)with\s+tail(?!\w)"), "with a tail"),
 )
 DREYER_PROSE_GUARD_RE = re.compile(
-    r"(?:^\s*also\s*=|"
+    r"(?:^\s*(?:also\s*=|Not found:)|"
     r"\b(?:brighter in the middle|compressed in the middle|stars of magnitude|and fainter|"
     r"irregular shape|irregularly round|irregularly elongated|Remarkable object|Magnificent object|"
     r"planetary nebula|globular cluster|double star|open cluster|controversial Messier|Sagittarius Star Cloud|"
@@ -363,8 +328,6 @@ def _clean_common_name(label, entry, common_name):
     if common_name is None:
         return None
     name = common_name.strip()
-    if name in STAR_SUFFIX_MAP:
-        name = STAR_SUFFIX_MAP[name]
     if not name or name.lower() in PLACEHOLDER_NAMES:
         return None
     if "χ Persei" in name:
@@ -379,15 +342,38 @@ def _clean_common_name(label, entry, common_name):
     return name
 
 
-def _clean_angular_size(angular_size):
-    if angular_size is None:
+def _fmt_size_val(v):
+    s = f"{round(v, 1):.1f}"
+    return s[:-2] if s.endswith(".0") else s
+
+
+def _clean_angular_size(angular_size, object_type=None, label=None):
+    if not angular_size or object_type in ("Star", "Multiple Star", "Double Star"):
         return None
     size = angular_size.strip()
-    if size.lower() in PLACEHOLDER_SIZES:
+    if not size or not size.startswith("{"):
+        return size or None
+    try:
+        parsed = json.loads(size)
+        raw_e = parsed.get("e", []) if isinstance(parsed, dict) else []
+    except Exception:
         return None
-    if size == "30 and 30":
-        return "30x30"
-    return re.sub(r"\s*x\s*", "x", size)
+    if not isinstance(raw_e, list):
+        return None
+    vals = [
+        float(v) for v in raw_e
+        if not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+    ]
+    if not vals:
+        return None
+    hi = max(vals)
+    if round(hi, 1) < 60.0:
+        tokens = [f'{_fmt_size_val(v)}"' for v in vals]
+    elif (label == "SaA" and round(hi / 3600.0, 1) >= 1.0) or round(hi / 3600.0, 1) >= 6.0:
+        tokens = [f"{_fmt_size_val(v / 3600.0)}°" for v in vals]
+    else:
+        tokens = [_fmt_size_val(v / 60.0) for v in vals]
+    return tokens[0] if len(tokens) == 2 and tokens[0] == tokens[1] else "x".join(tokens)
 
 
 def _capitalize_first(text):
@@ -891,10 +877,11 @@ def _clean_description(cur, label, entry, ra, dec, object_type, existing_distanc
     m_dz = DISTANCE_DZ_RE.search(desc)
     if m_dz:
         extracted_dist = f"{m_dz.group(1).strip()} Mpc"
-    else:
-        m_sun = DISTANCE_SUN_RE.search(desc)
-        if m_sun:
-            extracted_dist = f"{m_sun.group(1).strip()} kpc"
+    elif m_sun := DISTANCE_SUN_RE.search(desc):
+        extracted_dist = f"{m_sun.group(1).strip()} kpc"
+    elif label == "Lyn" and (m_pc := DISTANCE_PC_RE.search(desc)):
+        pc = float(m_pc.group(1))
+        extracted_dist = f"{int(round(pc))} pc" if round(pc) < 1000 else f"{pc / 1000.0:.1f} kpc"
     final_distance = extracted_dist or existing_distance
 
     if label == "Har":
@@ -940,6 +927,10 @@ def _clean_description(cur, label, entry, ra, dec, object_type, existing_distanc
             out = _clean_rds_line(line)
         elif label == "B":
             out = _clean_barnard_line(line)
+        elif label == "Lyn":
+            if DISTANCE_PC_RE.match(line):
+                continue
+            out = re.sub(r"\s*\(jdl\)\s*$", "", line)
         else:
             out = line
 
@@ -1103,39 +1094,12 @@ def clean_catalog_db(conn):
     """Apply deterministic, idempotent catalog data quality cleanups in place."""
     cur = conn.cursor()
 
-    # Reclassify Barnard dark nebulae (wrongly typed as generic nebula).
+    # Reclassify Steinicke "Not found" NGC/IC entries while preserving the 17 genuine '?' rows as Unknown.
     cur.execute("""
         UPDATE catalog
-        SET object_type = 'Dark Nebula', broad_category = 'nebula'
-        WHERE catalog_label = 'B'
+        SET object_type = 'Not Found', broad_category = 'not_found'
+        WHERE object_type = 'Unknown' AND description LIKE '%Not found:%'
     """)
-
-    # Reclassify globular clusters mistyped as Open Cluster across Har/EGC and co-located NGC/IC/M/C/H rows.
-    cur.execute("""
-        UPDATE catalog
-        SET object_type = 'Globular Cluster', broad_category = 'cluster'
-        WHERE EXISTS (
-            SELECT 1 FROM catalog ref
-            WHERE ((ref.catalog_label = 'Har' AND ref.catalog_entry IN ('14', '34', '73', '138', '141'))
-                OR (ref.catalog_label = 'EGC' AND ref.catalog_entry IN ('2', '3')))
-              AND ref.ra = catalog.ra
-              AND ref.dec = catalog.dec
-        )
-    """)
-
-    # Delete coordinate-corrupted and nonexistent entries, and reclassify verified Unknown rows.
-    for cat_label, entries in DELETED_CATALOG_ENTRIES:
-        placeholders = ",".join("?" for _ in entries)
-        cur.execute(
-            f"DELETE FROM catalog WHERE catalog_label = ? AND catalog_entry IN ({placeholders})",
-            (cat_label, *entries),
-        )
-    for obj_type, broad_cat, cat_label, entries in OBJECT_TYPE_OVERRIDES:
-        placeholders = ",".join("?" for _ in entries)
-        cur.execute(
-            f"UPDATE catalog SET object_type = ?, broad_category = ? WHERE catalog_label = ? AND catalog_entry IN ({placeholders})",
-            (obj_type, broad_cat, cat_label, *entries),
-        )
 
     # Normalize broad_category casing.
     cur.execute("""
@@ -1170,7 +1134,7 @@ def clean_catalog_db(conn):
     updates = []
     for row_id, label, entry, ra, dec, object_type, common_name, angular_size, distance, description in rows:
         new_name = _clean_common_name(label, entry, common_name)
-        new_size = _clean_angular_size(angular_size)
+        new_size = _clean_angular_size(angular_size, object_type, label)
         new_distance, new_desc = _clean_description(cur, label, entry, ra, dec, object_type, distance, description)
         if new_name != common_name or new_size != angular_size or new_distance != distance or new_desc != description:
             updates.append((new_name, new_size, new_distance, new_desc, row_id))
@@ -1362,17 +1326,26 @@ def rebuild_catalog_db(source_db, dest_db):
             )
         """)
 
-        # 2. Get names
-        cursor_in.execute("SELECT object_id, common_name FROM names")
+        # 2. Get names (indexed by object_id and origin for DSOs, Lyn clusters, and Nam -> Str enrichment)
+        cursor_in.execute("SELECT object_id, origin, common_name FROM names")
         names_raw = {}
-        for obj_id, name in cursor_in.fetchall():
+        lyn_names = {}
+        wgsn_names = {}
+        star_fallback_names = {}
+        for obj_id, origin, name in cursor_in.fetchall():
             if not name:
                 continue
             names_raw.setdefault(obj_id, []).append(name)
+            if origin == "Lyn":
+                lyn_names.setdefault(obj_id, []).append(name)
+            elif origin == "WGSN":
+                wgsn_names.setdefault(obj_id, []).append(name)
+            elif origin in ("Str", "SaM", "RDS", "TLK"):
+                star_fallback_names.setdefault(obj_id, []).append(name)
 
         priority_list = [
             "M", "C", "Col", "H", "NGC", "IC", "B", "Sh2", "Abl", "Arp",
-            "STF", "HD", "SAO", "SaA", "SaM", "SaR", "Ta2", "Har", "RDS", "EGC",
+            "STF", "HD", "SAO", "SaA", "SaM", "SaR", "Ta2", "Har", "RDS", "EGC", "Lyn",
         ]
         names_dict = {}
         for obj_id, names in names_raw.items():
@@ -1409,31 +1382,50 @@ def rebuild_catalog_db(source_db, dest_db):
                 if best_name:
                     names_dict[obj_id] = best_name
 
-        # 3. Copy objects from PiFinder
+        lyn_fallback_dict = {}
+        for obj_id, lnames in lyn_names.items():
+            for lname in lnames:
+                cleaned = lname.strip()
+                if cleaned and not CROSS_CATALOG_NAME_RE.match(cleaned):
+                    lyn_fallback_dict[obj_id] = cleaned
+                    break
+
+        def _parse_filter_mag(mag_json):
+            if not mag_json:
+                return None
+            try:
+                fm = json.loads(mag_json).get("filter_mag")
+                if fm is not None and fm != 99:
+                    return round(float(fm), 2)
+            except Exception:
+                pass
+            return None
+
+        # 3. Copy DSOs from PiFinder (excluding Nam; Nam enriches Str below)
         cursor_in.execute("""
             SELECT co.catalog_code, co.sequence, o.id, o.ra, o.dec, o.const, o.obj_type, o.mag, o.surface_brightness, o.size, co.description
             FROM catalog_objects co
             JOIN objects o ON co.object_id = o.id
-            WHERE co.catalog_code NOT IN ('WDS', 'TLK', 'Str')
+            WHERE co.catalog_code NOT IN ('WDS', 'TLK', 'Str', 'Nam')
         """)
         rows = cursor_in.fetchall()
+
+        cursor_in.execute("""
+            SELECT co.sequence, o.id, o.ra, o.dec, o.const, o.obj_type, o.mag
+            FROM catalog_objects co
+            JOIN objects o ON co.object_id = o.id
+            WHERE co.catalog_code = 'Nam'
+        """)
+        nam_rows = cursor_in.fetchall()
 
         insert_data = []
         for row in rows:
             cat_code, seq, obj_id, ra, dec, const, obj_type, mag, sb, size, desc = row
             t_full, t_broad = TYPE_MAP.get(obj_type, ("Unknown", "unknown"))
-            common_name = names_dict.get(obj_id, None)
-
-            mag_val = None
-            if mag:
-                try:
-                    mag_dict = json.loads(mag)
-                    filter_mag = mag_dict.get("filter_mag")
-                    if filter_mag is not None and filter_mag != 99 and filter_mag != 99.0:
-                        mag_val = float(filter_mag)
-                except Exception:
-                    pass
-
+            common_name = names_dict.get(obj_id)
+            if cat_code == "Lyn" and (not common_name or CROSS_CATALOG_NAME_RE.match(common_name)):
+                common_name = lyn_fallback_dict.get(obj_id)
+            mag_val = _parse_filter_mag(mag)
             const_full = IAU_MAP_LOWER.get(const.strip().lower(), const) if const else None
             insert_data.append((cat_code, str(seq), ra, dec, const_full, t_full, t_broad, mag_val, sb, size, common_name, desc, None))
 
@@ -1444,7 +1436,7 @@ def rebuild_catalog_db(source_db, dest_db):
         """, insert_data)
         conn_in.close()
 
-        # 4. Insert Str stars from bsc5-all.json
+        # 4. Insert Str stars from bsc5-all.json and enrich with official IAU WGSN proper names from Nam
         bsc5_path = "bsc5-all.json" if os.path.exists("bsc5-all.json") else os.path.expanduser("~/Downloads/bsc5-all.json")
         if not os.path.exists(bsc5_path):
             print(f"BSC5 catalog file not found at: {bsc5_path}")
@@ -1453,7 +1445,7 @@ def rebuild_catalog_db(source_db, dest_db):
         with open(bsc5_path, "r", encoding="utf-8") as f:
             bsc_data = json.load(f)
 
-        star_rows = []
+        star_records = []
         for obj in bsc_data:
             hr_id = obj.get("HR")
             if not hr_id:
@@ -1494,7 +1486,7 @@ def rebuild_catalog_db(source_db, dest_db):
                         break
 
             obj_type = "Multiple Star" if is_multiple else "Star"
-            common_name = obj.get("Common")
+            common_name = "Cor Caroli" if str(hr_id) == "4915" else (None if str(hr_id) == "2948" else obj.get("Common"))
 
             bayer_f = obj.get("BayerF")
             flamsteed_f = obj.get("FlamsteedF")
@@ -1507,7 +1499,49 @@ def rebuild_catalog_db(source_db, dest_db):
 
             const_abbr = obj.get("Constellation")
             const_full = IAU_MAP_LOWER.get(const_abbr.strip().lower(), const_abbr.strip()) if const_abbr else None
-            star_rows.append(("Str", catalog_entry, ra_deg, dec_deg, const_full, obj_type, "Star", mag, common_name))
+            star_records.append([str(hr_id), catalog_entry, ra_deg, dec_deg, const_full, obj_type, mag, common_name])
+
+        const_tokens = set(IAU_CONSTELLATIONS) | set(IAU_CONSTELLATIONS.values())
+        greek_names = set(GREEK_MAP.values())
+        extra_stars = []
+        for seq, oid, nra, ndec, nconst, notype, nmag_json in nam_rows:
+            nmag = _parse_filter_mag(nmag_json)
+            wgsn = min(wgsn_names[oid], key=lambda n: (n.isascii(), n)) if oid in wgsn_names else None
+            best_idx = None
+            best_score = None
+            for idx, rec in enumerate(star_records):
+                sra, sdec, smag = rec[2], rec[3], rec[6]
+                if abs(sdec - ndec) > 0.02:
+                    continue
+                dra = ((nra - sra + 180.0) % 360.0 - 180.0) * math.cos(math.radians((ndec + sdec) * 0.5))
+                sep = math.hypot(dra, ndec - sdec) * 3600.0
+                if sep <= 30.0:
+                    mdiff = abs(smag - nmag) if (smag is not None and nmag is not None) else 5.0
+                    score = mdiff * 10.0 + sep
+                    if best_score is None or score < best_score:
+                        best_score = score
+                        best_idx = idx
+            if best_idx is not None:
+                rec = star_records[best_idx]
+                if rec[0] == "264":
+                    rec[7] = "Navi / Tiansi"
+                elif wgsn:
+                    rec[7] = wgsn
+                elif not rec[7]:
+                    for cand in star_fallback_names.get(oid, ()):
+                        parts = cand.strip().split()
+                        if parts and not any(c.isdigit() for c in cand) and parts[0] not in greek_names and (len(parts) == 1 or parts[-1] not in const_tokens):
+                            rec[7] = cand.strip()
+                            break
+            elif nmag is not None and nmag <= 6.5 and wgsn:
+                t_full, _ = TYPE_MAP.get(notype, ("Star", "star"))
+                c_full = IAU_MAP_LOWER.get(nconst.strip().lower(), nconst.strip()) if nconst else None
+                extra_stars.append(("Str", f"HIP {seq}", nra, ndec, c_full, t_full, "Star", nmag, wgsn))
+
+        star_rows = [
+            ("Str", entry, ra_d, dec_d, c_full, otype, "Star", mag, cname)
+            for _, entry, ra_d, dec_d, c_full, otype, mag, cname in star_records
+        ] + extra_stars
 
         cursor_out.executemany("""
             INSERT INTO catalog (
@@ -1605,11 +1639,16 @@ def main():
     mode_group.add_argument(
         "--rebuild",
         action="store_true",
-        help="Rebuild catalog.db from ../pifinder/astro_data/pifinder_objects.db and run cleanup.",
+        help="Rebuild catalog.db from PiFinder objects DB and run cleanup.",
+    )
+    parser.add_argument(
+        "--source-db",
+        default="../pifinder/astro_data/pifinder_objects.db",
+        help="Path to PiFinder pifinder_objects.db for --rebuild.",
     )
     args = parser.parse_args()
 
-    source_db = os.path.expanduser("../pifinder/astro_data/pifinder_objects.db")
+    source_db = os.path.expanduser(args.source_db)
     dest_assets_db = os.path.join(ASSETS_DIR, OUTPUT_DB)
 
     if args.clean or (not args.rebuild and not os.path.exists(source_db)):

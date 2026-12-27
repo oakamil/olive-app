@@ -62,4 +62,6 @@ Please acknowledge the use of this catalog in any published work you derive from
   William E. Harris <harris@physics.mcmaster.ca>
   McMaster University
 
+## Lyn
+Catalogue of Open Cluster Data (5th Edition, 1987) by Gösta Lyngå, Lund Observatory, covering 1,151 galactic open clusters with Trumpler classifications, distances, and ages.
 

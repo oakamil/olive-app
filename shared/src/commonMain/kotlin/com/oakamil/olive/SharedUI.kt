@@ -650,7 +650,9 @@ fun ObjectInfoPopup(
                     HiPSObjectPlanner.parseExtentArcmin(catalogObject.angularSize) != null
         )
     }
-    var notesExpanded by remember(objectIdentity) { mutableStateOf(false) }
+    var notesExpanded by remember(objectIdentity) {
+        mutableStateOf(catalogObject?.objectType == "Not Found")
+    }
     var listsExpanded by remember(objectIdentity) { mutableStateOf(false) }
     var observationsExpanded by remember(objectIdentity, initialObservationsExpanded) {
         mutableStateOf(initialObservationsExpanded)

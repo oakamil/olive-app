@@ -40,7 +40,7 @@ class HiPSTest {
                 Healpix.nestToFaceIxIy(order, ipix, out)
                 assertEquals(ipix, Healpix.faceIxIyToNest(order, out[0], out[1], out[2]))
 
-                val (raDeg, decDeg) = Healpix.faceUvToRaDecDeg(
+                val [raDeg, decDeg] = Healpix.faceUvToRaDecDeg(
                     out[0],
                     (out[1] + 0.5) * invNside,
                     (out[2] + 0.5) * invNside
@@ -129,8 +129,8 @@ class HiPSTest {
     fun testMaxOrderHelpersAndDecimalMbFormatting() {
         assertEquals(1020, Healpix.totalTilesUpTo(3))
         assertEquals(4092, Healpix.totalTilesUpTo(4))
-        assertEquals(4 to 0, HiPSDownloadManager.globalIndexToOrderIpix(1020, maxOrder = 4))
-        assertEquals(4 to 3071, HiPSDownloadManager.globalIndexToOrderIpix(4091, maxOrder = 4))
+        assertEquals(HiPSDownloadManager.globalIndexToOrderIpix(1020, maxOrder = 4), 4 to 0)
+        assertEquals(HiPSDownloadManager.globalIndexToOrderIpix(4091, maxOrder = 4), 4 to 3071)
 
         assertEquals("0.0", HiPSDownloadManager.formatMbValue(0L))
         assertEquals("0.1", HiPSDownloadManager.formatMbValue(1_024L))
@@ -586,6 +586,7 @@ class HiPSTest {
         assertFalse(HiPSObjectPlanner.isEligibleObject(sampleObj(type = "Star")))
         assertFalse(HiPSObjectPlanner.isEligibleObject(sampleObj(type = "Multiple Star")))
         assertFalse(HiPSObjectPlanner.isEligibleObject(sampleObj(type = "Unknown")))
+        assertFalse(HiPSObjectPlanner.isEligibleObject(sampleObj(type = "Not Found")))
         assertFalse(
             HiPSObjectPlanner.isEligibleObject(
                 sampleObj(
@@ -597,6 +598,7 @@ class HiPSTest {
         )
 
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("M"))
+        assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("Lyn"))
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("SaA"))
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("NGC"))
         assertFalse(HiPSObjectPlanner.isEligibleSubCatalog("Str"))
@@ -765,16 +767,16 @@ class HiPSTest {
         assertArrayEquals(singlePlan.requiredKeys, bulkKeys)
 
         // Poles (dec = ±90°) and RA 0/360 wrap + 360° Zenith-up viewport corner coverage
-        for ((ra, dec) in listOf(0.01 to 22.01, 359.98 to -45.0, 120.0 to 90.0, 240.0 to -90.0)) {
+        for ([ra, dec] in listOf(0.01 to 22.01, 359.98 to -45.0, 120.0 to 90.0, 240.0 to -90.0)) {
             val plan = HiPSObjectPlanner.planCutout(ra, dec, 12.0)
             assertTrue(plan.requiredKeys.isNotEmpty())
             val keySet = plan.requiredKeys.toSet()
             for (lst in listOf(0.0, 73.0, 185.0, 291.0)) {
-                val (az0, alt0) = AstrometryUtils.raDecToAltAz(ra, dec, 37.7, lst)
+                val [az0, alt0] = AstrometryUtils.raDecToAltAz(ra, dec, 37.7, lst)
                 for (zoom in floatArrayOf(1f, 2.5f, 4f)) {
                     val fovNow = plan.baseFovDeg / zoom.toDouble()
                     val maxPan = plan.baseFovDeg * (0.5 * (1.0 - 1.0 / zoom.toDouble()) + 0.08)
-                    val (panAz, panAlt) = panAndClampZenithUp(
+                    val [panAz, panAlt] = panAndClampZenithUp(
                         curAzDeg = az0,
                         curAltDeg = alt0,
                         objAzDeg = az0,
@@ -785,8 +787,8 @@ class HiPSTest {
                         minDimPx = 400f,
                         maxPanDeg = maxPan
                     )
-                    val (panRa, panDec) = AstrometryUtils.altAzToRaDec(panAz, panAlt, 37.7, lst)
-                    for ((cx, cy) in SkyMapProjection.computeCameraFovCorners(
+                    val [panRa, panDec] = AstrometryUtils.altAzToRaDec(panAz, panAlt, 37.7, lst)
+                    for ([cx, cy] in SkyMapProjection.computeCameraFovCorners(
                         panRa,
                         panDec,
                         fovNow,
@@ -804,7 +806,7 @@ class HiPSTest {
         }
 
         // Zenith pole crossing in panAndClampZenithUp stays finite and clamped within maxPanDeg
-        val (crossedAz, crossedAlt) = panAndClampZenithUp(
+        val [crossedAz, crossedAlt] = panAndClampZenithUp(
             curAzDeg = 10.0,
             curAltDeg = 89.6,
             objAzDeg = 10.0,
@@ -816,8 +818,8 @@ class HiPSTest {
             maxPanDeg = 1.2
         )
         assertTrue(crossedAz.isFinite() && crossedAlt.isFinite())
-        val (r0, d0) = AstrometryUtils.altAzToRaDec(10.0, 89.6, 40.0, 20.0)
-        val (r1, d1) = AstrometryUtils.altAzToRaDec(crossedAz, crossedAlt, 40.0, 20.0)
+        val [r0, d0] = AstrometryUtils.altAzToRaDec(10.0, 89.6, 40.0, 20.0)
+        val [r1, d1] = AstrometryUtils.altAzToRaDec(crossedAz, crossedAlt, 40.0, 20.0)
         assertEquals(1.2, AstrometryUtils.angularDistance(r0, d0, r1, d1), 0.05)
     }
 

@@ -59,7 +59,10 @@ data class CatalogObject(
                 else -> "$catalogLabel $catalogEntry"
             }
 
-        private val FAKE_COMMON_NAME_REGEX = Regex("^[a-zA-Z0-9]+\\s+([IVX]+\\s+)?\\d+[a-zA-Z]?$")
+        private val FAKE_COMMON_NAME_REGEX = Regex(
+            "^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel|Lyn)\\s*([IVX]+\\s+)?\\d+[a-zA-Z]?$",
+            RegexOption.IGNORE_CASE
+        )
         private val SLASH_OR_EQUALS_REGEX = Regex("\\s+[/=]\\s+")
         private val BAYER_DESIGNATION_REGEX = Regex(
             "^(?:Alpha|Beta|Gamma|Delta|Epsilon|Zeta|Eta|Theta|Iota|Kappa|Lambda|Mu|Nu|Xi|Omicron|Pi|Rho|Sigma|Tau|Upsilon|Phi|Chi|Psi|Omega|[A-Za-z]{1,2})\\s+[A-Z][a-zA-Z]{2}\\.?$",
@@ -144,6 +147,7 @@ interface CatalogDatabase {
             "har" to "Har", "harris" to "Har",
             "rds" to "RDS", "rasc" to "RDS", "rasc doubles" to "RDS", "rasc double" to "RDS",
             "egc" to "EGC",
+            "lyn" to "Lyn", "lynga" to "Lyn",
         )
         private val EXTRA_DESIGNATION_LABELS = mapOf(
             "str" to "Str",
@@ -308,9 +312,11 @@ interface CatalogDatabase {
                     if (starFilter) {
                         "object_type LIKE '%Star%'"
                     } else {
-                        "object_type NOT LIKE '%Star%' AND object_type != 'Unknown'"
+                        "object_type NOT LIKE '%Star%' AND object_type != 'Unknown' AND object_type != 'Not Found'"
                     }
                 )
+            } else if (searchQuery.isBlank() && extraTerms.isEmpty() && typeFilters == null) {
+                clauses.add("object_type != 'Not Found'")
             }
 
             if (visibilityFilter == "Above Horizon" &&
@@ -390,7 +396,7 @@ interface CatalogDatabase {
             args.add("%$noSpaceQuery%")
             args.add("%$trimmed%")
             args.add(trimmed)
-            if (noSpaceQuery != trimmed && noSpaceQuery.length >= 3) {
+            if ((noSpaceQuery != trimmed || trimmed.any { it.isDigit() }) && noSpaceQuery.length >= 3) {
                 clause += " OR REPLACE(common_name, ' ', '') LIKE ?"
                 args.add("%$noSpaceQuery%")
             }
@@ -453,6 +459,7 @@ interface CatalogDatabase {
                     "WHEN catalog_label = 'Har' THEN 20 " +
                     "WHEN catalog_label = 'RDS' THEN 21 " +
                     "WHEN catalog_label = 'EGC' THEN 22 " +
+                    "WHEN catalog_label = 'Lyn' THEN 23 " +
                     "WHEN catalog_label = 'Str' THEN 100 " +
                     "ELSE 999 END"
 

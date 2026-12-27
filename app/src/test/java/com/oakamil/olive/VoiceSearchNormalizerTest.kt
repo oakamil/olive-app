@@ -58,6 +58,18 @@ class VoiceSearchNormalizerTest {
         assertEquals("NGC224", VoiceSearchNormalizer.normalizeSpokenSearchQuery("N.G.C. 224"))
         assertEquals("NGC869", VoiceSearchNormalizer.normalizeSpokenSearchQuery("N G C 869"))
         assertEquals("IC434", VoiceSearchNormalizer.normalizeSpokenSearchQuery("I.C. 434"))
+        assertEquals("Lynga 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Lynga five"))
+        assertEquals("Lynga 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Lynga5"))
+        assertEquals("Lynga 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("linga five"))
+        assertEquals("Lynga 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lingaa 5"))
+        assertEquals("Lynga", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lingaa"))
+        assertEquals("Lyn 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Lyn five"))
+        assertEquals("Lyn 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lynn 5"))
+        assertEquals("Lyn 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lynne, five"))
+        assertEquals("Lyn 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lin 5"))
+        assertEquals("Lyn", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lynn"))
+        assertEquals("Lyn", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lynne"))
+        assertEquals("Lynga", VoiceSearchNormalizer.normalizeSpokenSearchQuery("linga"))
         assertEquals("IC434", VoiceSearchNormalizer.normalizeSpokenSearchQuery("I see 434"))
         assertEquals("M31", VoiceSearchNormalizer.normalizeSpokenSearchQuery("em 31"))
         assertEquals("M31", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Messiah 31"))
@@ -257,7 +269,7 @@ class VoiceSearchNormalizerTest {
 
     @Test
     fun sqlSearchSelectionSupportsSpaceCollapsedCommonNameAndMultiTermOrExpansion() {
-        val (spacedSql, spacedArgs) = CatalogDatabase.buildSearchSelectionSql(
+        val [spacedSql, spacedArgs] = CatalogDatabase.buildSearchSelectionSql(
             searchQuery = "Ma i a",
             catalogFilter = null,
             magLimit = null,
@@ -274,7 +286,7 @@ class VoiceSearchNormalizerTest {
         assertTrue(spacedSql.contains("REPLACE(common_name, ' ', '') LIKE ?"))
         assertTrue("%Maia%" in spacedArgs)
 
-        val (singleWordSql, _) = CatalogDatabase.buildSearchSelectionSql(
+        val [singleWordSql, _] = CatalogDatabase.buildSearchSelectionSql(
             searchQuery = "Maia",
             catalogFilter = null,
             magLimit = null,
@@ -328,6 +340,7 @@ class VoiceSearchNormalizerTest {
                 "Merope", "Arcturus", "Sirius", "Vega", "Mizar", "Izar",
                 "Al Minliar al Asad", "Great Nebula in Orion", "Orion's Belt",
                 "Fomalhaut", "Procyon", "Sadr", "Deneb", "Seginus",
+                "Aldebaran", "Áldu", "Uñallamacha", "Dhanuśarāgra",
                 "ST And", "X Cnc"
             )
         )
@@ -372,8 +385,8 @@ class VoiceSearchNormalizerTest {
         assertEquals("Abl", CatalogDatabase.resolveCatalogLabelAlias("a bell"))
         assertEquals("Col", CatalogDatabase.resolveCatalogLabelAlias("Collinder"))
         assertEquals("RDS", CatalogDatabase.resolveCatalogLabelAlias("RASC Doubles"))
-        assertEquals("RDS" to "2", CatalogDatabase.parseCatalogDesignation("RASC Doubles 2"))
-        assertEquals("Abl" to "39", CatalogDatabase.parseCatalogDesignation("a bell 39"))
+        assertEquals(CatalogDatabase.parseCatalogDesignation("RASC Doubles 2"), "RDS" to "2")
+        assertEquals(CatalogDatabase.parseCatalogDesignation("a bell 39"), "Abl" to "39")
 
         // Already-canonical Bayer/catalog queries, prefix typing ("Plei"), and negative guards return no noisy expansions
         assertTrue(termsFor("Pi Orionis").isEmpty())
@@ -430,6 +443,30 @@ class VoiceSearchNormalizerTest {
         val beta1Cyg = sampleObj(8, "Str", "Beta 1 Cygni", commonName = "Albireo")
         assertEquals(0, VoiceSearchNormalizer.relevanceTier(c61, "61 Cyngi", flamsteedExtra))
         assertEquals(3, VoiceSearchNormalizer.relevanceTier(beta1Cyg, "61 Cyngi", flamsteedExtra))
+
+        // Dual Lynga N + Lyn N Tier-0 ranking (spaced and compact) and numbered cluster exact matching
+        val lyn5 = sampleObj(9, "Lyn", "5", commonName = "Blanco 1")
+        val lyn653 = sampleObj(10, "Lyn", "653", commonName = "Lynga 5")
+        val berkeley5 = sampleObj(11, "Lyn", "53", commonName = "Berkeley 5")
+        val berkeley58 = sampleObj(12, "Lyn", "1", commonName = "Berkeley 58")
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(lyn5, "Lynga 5", emptyList()))
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(lyn653, "Lynga 5", emptyList()))
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(lyn5, "Lynga5", emptyList()))
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(lyn653, "Lynga5", emptyList()))
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(berkeley5, "Berkeley 5", emptyList()))
+        assertEquals(2, VoiceSearchNormalizer.relevanceTier(berkeley58, "Berkeley 5", emptyList()))
+
+        // Non-ASCII IAU star names match exact ASCII and partial ASCII prefixes (including 'ś' and 'ā') without demoting Aldebaran
+        assertEquals(listOf("Áldu"), termsFor("Aldu"))
+        assertTrue("Uñallamacha" in termsFor("Unall"))
+        assertTrue("Dhanuśarāgra" in termsFor("Dhanus"))
+        assertEquals(listOf("Dhanuśarāgra"), termsFor("Dhanusaragra"))
+        val aldExtra = VoiceSearchNormalizer.expandSearchTerms("Ald", vocab)
+        val aldebaran =
+            sampleObj(13, "Str", "Alpha Tauri", commonName = "Aldebaran", magnitude = 0.85)
+        val aldu = sampleObj(14, "Str", "Epsilon Persei", commonName = "Áldu", magnitude = 2.89)
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(aldebaran, "Ald", aldExtra))
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(aldu, "Ald", aldExtra))
     }
 
     @Test

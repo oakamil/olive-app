@@ -178,6 +178,13 @@ object VoiceSearchNormalizer {
         register(bareName = "Herschel", labelCode = "H", "hershel")
         register(bareName = "Harris", labelCode = "Har", "haris")
         register(
+            bareName = "Lynga",
+            labelCode = "Lynga",
+            "lynga", "lyngaa", "linga", "lingaa", "linger", "lingua", "ling a", "lynn ga", "lin ga"
+        )
+        register(bareName = "Lyn", labelCode = "Lyn", "lynn", "lynne")
+        register(bareName = null, labelCode = "Lyn", "lin")
+        register(
             bareName = "RASC Doubles",
             labelCode = "RDS",
             "brass double", "brass doubles",
@@ -243,7 +250,7 @@ object VoiceSearchNormalizer {
     private val CATALOG_PREFIX_HINTS = listOf(
         "Messier", "NGC", "IC", "Caldwell", "Collinder",
         "Herschel", "Barnard", "Sharpless", "Abell", "Arp",
-        "Harris", "TAAS", "RASC Doubles", "SAC Doubles", "SAC Asterisms", "SAC Red Stars"
+        "Harris", "Lynga", "TAAS", "RASC Doubles", "SAC Doubles", "SAC Asterisms", "SAC Red Stars"
     )
 
     internal val CATALOG_DISPLAY_NAME_BY_LABEL = mapOf(
@@ -256,6 +263,7 @@ object VoiceSearchNormalizer {
         "Abl" to "Abell",
         "Arp" to "Arp",
         "Har" to "Harris",
+        "Lyn" to "Lynga",
         "Ta2" to "TAAS",
         "RDS" to "RASC Doubles",
         "SaA" to "SAC Asterisms",
@@ -320,8 +328,8 @@ object VoiceSearchNormalizer {
         val sb = StringBuilder(s.length)
         for (ch in s) {
             val mapped = when (ch) {
-                'à', 'á', 'â', 'ã', 'ä', 'å' -> 'a'
-                'À', 'Á', 'Â', 'Ã', 'Ä', 'Å' -> 'A'
+                'à', 'á', 'â', 'ã', 'ä', 'å', 'ā' -> 'a'
+                'À', 'Á', 'Â', 'Ã', 'Ä', 'Å', 'Ā' -> 'A'
                 'ç' -> 'c'
                 'Ç' -> 'C'
                 'è', 'é', 'ê', 'ë' -> 'e'
@@ -332,6 +340,8 @@ object VoiceSearchNormalizer {
                 'Ñ' -> 'N'
                 'ò', 'ó', 'ô', 'õ', 'ö', 'ø' -> 'o'
                 'Ò', 'Ó', 'Ô', 'Õ', 'Ö', 'Ø' -> 'O'
+                'ś' -> 's'
+                'Ś' -> 'S'
                 'ù', 'ú', 'û', 'ü' -> 'u'
                 'Ù', 'Ú', 'Û', 'Ü' -> 'U'
                 'ý', 'ÿ' -> 'y'
@@ -514,7 +524,7 @@ object VoiceSearchNormalizer {
         if (' ' in s) {
             val words = s.split(' ')
             for (prefixWordCount in minOf(3, words.size - 1) downTo 1) {
-                val prefix = words.take(prefixWordCount).joinToString(" ")
+                val prefix = words.take(prefixWordCount).joinToString(" ").trimEnd(',', '.')
                 val resolvedLabel = SPOKEN_CATALOG_PHRASES[prefix.lowercase()]?.labelCode
                     ?: CatalogDatabase.resolveCatalogLabelAlias(prefix)
                 if (resolvedLabel != null) {
@@ -528,10 +538,15 @@ object VoiceSearchNormalizer {
             }
         }
 
-        // Canonicalize recognized designations (e.g. "Messier 31" -> "M31", "NGC 7000" -> "NGC7000")
+        // Canonicalize recognized designations (e.g. "Messier 31" -> "M31", "NGC 7000" -> "NGC7000");
+        // preserve "Lynga <N>" so search returns both cluster "Lynga N" and catalog entry "Lyn N".
         val designation = CatalogDatabase.parseCatalogDesignation(s)
         if (designation != null) {
-            return CatalogObject.formatDesignation(designation.first, designation.second)
+            return if (designation.first == "Lyn" && s.startsWith("Lynga", ignoreCase = true)) {
+                "Lynga ${designation.second}"
+            } else {
+                CatalogObject.formatDesignation(designation.first, designation.second)
+            }
         }
 
         normalizeBayerOrFlamsteed(
@@ -664,9 +679,14 @@ object VoiceSearchNormalizer {
         val candidates = ArrayList<ScoredSearchTerm>()
         for (term in vocabulary.terms) {
             if (term.equals(trimmed, ignoreCase = true)) continue
+            val isAscii = term.all { it.code <= 127 }
             val ca = compactAlpha(term)
-            if (ca == qa && term.all { it.code <= 127 }) continue
-            val score = fuzzyScore(trimmed, term)
+            if (ca == qa && isAscii) continue
+            val score = if (!isAscii && ca != qa && ca.startsWith(qa)) {
+                0.20
+            } else {
+                fuzzyScore(trimmed, term)
+            }
             if (score <= maxScore) {
                 candidates.add(ScoredSearchTerm(term, score))
             }
@@ -754,9 +774,21 @@ object VoiceSearchNormalizer {
             return true
         }
         if (term.any { it.isDigit() }) {
-            val normTerm = stripAccents(term).trim()
-            return stripAccents(obj.catalogEntry).equals(normTerm, ignoreCase = true) ||
-                    stripAccents(obj.designation).equals(normTerm, ignoreCase = true)
+            val normCompact = stripAccents(term).replace(" ", "")
+            if (stripAccents(obj.catalogEntry).replace(" ", "")
+                    .equals(normCompact, ignoreCase = true) ||
+                stripAccents(obj.designation).replace(" ", "")
+                    .equals(normCompact, ignoreCase = true)
+            ) {
+                return true
+            }
+            val cn = obj.commonName
+            if (cn.isNullOrBlank() || obj.isFakeCommonName) return false
+            if ('/' !in cn && ',' !in cn && '=' !in cn && ';' !in cn) {
+                return stripAccents(cn).replace(" ", "").equals(normCompact, ignoreCase = true)
+            }
+            return cn.split(ALIAS_SPLIT_REGEX)
+                .any { stripAccents(it).replace(" ", "").equals(normCompact, ignoreCase = true) }
         }
         val ta = compactAlpha(term)
         return ta.isNotEmpty() && (matchesFieldExactOrWord(obj.catalogEntry, ta) ||
