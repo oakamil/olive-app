@@ -15,7 +15,7 @@ data class VoiceDictationOptions(
     val biasPhrases: List<String> = emptyList()
 ) {
     companion object {
-        const val MAX_BIAS_PHRASES = 90
+        const val MAX_BIAS_PHRASES = 99
     }
 }
 

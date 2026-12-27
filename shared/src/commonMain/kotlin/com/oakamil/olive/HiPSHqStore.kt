@@ -262,6 +262,9 @@ object HiPSObjectPlanner {
         "EGC",
         "Col",
         "Lyn",
+        "RCW",
+        "vdB",
+        "HCG",
         "SaA",
         "IC",
         "NGC"

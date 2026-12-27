@@ -38,7 +38,12 @@ data class CatalogObject(
     val isFakeCommonName: Boolean = commonName != null && (
             commonName.equals("none", ignoreCase = true) ||
                     commonName.equals("nl", ignoreCase = true) ||
-                    FAKE_COMMON_NAME_REGEX.matches(commonName)
+                    if ('/' !in commonName && '=' !in commonName) {
+                        FAKE_COMMON_NAME_REGEX.matches(commonName.trim())
+                    } else {
+                        commonName.split(SLASH_OR_EQUALS_REGEX)
+                            .all { FAKE_COMMON_NAME_REGEX.matches(it.trim()) }
+                    }
             )
 
     val displayName: String =
@@ -60,7 +65,7 @@ data class CatalogObject(
             }
 
         private val FAKE_COMMON_NAME_REGEX = Regex(
-            "^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel|Lyn)\\s*([IVX]+\\s+)?\\d+[a-zA-Z]?$",
+            "^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|HCG|RCW|Gum|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel|Lyn)\\s*([IVX]+\\s+)?\\d+[a-zA-Z]?$",
             RegexOption.IGNORE_CASE
         )
         private val SLASH_OR_EQUALS_REGEX = Regex("\\s+[/=]\\s+")
@@ -125,7 +130,7 @@ interface CatalogDatabase {
 
         private const val DEG_TO_RAD = PI / 180.0
         internal val DYNAMIC_CATALOG_LABELS = setOf("Solar System", "Planet", "Asteroid", "Comet")
-        private val SEARCH_QUERY_ENTRY_REGEX = Regex("^(sh2|ta2|[a-z][a-z\\s]*?)\\s*(\\d+)$")
+        private val SEARCH_QUERY_ENTRY_REGEX = Regex("^(sh2|ta2|[a-z][a-z\\s]*?)\\s*-?\\s*(\\d+)$")
         private val COMPACT_DESIGNATION_REGEX =
             Regex("^(sh2|ta2|[a-z]+)-?(\\d[a-z0-9-]*)$", RegexOption.IGNORE_CASE)
         private val COMET_LINE_WHITESPACE_REGEX = Regex("\\s+")
@@ -141,6 +146,10 @@ interface CatalogDatabase {
             "ta2" to "Ta2", "taas" to "Ta2",
             "abell" to "Abl", "abel" to "Abl", "abl" to "Abl",
             "arp" to "Arp",
+            "hcg" to "HCG", "hickson" to "HCG",
+            "vdb" to "vdB", "van den bergh" to "vdB", "van den berg" to "vdB",
+            "vandenbergh" to "vdB", "vandenberg" to "vdB",
+            "rcw" to "RCW",
             "saa" to "SaA", "sac asterisms" to "SaA", "sac asterism" to "SaA",
             "sam" to "SaM", "sac doubles" to "SaM", "sac double" to "SaM",
             "sar" to "SaR", "sac red stars" to "SaR", "sac red star" to "SaR",
@@ -183,12 +192,12 @@ interface CatalogDatabase {
                 return if (entry.isNotEmpty()) "Solar System" to entry else null
             }
 
-            val lastSpaceIdx = trimmed.lastIndexOf(' ')
-            if (lastSpaceIdx > 0) {
-                val leadingPhrase = trimmed.take(lastSpaceIdx)
+            val lastSepIdx = trimmed.indexOfLast { it == ' ' || it == '-' }
+            if (lastSepIdx > 0) {
+                val leadingPhrase = trimmed.take(lastSepIdx)
                 if (' ' in leadingPhrase) {
                     val multiLabel = resolveCatalogLabelAlias(leadingPhrase)
-                    val rawEntry = trimmed.substring(lastSpaceIdx + 1).trim()
+                    val rawEntry = trimmed.substring(lastSepIdx + 1).trim()
                     if (multiLabel != null && rawEntry.isNotEmpty()) {
                         return multiLabel to normalizeCatalogEntry(rawEntry)
                     }
@@ -452,14 +461,17 @@ interface CatalogDatabase {
                     "WHEN catalog_label = 'Sh2' THEN 13 " +
                     "WHEN catalog_label = 'Abl' THEN 14 " +
                     "WHEN catalog_label = 'Arp' THEN 15 " +
-                    "WHEN catalog_label = 'SaA' THEN 16 " +
-                    "WHEN catalog_label = 'SaM' THEN 17 " +
-                    "WHEN catalog_label = 'SaR' THEN 18 " +
-                    "WHEN catalog_label = 'Ta2' THEN 19 " +
-                    "WHEN catalog_label = 'Har' THEN 20 " +
-                    "WHEN catalog_label = 'RDS' THEN 21 " +
-                    "WHEN catalog_label = 'EGC' THEN 22 " +
-                    "WHEN catalog_label = 'Lyn' THEN 23 " +
+                    "WHEN catalog_label = 'RCW' THEN 16 " +
+                    "WHEN catalog_label = 'vdB' THEN 17 " +
+                    "WHEN catalog_label = 'HCG' THEN 18 " +
+                    "WHEN catalog_label = 'SaA' THEN 19 " +
+                    "WHEN catalog_label = 'SaM' THEN 20 " +
+                    "WHEN catalog_label = 'SaR' THEN 21 " +
+                    "WHEN catalog_label = 'Ta2' THEN 22 " +
+                    "WHEN catalog_label = 'Har' THEN 23 " +
+                    "WHEN catalog_label = 'RDS' THEN 24 " +
+                    "WHEN catalog_label = 'EGC' THEN 25 " +
+                    "WHEN catalog_label = 'Lyn' THEN 26 " +
                     "WHEN catalog_label = 'Str' THEN 100 " +
                     "ELSE 999 END"
 

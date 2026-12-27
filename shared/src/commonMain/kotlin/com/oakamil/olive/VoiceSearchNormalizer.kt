@@ -135,8 +135,12 @@ object VoiceSearchNormalizer {
 
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val THOUSANDS_COMMA_REGEX = Regex("(\\d),(\\d)")
-    private val SPOKEN_NGC_REGEX =
-        Regex("^n\\.?\\s*g\\.?\\s*c\\.?(?=\\s|$|-)", RegexOption.IGNORE_CASE)
+    private val SPOKEN_3LETTER_ACRONYMS = listOf(
+        Regex("^n\\.?\\s*g\\.?\\s*c\\.?(?=\\s|$|-)", RegexOption.IGNORE_CASE) to "NGC",
+        Regex("^r\\.?\\s*c\\.?\\s*w\\.?(?=\\s|$|-)", RegexOption.IGNORE_CASE) to "RCW",
+        Regex("^h\\.?\\s*c\\.?\\s*g\\.?(?=\\s|$|-)", RegexOption.IGNORE_CASE) to "HCG",
+        Regex("^v\\.?\\s*d\\.?\\s*b\\.?(?=\\s|$|-\\d)", RegexOption.IGNORE_CASE) to "vdB",
+    )
     private val SPOKEN_IC_ACRONYM_REGEX =
         Regex("^i\\.?\\s*c\\.?(?=\\s|$|-)", RegexOption.IGNORE_CASE)
     private val SPOKEN_SH2_REGEX = Regex(
@@ -184,6 +188,17 @@ object VoiceSearchNormalizer {
         )
         register(bareName = "Lyn", labelCode = "Lyn", "lynn", "lynne")
         register(bareName = null, labelCode = "Lyn", "lin")
+        register(bareName = "Hickson", labelCode = "HCG", "hixon", "hicks on", "hick son")
+        register(
+            bareName = "van den Bergh",
+            labelCode = "vdB",
+            "vandenberg", "vandenbergh", "vandenburg", "van den berg", "van den burgh"
+        )
+        register(bareName = null, labelCode = "RCW", "are c w", "ar c w")
+        register(bareName = "Gum", labelCode = "Gum", "gum")
+        register(bareName = "Palomar", labelCode = "Palomar", "palomar", "polymer")
+        register(bareName = null, labelCode = "Palomar", "pal")
+        register(bareName = "Terzan", labelCode = "Terzan", "terzan", "tarzan", "tersan")
         register(
             bareName = "RASC Doubles",
             labelCode = "RDS",
@@ -248,9 +263,27 @@ object VoiceSearchNormalizer {
 
     // Multi-letter catalog prefixes only (single letters like "M", "C", "B", "H" poison speech decoders).
     private val CATALOG_PREFIX_HINTS = listOf(
-        "Messier", "NGC", "IC", "Caldwell", "Collinder",
-        "Herschel", "Barnard", "Sharpless", "Abell", "Arp",
-        "Harris", "Lynga", "TAAS", "RASC Doubles", "SAC Doubles", "SAC Asterisms", "SAC Red Stars"
+        "Messier",
+        "NGC",
+        "IC",
+        "Caldwell",
+        "Collinder",
+        "Herschel",
+        "Barnard",
+        "Sharpless",
+        "RCW",
+        "van den Bergh",
+        "Abell",
+        "Arp",
+        "Hickson",
+        "HCG",
+        "Harris",
+        "Lynga",
+        "TAAS",
+        "RASC Doubles",
+        "SAC Doubles",
+        "SAC Asterisms",
+        "SAC Red Stars"
     )
 
     internal val CATALOG_DISPLAY_NAME_BY_LABEL = mapOf(
@@ -260,8 +293,11 @@ object VoiceSearchNormalizer {
         "H" to "Herschel",
         "B" to "Barnard",
         "Sh2" to "Sharpless",
+        "RCW" to "RCW",
+        "vdB" to "van den Bergh",
         "Abl" to "Abell",
         "Arp" to "Arp",
+        "HCG" to "Hickson",
         "Har" to "Harris",
         "Lyn" to "Lynga",
         "Ta2" to "TAAS",
@@ -284,8 +320,9 @@ object VoiceSearchNormalizer {
         "Geminorum", "Aquilae", "Pegasi", "Cassiopeiae", "Draconis", "Ursae Majoris",
         "Ursae Minoris", "Canis Majoris", "Scorpii", "Sagittarii", "Centauri", "Leonis",
         "Virginis", "Herculis", "Ophiuchi", "Cephei", "Carinae", "Eridani", "Arietis",
-        "Cancri", "Piscium", "Aquarii", "Capricorni", "Velorum", "Crucis", "Hydrae", "Cygnus",
+        "Cancri", "Piscium", "Aquarii", "Capricorni", "Velorum", "Crucis", "Hydrae",
         "Maia", "Merope", "Electra", "Alcyone", "Pleiades", "Hyades", "Praesepe",
+        "Palomar", "Terzan",
         "Albireo", "Betelgeuse", "Aldebaran", "Arcturus", "Antares", "Fomalhaut", "Procyon",
         "Capella", "Altair", "Deneb", "Vega", "Rigel", "Sirius", "Alcor", "Mizar",
         "Almach", "Algol", "Polaris", "Andromeda", "Triangulum", "Cassiopeia", "Ophiuchus",
@@ -508,7 +545,9 @@ object VoiceSearchNormalizer {
         }
 
         // Normalize spoken catalog prefixes & homophones (run Sh2/Ta2 before generic catalog lookup)
-        s = SPOKEN_NGC_REGEX.replace(s, "NGC")
+        for ([acronymRegex, canonical] in SPOKEN_3LETTER_ACRONYMS) {
+            s = acronymRegex.replace(s, canonical)
+        }
         s = SPOKEN_IC_ACRONYM_REGEX.replace(s, "IC")
         s = DOTTED_SINGLE_PREFIX_REGEX.replace(s, "$1 ")
         s =
@@ -783,7 +822,13 @@ object VoiceSearchNormalizer {
                 return true
             }
             val cn = obj.commonName
-            if (cn.isNullOrBlank() || obj.isFakeCommonName) return false
+            if (cn.isNullOrBlank() || cn.equals("none", ignoreCase = true) || cn.equals(
+                    "nl",
+                    ignoreCase = true
+                )
+            ) {
+                return false
+            }
             if ('/' !in cn && ',' !in cn && '=' !in cn && ';' !in cn) {
                 return stripAccents(cn).replace(" ", "").equals(normCompact, ignoreCase = true)
             }

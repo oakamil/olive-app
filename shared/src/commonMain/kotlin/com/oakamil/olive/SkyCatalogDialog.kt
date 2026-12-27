@@ -144,8 +144,11 @@ fun SkyCatalogDialog(
         "Herschel 400" to "H",
         "Barnard" to "B",
         "Sharpless" to "Sh2",
+        "RCW" to "RCW",
+        "van den Bergh" to "vdB",
         "Abell" to "Abl",
         "Arp" to "Arp",
+        "Hickson" to "HCG",
         "SAC Asterisms" to "SaA",
         "SAC Doubles" to "SaM",
         "SAC Red Stars" to "SaR",
@@ -902,6 +905,9 @@ private fun localizedCatalogCategory(category: String): String = when (category)
     "Caldwell" -> stringResource(Res.string.cat_caldwell)
     "Collinder" -> stringResource(Res.string.cat_collinder)
     "Lynga" -> stringResource(Res.string.cat_lynga)
+    "Hickson" -> stringResource(Res.string.cat_hickson)
+    "van den Bergh" -> stringResource(Res.string.cat_vdb)
+    "RCW" -> stringResource(Res.string.cat_rcw)
     "RASC Doubles" -> stringResource(Res.string.cat_rasc_doubles)
     "SAC Asterisms" -> stringResource(Res.string.cat_sac_asterisms)
     "All Objects" -> stringResource(Res.string.cat_all_objects)

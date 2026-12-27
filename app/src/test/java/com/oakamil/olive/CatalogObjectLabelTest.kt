@@ -210,6 +210,15 @@ class CatalogObjectLabelTest {
                 commonName = "Lyn 1"
             ).isFakeCommonName
         )
+        assertFalse(catalogObj(catalogLabel = "Lyn", catalogEntry = "226", commonName = "vdB 1").isFakeCommonName)
+
+        val rcwGumOnly = catalogObj(catalogLabel = "RCW", catalogEntry = "1", objectType = "Nebula", commonName = "Gum 2 / Gum 3")
+        assertTrue(rcwGumOnly.isFakeCommonName)
+        assertEquals("RCW 1", rcwGumOnly.skyMapLabel)
+
+        val rcwProperAndGum = catalogObj(catalogLabel = "RCW", catalogEntry = "2", objectType = "Nebula", commonName = "Seagull Nebula / Gum 1")
+        assertFalse(rcwProperAndGum.isFakeCommonName)
+        assertEquals("Seagull Nebula", rcwProperAndGum.skyMapLabel)
     }
 
     @Test

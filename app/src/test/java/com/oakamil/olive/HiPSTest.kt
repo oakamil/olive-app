@@ -599,6 +599,11 @@ class HiPSTest {
 
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("M"))
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("Lyn"))
+        assertTrue(
+            HiPSObjectPlanner.isEligibleSubCatalog("HCG") &&
+                    HiPSObjectPlanner.isEligibleSubCatalog("vdB") &&
+                    HiPSObjectPlanner.isEligibleSubCatalog("RCW")
+        )
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("SaA"))
         assertTrue(HiPSObjectPlanner.isEligibleSubCatalog("NGC"))
         assertFalse(HiPSObjectPlanner.isEligibleSubCatalog("Str"))

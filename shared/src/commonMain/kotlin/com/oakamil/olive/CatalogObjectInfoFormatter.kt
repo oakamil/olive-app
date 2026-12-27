@@ -37,6 +37,9 @@ object CatalogObjectInfoFormatter {
         "RDS" to 10,
         "SaM" to 11,
         "Arp" to 12,
+        "RCW" to 13,
+        "vdB" to 14,
+        "HCG" to 15,
     )
 
     private data class RankedNote(val rank: Int, val index: Int, val note: String)

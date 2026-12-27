@@ -10,6 +10,8 @@ creates query/spatial indexes, and compacts the database atomically.
 Expected inputs for `--rebuild`:
     - `../pifinder/astro_data/pifinder_objects.db` (or `--source-db`, pinned to
       `brickbots/PiFinder@4d6e6d67`): PiFinder DSO catalog and names.
+    - `catalog_sources/{hcg,vdb,rcw}.tsv`: Normalized CDS VizieR tables for `HCG` (`VII/213`),
+      `vdB` (`VII/21`), and `RCW` (`VII/216`).
     - `bsc5-all.json` (cwd or `~/Downloads/bsc5-all.json`): Bright Star Catalogue (`Str`).
     - `catalog_descriptions.md`: Markdown sections (`## <label>`) for catalog metadata.
     - `asteroids.dat`: MPCORB-format orbital elements for the `asteroids` table.
@@ -26,6 +28,7 @@ Output:
 """
 
 import argparse
+import csv
 import json
 import math
 import os
@@ -41,7 +44,7 @@ OUTPUT_GZ = "catalog.db.gz"
 PLACEHOLDER_NAMES = {"none", "nl", "null", "n/a", "-"}
 
 CROSS_CATALOG_NAME_RE = re.compile(
-    r"^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel|Lyn)"
+    r"^(?:M|C|Col|H|NGC|IC|B|Sh2|Abl|Arp|HCG|RCW|STF|HD|SAO|SaA|SaM|SaR|Ta2|Har|RDS|EGC|HR|Mel|Lyn)"
     r"\s*(?:[IVX]+\s+)?\d+[a-zA-Z]?$",
     re.IGNORECASE,
 )
@@ -1089,6 +1092,20 @@ def _enrich_missing_catalog_notes(cur):
     if arp_updates:
         cur.executemany("UPDATE catalog SET description = ? WHERE id = ?", arp_updates)
 
+    # 5. Backfill proper names from co-located vdB/RCW rows onto unnamed siblings, plus IC 4628 (Prawn Nebula).
+    cur.execute(
+        "UPDATE catalog SET common_name = 'Prawn Nebula' WHERE catalog_label = 'IC' AND catalog_entry = '4628' AND (common_name IS NULL OR common_name = '')"
+    )
+    for vname, vra, vdec, votype in cur.execute(
+        "SELECT common_name, ra, dec, object_type FROM catalog WHERE catalog_label IN ('vdB', 'RCW') AND common_name IS NOT NULL AND common_name != ''"
+    ).fetchall():
+        proper = [p.strip() for p in vname.split(" / ") if not p.strip().startswith("Gum ")]
+        if proper:
+            cur.execute(
+                "UPDATE catalog SET common_name = ? WHERE ra = ? AND dec = ? AND object_type = ? AND (common_name IS NULL OR common_name = '')",
+                (" / ".join(proper), vra, vdec, votype),
+            )
+
 
 def clean_catalog_db(conn):
     """Apply deterministic, idempotent catalog data quality cleanups in place."""
@@ -1326,10 +1343,11 @@ def rebuild_catalog_db(source_db, dest_db):
             )
         """)
 
-        # 2. Get names (indexed by object_id and origin for DSOs, Lyn clusters, and Nam -> Str enrichment)
+        # 2. Get names (indexed by object_id and origin for DSOs, Lyn/Har clusters, and Nam -> Str enrichment)
         cursor_in.execute("SELECT object_id, origin, common_name FROM names")
         names_raw = {}
         lyn_names = {}
+        har_names = {}
         wgsn_names = {}
         star_fallback_names = {}
         for obj_id, origin, name in cursor_in.fetchall():
@@ -1338,13 +1356,15 @@ def rebuild_catalog_db(source_db, dest_db):
             names_raw.setdefault(obj_id, []).append(name)
             if origin == "Lyn":
                 lyn_names.setdefault(obj_id, []).append(name)
+            elif origin == "Har":
+                har_names.setdefault(obj_id, []).append(name)
             elif origin == "WGSN":
                 wgsn_names.setdefault(obj_id, []).append(name)
             elif origin in ("Str", "SaM", "RDS", "TLK"):
                 star_fallback_names.setdefault(obj_id, []).append(name)
 
         priority_list = [
-            "M", "C", "Col", "H", "NGC", "IC", "B", "Sh2", "Abl", "Arp",
+            "M", "C", "Col", "H", "NGC", "IC", "B", "Sh2", "Abl", "Arp", "RCW", "HCG",
             "STF", "HD", "SAO", "SaA", "SaM", "SaR", "Ta2", "Har", "RDS", "EGC", "Lyn",
         ]
         names_dict = {}
@@ -1390,6 +1410,25 @@ def rebuild_catalog_db(source_db, dest_db):
                     lyn_fallback_dict[obj_id] = cleaned
                     break
 
+        har_fallback_dict = {}
+        for obj_id, hnames in har_names.items():
+            parts = []
+            seen_h = set()
+            for hname in hnames:
+                cleaned = hname.strip()
+                if not cleaned or CROSS_CATALOG_NAME_RE.match(cleaned) or re.match(r"^\d{4}[+-]\d{3}$", cleaned):
+                    continue
+                if cleaned.startswith("Pal "):
+                    cleaned = "Palomar " + cleaned[4:]
+                elif cleaned.startswith("Rup "):
+                    cleaned = "Ruprecht " + cleaned[4:]
+                key = cleaned.lower()
+                if key not in seen_h:
+                    seen_h.add(key)
+                    parts.append(cleaned)
+            if parts:
+                har_fallback_dict[obj_id] = " / ".join(parts)
+
         def _parse_filter_mag(mag_json):
             if not mag_json:
                 return None
@@ -1425,6 +1464,10 @@ def rebuild_catalog_db(source_db, dest_db):
             common_name = names_dict.get(obj_id)
             if cat_code == "Lyn" and (not common_name or CROSS_CATALOG_NAME_RE.match(common_name)):
                 common_name = lyn_fallback_dict.get(obj_id)
+            elif obj_id in har_fallback_dict and (
+                not common_name or common_name == "AvdB" or CROSS_CATALOG_NAME_RE.match(common_name)
+            ):
+                common_name = har_fallback_dict[obj_id]
             mag_val = _parse_filter_mag(mag)
             const_full = IAU_MAP_LOWER.get(const.strip().lower(), const) if const else None
             insert_data.append((cat_code, str(seq), ra, dec, const_full, t_full, t_broad, mag_val, sb, size, common_name, desc, None))
@@ -1435,6 +1478,83 @@ def rebuild_catalog_db(source_db, dest_db):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, insert_data)
         conn_in.close()
+
+        # 3b. Import offline VizieR catalogs (HCG, vdB, RCW) with verified 1:1 co-location snapping
+        dso_refs = [
+            (r[0], r[1], r[2], r[3], r[5], r[6])
+            for r in insert_data
+            if r[0] in ("M", "C", "NGC", "IC", "Sh2") and r[5] not in ("Unknown", "Star", "Multiple Star")
+        ]
+
+        def _sep_arcmin(ra1, dec1, ra2, dec2):
+            dra = ((ra1 - ra2 + 180.0) % 360.0 - 180.0) * math.cos(math.radians((dec1 + dec2) * 0.5))
+            return math.hypot(dra, dec1 - dec2) * 60.0
+
+        vizier_rows = []
+        for cat_label, tsv_name, default_type, default_broad in (
+            ("HCG", "hcg.tsv", "Galaxy", "galaxy"),
+            ("vdB", "vdb.tsv", "Nebula", "nebula"),
+            ("RCW", "rcw.tsv", "Nebula", "nebula"),
+        ):
+            tsv_path = os.path.join("catalog_sources", tsv_name)
+            with open(tsv_path, "r", encoding="utf-8") as vf:
+                for row in csv.DictReader(vf, delimiter="\t"):
+                    ra = float(row["ra"])
+                    dec = float(row["dec"])
+                    otype, obroad = default_type, default_broad
+                    if cat_label == "vdB" and row["entry"] not in ("20", "22", "23"):
+                        cands = [
+                            (_sep_arcmin(ra, dec, rra, rdec), rra, rdec, rt, rb)
+                            for _, _, rra, rdec, rt, rb in dso_refs
+                            if abs(dec - rdec) <= 0.04 and rt in ("Nebula", "Cluster + Nebula")
+                        ]
+                        cands = [c for c in cands if c[0] <= 1.8]
+                        if cands:
+                            _, ra, dec, otype, obroad = min(cands)
+                    elif cat_label == "RCW":
+                        raw_ids = row.get("raw_ids", "")
+                        if "Part of" not in raw_ids:
+                            explicit = set(re.findall(r"\b(NGC|IC)\s*(\d+)\b", raw_ids))
+                            exp_cands = []
+                            sh2_cands = []
+                            for rc, re_num, rra, rdec, rt, rb in dso_refs:
+                                if abs(dec - rdec) > 0.1:
+                                    continue
+                                s = _sep_arcmin(ra, dec, rra, rdec)
+                                if s > 5.05:
+                                    continue
+                                if (rc, re_num) in explicit:
+                                    exp_cands.append((s, rra, rdec, rt, rb))
+                                elif (not raw_ids and s <= 1.0 and rt in ("Nebula", "Planetary Nebula")) or (
+                                    rc == "Sh2" and rt == "Nebula" and s <= 5.0
+                                ):
+                                    sh2_cands.append((s, rra, rdec, rt, rb))
+                            chosen = exp_cands or (sh2_cands if not re.search(r"(?<!\()\b(?:NGC|IC)\s*\d+\b(?!\?)", raw_ids) else [])
+                            if chosen:
+                                _, ra, dec, otype, obroad = min(chosen)
+                    vizier_rows.append((
+                        cat_label,
+                        row["entry"],
+                        ra,
+                        dec,
+                        row["constellation"] or None,
+                        otype,
+                        obroad,
+                        float(row["magnitude"]) if row["magnitude"] else None,
+                        None,
+                        row["angular_size"] or None,
+                        row["common_name"] or None,
+                        row["description"].replace("\\n", "\n") if row["description"] else None,
+                        None,
+                        row["distance"] or None,
+                    ))
+
+        cursor_out.executemany("""
+            INSERT INTO catalog (
+                catalog_label, catalog_entry, ra, dec, constellation, object_type, broad_category,
+                magnitude, surface_brightness, angular_size, common_name, description, copyright, distance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, vizier_rows)
 
         # 4. Insert Str stars from bsc5-all.json and enrich with official IAU WGSN proper names from Nam
         bsc5_path = "bsc5-all.json" if os.path.exists("bsc5-all.json") else os.path.expanduser("~/Downloads/bsc5-all.json")

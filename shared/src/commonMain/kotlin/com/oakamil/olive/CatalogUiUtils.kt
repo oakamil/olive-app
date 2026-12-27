@@ -174,7 +174,7 @@ object CustomIcons {
 val catalogCategories = listOf(
     "Nearest Objects", "All Objects", "Solar System", "Bright Stars",
     "Messier", "Caldwell", "Collinder", "NGC", "IC", "Asteroids", "Comets",
-    "Herschel 400", "Barnard", "Sharpless", "Abell", "Arp",
+    "Herschel 400", "Barnard", "Sharpless", "RCW", "van den Bergh", "Abell", "Arp", "Hickson",
     "SAC Asterisms", "SAC Doubles", "SAC Red Stars", "TAAS 200",
     "Harris", "RASC Doubles", "EGC", "Lynga"
 )
@@ -204,14 +204,17 @@ fun getCatalogPriority(obj: CatalogObject): Int {
         "Sh2" -> 13
         "Abl" -> 14
         "Arp" -> 15
-        "SaA" -> 16
-        "SaM" -> 17
-        "SaR" -> 18
-        "Ta2" -> 19
-        "Har" -> 20
-        "RDS" -> 21
-        "EGC" -> 22
-        "Lyn" -> 23
+        "RCW" -> 16
+        "vdB" -> 17
+        "HCG" -> 18
+        "SaA" -> 19
+        "SaM" -> 20
+        "SaR" -> 21
+        "Ta2" -> 22
+        "Har" -> 23
+        "RDS" -> 24
+        "EGC" -> 25
+        "Lyn" -> 26
         else -> {
             when (obj.objectType) {
                 "Planet", "Moon" -> 2

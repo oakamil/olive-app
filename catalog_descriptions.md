@@ -65,3 +65,12 @@ Please acknowledge the use of this catalog in any published work you derive from
 ## Lyn
 Catalogue of Open Cluster Data (5th Edition, 1987) by Gösta Lyngå, Lund Observatory, covering 1,151 galactic open clusters with Trumpler classifications, distances, and ages.
 
+## HCG
+Hickson's Compact Groups of Galaxies (Hickson 1982, ApJ 255, 382; Hickson et al. 1992, ApJ 399, 353), containing 100 compact galaxy groups. Data via CDS VizieR catalogue VII/213.
+
+## vdB
+Catalogue of Reflection Nebulae (Sidney van den Bergh 1966, AJ 71, 990), listing 158 galactic reflection nebulae north of declination −33° and their illuminating stars. Data via CDS VizieR catalogue VII/21.
+
+## RCW
+Catalogue of Hα-Emission Regions in the Southern Milky Way (Rodgers, Campbell & Whiteoak 1960, MNRAS 121, 103), covering 181 southern emission nebulae with Colin Gum (1955) cross-identifications. Data via CDS VizieR catalogue VII/216.
+

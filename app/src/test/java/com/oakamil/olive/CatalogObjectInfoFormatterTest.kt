@@ -436,6 +436,10 @@ class CatalogObjectInfoFormatterTest {
         val [compactLynga5Sql, compactLynga5Args] = prefixArgs("Lynga5")
         assertTrue(compactLynga5Sql.contains("REPLACE(common_name, ' ', '') LIKE ?"))
         assertEquals(listOf("Lyn", "5"), compactLynga5Args.takeLast(2))
+        assertEquals(listOf("vdB", "139"), prefixArgs("vdB-139").second.takeLast(2))
+        assertEquals(listOf("vdB", "139"), prefixArgs("van den Bergh 139").second.takeLast(2))
+        assertEquals(listOf("HCG", "92"), prefixArgs("Hickson 92").second.takeLast(2))
+        assertEquals(listOf("RCW", "38"), prefixArgs("rcw-38").second.takeLast(2))
 
         val [sh2EntrySql, sh2EntryArgs] = prefixArgs("sh2 184")
         assertTrue(sh2EntrySql.contains("catalog_label = ? AND catalog_entry = ?"))

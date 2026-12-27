@@ -1,0 +1,182 @@
+entry	ra	dec	constellation	magnitude	angular_size	distance	common_name	raw_ids	description
+1	107.584200	-12.032700	Canis Major		150		Gum 2 / Gum 3	NGC2327; HS111,113,114;G2,3	Moderate-brightness H-alpha emission region\nGum catalog: Gum 2, Gum 3\nHorseshoe-shaped bright region 2 deg. in diameter, with 8'x 5' concentration at 07h 08m, -12 deg 12' (B1950). Fainter region 150' diameter, centred on 07h 08m, -09 deg 30' (B1950).
+2	106.091000	-10.525800	Monoceros		14		Seagull Nebula / Gum 1	IC2177;HS109;G1	Bright H-alpha emission region\nGum catalog: Gum 1\nCircular, connected to RCW1 by faint emission.
+3	109.097200	-9.389700	Monoceros		4			HS115	Bright H-alpha emission region
+4	110.976500	-8.598300	Monoceros		60				Faint H-alpha emission region
+5	109.604000	-13.242100	Canis Major		8		Thor's Helmet / Gum 4	NGC2359; HS116; G4	Bright H-alpha emission region\nGum catalog: Gum 4\nCircular region.
+6	107.552000	-18.482700	Canis Major		12x10		Gum 5	G5	Bright H-alpha emission region\nGum catalog: Gum 5\nContains diffuse outer region.
+7	112.937500	-16.957200	Puppis		17x15		Gum 6	(NGC2409?); G6	Moderate-brightness H-alpha emission region\nGum catalog: Gum 6\nCircular region.
+8	112.629500	-18.555900	Puppis		3x2				Bright H-alpha emission region
+9	101.266900	-24.386500	Canis Major		90x30				Faint H-alpha emission region\nPart of the Vela-Puppis Nebula?
+10	112.802300	-19.006600	Puppis		18x14				Faint H-alpha emission region
+11	103.522100	-23.647200	Canis Major		60x20				Faint H-alpha emission region\nPart of Vela-Puppis?
+12	113.979100	-18.811900	Puppis		6x3		Gum 7	G7	Bright H-alpha emission region\nGum catalog: Gum 7
+13	113.075500	-19.407900	Puppis		12x10				Moderate-brightness H-alpha emission region\nCircular region.
+14	109.785200	-21.926300	Canis Major		6x4			(NGC2367)	Moderate-brightness H-alpha emission region\nPossibly connected with Vela-Puppis. Possible concentration in RCW15.
+15	107.516400	-25.082600	Canis Major		300				Faint H-alpha emission region\nLoop, possibly connected with Vela-Puppis.
+16	118.319100	-26.380900	Puppis		33		Gum 9	(NGC2467); G9	Bright H-alpha emission region\nGum catalog: Gum 9\nCircular region.
+17	116.862300	-27.341300	Puppis		2				Bright H-alpha emission region
+18	119.778700	-33.837200	Puppis		1				Bright H-alpha emission region
+19	123.848500	-35.854100	Puppis		48x40		Gum 10	G10	Bright H-alpha emission region\nGum catalog: Gum 10\nLarge area with one bright edge.
+20	124.848700	-36.158100	Puppis		10		Gum 11	NGC2579; G11	Moderate-brightness H-alpha emission region\nGum catalog: Gum 11\nSurrounded by diffuse emission; could be associated with RCW19.
+21	127.666300	-38.335900	Vela		1				Bright H-alpha emission region
+22	138.903900	-31.375600	Pyxis		45				Moderate-brightness H-alpha emission region\nPart of Vela-Puppis?
+23	129.218900	-38.525100	Vela		2x1				Bright H-alpha emission region
+24	126.350000	-40.364100	Puppis		3x2				Faint H-alpha emission region
+25	129.690800	-39.210200	Vela		2x1				Bright H-alpha emission region
+26	131.624200	-38.634000	Vela		3				Moderate-brightness H-alpha emission region
+27	129.583100	-40.376500	Vela		100		Gum 14	G14	Moderate-brightness H-alpha emission region\nGum catalog: Gum 14\nRegion showing structure.
+28	125.331000	-42.710100	Puppis		2x1				Bright H-alpha emission region
+29	125.431400	-42.693900	Puppis		2		Gum 13	G13	Bright H-alpha emission region\nGum catalog: Gum 13
+30	125.707400	-42.645000	Puppis		2		Gum 13	G13	Bright H-alpha emission region\nGum catalog: Gum 13\nTwo small regions 1' X 1'.
+31	126.005000	-43.079500	Puppis		3x2				Bright H-alpha emission region\nConnected with Vela-Puppis?
+32	131.206400	-41.332600	Vela		27		Gum 15	G15	Moderate-brightness H-alpha emission region\nGum catalog: Gum 15\nCircular region.
+33	132.831200	-42.088400	Vela		95x80		Gum 17	G17	"Moderate-brightness H-alpha emission region\nGum catalog: Gum 17\nAlmost circular, with more intense area ""comma""-shaped."
+34	134.053100	-43.126100	Vela		2		Gum 19	G19	Bright H-alpha emission region\nGum catalog: Gum 19
+35	132.867800	-44.105300	Vela		30		Gum 18	G18	Moderate-brightness H-alpha emission region\nGum catalog: Gum 18
+36	134.826500	-43.745500	Vela		12x6		Gum 20	G20	"Moderate-brightness H-alpha emission region\nGum catalog: Gum 20\nGroup of 3 bright regions-""S""-shaped."
+37	135.062300	-45.946300	Vela		13x3			Part of NGC2736	Faint H-alpha emission region\nFilamentary.
+38	134.800300	-47.462100	Vela		40		Gum 22 / Gum 23 / Gum 24	G22,23,24	Moderate-brightness H-alpha emission region\nGum catalog: Gum 22, Gum 23, Gum 24\nEmission region containing four concentrations at: 08h 57m.5,-47deg 16' (B1950)(6' X 4'); 08h 57m.7, -47 deg 22' (B1950)(3 X 2); 08h 58m.0, -47deg 08' (B1950) (9' X 7'); and 08h 58m.4, -47 deg 20' (B1950)(12 X 9).
+39	135.897300	-48.399200	Vela		2				Bright H-alpha emission region
+40	135.669500	-48.648400	Vela		8		Gum 25	G25	Bright H-alpha emission region\nGum catalog: Gum 25\nBright region possibly associated with diffuse surrounding background emission.
+41	139.138500	-47.959800	Vela		8x4				Moderate-brightness H-alpha emission region
+42	141.015400	-52.115800	Vela		9x7		Gum 26	G26	Bright H-alpha emission region\nGum catalog: Gum 26\nCircular.
+43	141.759000	-56.118100	Vela		2		Gum 27	NGC2899; G27	Bright H-alpha emission region\nGum catalog: Gum 27\nStellar-like.
+44	142.788100	-56.304500	Vela		2				Faint H-alpha emission region
+45	152.949500	-56.397500	Vela		16				Faint H-alpha emission region
+46	151.934600	-57.495200	Carina		15				Faint H-alpha emission region
+47	151.293200	-58.943700	Carina		25x20				Moderate-brightness H-alpha emission region
+48	153.945500	-57.849600	Carina		15x10		Gum 28	NGC3199; G28	Bright H-alpha emission region\nGum catalog: Gum 28\nBright crescent shape.
+49	155.960500	-57.703800	Carina		90x35		Gum 29	(NGC3247); G29	Bright H-alpha emission region\nGum catalog: Gum 29\nEmission region outlying Eta Carina nebula.
+50	156.593500	-57.155000	Carina		12				Moderate-brightness H-alpha emission region\nPossibly associated with RCW49.
+51	159.508900	-57.960400	Carina		12				Bright H-alpha emission region\nBright knot possibly separated from the main Eta Carinae nebula by obscuration.
+52	161.369000	-58.563400	Carina		15		Gum 32	BBW22500; G32	Bright H-alpha emission region\nGum catalog: Gum 32\nBright knot in Eta Carinae nebula separated from main region by absorption.
+53	160.480000	-59.762000	Carina		210		Carina Nebula / Gum 30 / Gum 31 / Gum 33	NGC3293,3324,IC2599;BBW22500;	Very bright H-alpha emission region\nGum catalog: Gum 30, Gum 31, Gum 33\nMain irregular Eta Carinae nebula. Boundaries at 10h 28m, -58 deg (B1950); 10h 55m, -58 deg 18' (B1950); 10h 27m, -60 deg 48' (B1950).
+54	165.012600	-60.368600	Carina		210x60		Gum 34 / Gum 35 / Gum 36 / Gum 37	(NGC3503)?(NGC3572)?G34,5,6,7	Moderate-brightness H-alpha emission region\nGum catalog: Gum 34, Gum 35, Gum 36, Gum 37\nOutlying Eta Carina, with concentrations at: 10h 57m.5, -61 deg 00' (B1950) (40' X 20'); 10h 58m.0, -59 deg 20' (B1950)(70' X 40')(filamentary); 11h 08m.0, -59 deg 54' (B1950)(25 X 25'); 11h 10m.5, -58 deg 30' (B1950)(25' X 10').
+55	164.038900	-63.017400	Carina		8				Moderate-brightness H-alpha emission region\nCircular region,appears to have central star;not part of Eta Carina.
+56	166.337900	-62.470200	Carina		2x1				Moderate-brightness H-alpha emission region
+57	168.664300	-61.206100	Carina		170x40		Gum 38 / Gum 38a / Gum 38b	NGC3603; G38,a,b	Moderate-brightness H-alpha emission region\nGum catalog: Gum 38, Gum 38a, Gum 38b\nAppears obscuration-bounded and contains bright crescent-shaped region 50' X 20'.
+58	166.571600	-65.570500	Carina		7				Moderate-brightness H-alpha emission region
+59	174.346500	-56.943600	Centaurus		180x150				Moderate-brightness H-alpha emission region\n3 deg diameter loop.
+60	172.189900	-62.775600	Centaurus		50		Gum 39 / Gum 40	IC2872; BBW2620; G39,40	Bright H-alpha emission region\nGum catalog: Gum 39, Gum 40\nOutlying part of Lambda Cen nebula. Contains bright regions centred at: 11h 26m.5, -62 deg 21' (B1950)(21' X 18'); 11h 26.5m, -62 deg 42' (B1950)(15 X 10).
+61	172.640900	-63.775900	Centaurus		15		Gum 41	G41	Bright H-alpha emission region\nGum catalog: Gum 41\nCircular region near Lambda Cen nebula.
+62	174.333800	-63.176900	Centaurus		80		Running Chicken Nebula / Gum 42	IC2944,8; BBW26201;G42	Bright H-alpha emission region\nGum catalog: Gum 42\nMain Lambda Cen nebula, uneven intensity.
+63	184.919300	-52.277500	Centaurus		250x40				Faint H-alpha emission region\nLarge band of emission.
+64	184.858400	-62.960900	Crux		3x2				Bright H-alpha emission region
+65	188.588900	-61.575600	Crux		11x6		Gum 43	G43	Moderate-brightness H-alpha emission region\nGum catalog: Gum 43\nRegion has diffuse edges.
+66	188.867500	-61.925400	Crux		2x1		Gum 44	G44	Moderate-brightness H-alpha emission region\nGum catalog: Gum 44
+67	188.968700	-62.025300	Crux		4				Moderate-brightness H-alpha emission region
+68	190.052800	-61.874500	Crux		15				Faint H-alpha emission region
+69	191.115100	-62.573500	Crux		5x3		Gum 45	G45	Moderate-brightness H-alpha emission region\nGum catalog: Gum 45
+70	192.155700	-63.839200	Crux		1				Bright H-alpha emission region
+71	192.573700	-61.572100	Crux		4x3		Gum 46	G46	Bright H-alpha emission region\nGum catalog: Gum 46
+72	193.328900	-61.271300	Crux		2				Faint H-alpha emission region
+73	193.758500	-61.470900	Crux		2				Moderate-brightness H-alpha emission region
+74	197.751400	-62.815800	Centaurus		15x12				Faint H-alpha emission region\nCrescent-shaped.
+75	199.943600	-62.512400	Centaurus		18x13		Gum 48a	BBW27300; G48a	Moderate-brightness H-alpha emission region\nGum catalog: Gum 48a\nDiffuse edges.
+76	203.332500	-66.006500	Musca		3x2		Gum 47	NGC5189; G47	Bright H-alpha emission region\nGum catalog: Gum 47\nPlanetary?
+77	204.764600	-67.420400	Musca		1				Bright H-alpha emission region
+78	203.471800	-62.256200	Centaurus		45x30		Gum 48b	BBW27500; G48b	Faint H-alpha emission region\nGum catalog: Gum 48b\nBright central region (10' X 6').
+79	204.979900	-61.753300	Centaurus		9x5		Gum 48c	BBW27600; G48c	Moderate-brightness H-alpha emission region\nGum catalog: Gum 48c
+80	206.753000	-62.649600	Centaurus		21x10		Gum 48d	BBW27700; G48d	Moderate-brightness H-alpha emission region\nGum catalog: Gum 48d
+81	208.856900	-61.344900	Centaurus		1				Moderate-brightness H-alpha emission region
+82	209.815300	-61.442600	Centaurus		5x4				Bright H-alpha emission region\nCircular.
+83	212.165300	-62.070200	Centaurus		60x50			BBW27901	Faint H-alpha emission region
+84	215.061600	-63.895900	Centaurus		1				Moderate-brightness H-alpha emission region
+85	215.180100	-61.395500	Centaurus		25x20			BBW28100	Faint H-alpha emission region\nPossibly obscuration bound.
+86	219.855800	-62.665300	Centaurus		3				Moderate-brightness H-alpha emission region\nCrescent-shaped.
+87	226.202600	-57.511000	Circinus		2				Bright H-alpha emission region
+88	226.633300	-57.792900	Circinus		3x2				Bright H-alpha emission region
+89	228.357400	-58.953500	Circinus		4				Faint H-alpha emission region
+90	226.310300	-55.960600	Circinus		1				Moderate-brightness H-alpha emission region
+91	229.101400	-58.200800	Circinus		11x10			BBW28801	Faint H-alpha emission region\nPossibly obscuration bound.
+92	229.584800	-56.682300	Circinus		8x5			BBW28900	Faint H-alpha emission region
+93	233.435200	-59.067800	Norma		2				Moderate-brightness H-alpha emission region\nLike a planetary in appearance.
+94	235.204500	-54.160800	Norma		20			BBW29400a	Faint H-alpha emission region\nCircular and filamentary.
+95	235.879600	-53.941400	Norma		3x2			BBW29400c	Bright H-alpha emission region
+96	238.204100	-55.248700	Norma		2				Faint H-alpha emission region\nAppears to be surrounding a star.
+97	237.896700	-54.750000	Norma		6x5			BBW29401	Moderate-brightness H-alpha emission region
+98	238.848900	-54.646100	Norma		6x5		Gum 49	BBW29501; G49	Bright H-alpha emission region\nGum catalog: Gum 49\nAppears to be distributed about a faint central star.
+99	240.669000	-53.721800	Norma		4x2		Gum 50	G50	Bright H-alpha emission region\nGum catalog: Gum 50
+100	237.860000	-51.516700	Norma		1				Moderate-brightness H-alpha emission region\nStellar-like.
+101	244.109600	-52.023700	Norma		2				Bright H-alpha emission region\nStellar-like.
+102	244.459400	-51.922100	Norma		12x8			BBW29902	Bright H-alpha emission region
+103	244.274900	-51.122900	Norma		5x3				Bright H-alpha emission region
+104	246.008800	-51.515300	Norma		20				Moderate-brightness H-alpha emission region
+105	242.499300	-49.130600	Norma		45x35		Gum 51	BBW30000; G51	Bright H-alpha emission region\nGum catalog: Gum 51
+106	245.200100	-50.918900	Norma		35x20				Moderate-brightness H-alpha emission region\nContains two bright areas: 16h 15m.5, -50 deg 51' (B1950)(20' X 7'); 16h 17 m.0, -50 deg 42' (B1950)(12 X 12).
+107	248.378300	-48.154700	Norma		8x4		Gum 52	NGC6164,5; G52	Bright H-alpha emission region\nGum catalog: Gum 52\nBright region near RCW108.
+108	249.687200	-48.765500	Ara		210x120		Fighting Dragons of Ara / Gum 53	(NGC6193); BBW30402; G53	Faint H-alpha emission region\nGum catalog: Gum 53\nIrregular intensity variation with bright region at 16h 36m, -48 deg 30' (B1950)(60' X 60').
+109	251.660800	-45.739700	Ara		2				Bright H-alpha emission region\nStellar-like.
+110	253.407300	-45.081600	Scorpius		7x3		Gum 54	G54	Bright H-alpha emission region\nGum catalog: Gum 54\nCould be connected to RCW 113 by faint emission.
+111	253.782800	-45.079900	Scorpius		5x3		Gum 54	G54	Bright H-alpha emission region\nGum catalog: Gum 54\nNear RCW110, possibly connected.
+112	247.608000	-40.308000	Scorpius		2				Bright H-alpha emission region
+113	252.129100	-42.087500	Scorpius		6°x5°		Gum 55	(NGC6231); BBW31100; G55	Moderate-brightness H-alpha emission region\nGum catalog: Gum 55\nLarge loop of ionization in region of fainter emission. Boundaries: (16h 37m, -41 deg 50' (B1950)) to (16h 58m, -41 deg 30' (B1950)); and (16h 50', -43 deg 30' (B1950)) to (16h 45m, -39 deg 40' (B1950)).
+114	260.415100	-45.048600	Scorpius		330				Faint H-alpha emission region\nRing of emission 50' wide.
+115	248.236100	-37.205100	Scorpius		4x2				Moderate-brightness H-alpha emission region
+117	257.431400	-41.612700	Scorpius		2				Bright H-alpha emission region
+118	258.367800	-39.858200	Scorpius		2				Moderate-brightness H-alpha emission region
+119	256.176800	-38.068500	Scorpius		180x145		Gum 57 / Gum 57a / Gum 57b	(NGC6281); BBW31500; G57,a,b; E1	Moderate-brightness H-alpha emission region\nGum catalog: Gum 57, Gum 57a, Gum 57b\nFilamentary, with bright concentration at 16h 57m.4 -38 deg 13' (B1950) (15' X15').
+120	258.106600	-38.459400	Scorpius		6		Gum 58	G58; E2	Bright H-alpha emission region\nGum catalog: Gum 58\nContains dark central rift.
+121	259.739500	-39.301700	Scorpius		3x2			E5	Moderate-brightness H-alpha emission region
+122	260.137000	-38.949800	Scorpius		2				Moderate-brightness H-alpha emission region
+123	260.306200	-38.198900	Scorpius		75		Gum 59	NGC6337; G59; E6	Faint H-alpha emission region\nGum catalog: Gum 59\nLoop.
+124	258.446200	-37.057800	Scorpius		3x2		Bug Nebula / Gum 60	NGC6302; E3; G60	Moderate-brightness H-alpha emission region\nGum catalog: Gum 60
+125	259.598100	-37.202300	Scorpius		8				Faint H-alpha emission region
+126	259.216600	-36.354100	Scorpius		16x4			BBW31800a	Moderate-brightness H-alpha emission region
+127	260.088500	-35.849900	Scorpius		50x25		Cat's Paw Nebula / Gum 61 / Gum 62 / Gum 63 / Gum 64a / Gum 64b / Gum 64c	NGC6334; BBW31800b; E7; HS119	Bright H-alpha emission region\nGum catalog: Gum 61, Gum 62, Gum 63, Gum 64a, Gum 64b, Gum 64c\nFaint extensions to 17h 10m, -35 deg 30' (B1950). Composed mainly of four bright concentrations.
+128	260.942300	-36.295900	Scorpius		10				Faint H-alpha emission region
+129	249.279100	-28.100300	Scorpius		180				Moderate-brightness H-alpha emission region\nRegion contains the star Tau Sco.
+130	259.376000	-34.153300	Scorpius		30			E4	Moderate-brightness H-alpha emission region\nAppears to be a more concentrated region of a large area of diffuse emission.
+131	261.328500	-34.344000	Scorpius		170x55		Lobster Nebula / Gum 66	(NGC6357); BBW32100; HS120; G66	Bright H-alpha emission region\nGum catalog: Gum 66\nConcentrations at: 17h 21m.0, -33 deg 58' (B1950)(30' X30'); 17h 21m.8, -34 deg 10' (B1950)(9' X9'); 17h 23m.1, -34 deg 27' (B1950)(6' X 6'); 17h 23.9m, -34 deg 03' (B1950)(5' X 5').
+132	263.318300	-32.734400	Scorpius		110x80		Gum 67	(NGC6383); BBW32301; HS121; G67	Moderate-brightness H-alpha emission region\nGum catalog: Gum 67\nCrescent-shaped bright region with faint extensions to 17h35m,-34deg (B1950)
+133	262.310500	-31.639200	Scorpius		45x40		Gum 68	BBW32300; E10; G68	Moderate-brightness H-alpha emission region\nGum catalog: Gum 68\nAlmost circular.
+134	267.334400	-31.248200	Scorpius		60x50		Gum 69	BBW32603; E17; G69	Moderate-brightness H-alpha emission region\nGum catalog: Gum 69\nCircular.
+135	266.402500	-30.219400	Scorpius		2				Moderate-brightness H-alpha emission region
+136	269.412500	-31.671500	Scorpius		1				Moderate-brightness H-alpha emission region\nStellar in appearance.
+137	266.446700	-29.319200	Sagittarius		18			BBW32801; E13	Bright H-alpha emission region\nNear galactic centre.
+138	266.218600	-28.837000	Sagittarius		8x4			E12	Moderate-brightness H-alpha emission region\nDiffuse edges.
+139	266.745000	-29.051100	Sagittarius		2			E14	Moderate-brightness H-alpha emission region
+140	266.845100	-29.050600	Sagittarius		12			BBW32701; E16	Faint H-alpha emission region\nPerhaps connected to RCW141.
+141	266.793400	-28.784200	Sagittarius		6x4			E15	Faint H-alpha emission region
+142	267.418900	-28.847800	Sagittarius		2			E18	Bright H-alpha emission region
+143	266.394700	-24.919400	Sagittarius		7x6			Near NGC6432	Moderate-brightness H-alpha emission region
+144	268.445500	-25.009400	Sagittarius		85x65		Gum 71	BBW33201; HS123; E19; G71	Faint H-alpha emission region\nGum catalog: Gum 71\nCircular.
+145	270.010400	-23.251800	Sagittarius		90x35		Gum 74a / Gum 74b	HS 124; E20; G74a,b	Faint H-alpha emission region\nGum catalog: Gum 74a, Gum 74b
+146	271.514700	-23.994500	Sagittarius		120x90		Lagoon Nebula / Gum 72 / Gum 75	NGC6523(M8), 6559; BBW33402	Bright H-alpha emission region\nGum catalog: Gum 72, Gum 75\nMain bright area divided in three, probably by obscuration, with centres: 18h 01m.8, -24 deg 12' (B1950)(100' X 45'); 18h 03m.0, -23 deg 30' (B1950) (45' X 45'); 18h 06m.5, -23 deg 50' (B1950)(60' X 50').
+147	270.633400	-22.898800	Sagittarius		16		Trifid Nebula / Gum 76	NGC6514(M20); HS125; E22; G76	Bright H-alpha emission region\nGum catalog: Gum 76\nAlmost circular.
+148	270.375900	-21.583300	Sagittarius		2				Bright H-alpha emission region
+149	271.751800	-21.743300	Sagittarius		120x30		Gum 77a	HS129; E24; G77a	Moderate-brightness H-alpha emission region\nGum catalog: Gum 77a
+150	271.271500	-20.795600	Sagittarius		2				Bright H-alpha emission region\nStellar in appearance.
+151	274.119100	-20.398500	Sagittarius		100x35		Gum 77b	NGC6526; HS134; E32,33; G77b	Faint H-alpha emission region\nGum catalog: Gum 77b\nBand of emission, one side bounded by heavy obscuration.
+152	269.047300	-16.323000	Sagittarius		2				Moderate-brightness H-alpha emission region\nStellar in appearance.
+153	274.738100	-19.312100	Sagittarius		60x20		Gum 78	(IC1283,4); BBW33903; HS140;	Faint H-alpha emission region\nGum catalog: Gum 78\nFaint region with bright area [18h 14m.7, -19 deg 40' (B1950)(19' X 19')] at one end.
+154	271.475900	-16.994600	Sagittarius		40x30				Faint H-alpha emission region
+155	273.054400	-17.670300	Sagittarius		10			HS133; E31	Moderate-brightness H-alpha emission region\nTwo concentrations: 18h 08m.9, -17 deg 36' (B1950)(7' X 7'); 18h 09m.3, -17 deg 40' (B1950)(8' X 5').
+156	274.478300	-17.480000	Sagittarius		50			HS136; E34	Faint H-alpha emission region\nPossibly local concentration of general diffuse emission present. Brighter region at 18h 14m.0, -17 deg 18' (B1950)(40' X 20').
+157	274.023600	-16.582200	Sagittarius		60		Gum 79	(IC4701); BBW34101; HS137; G79	Bright H-alpha emission region\nGum catalog: Gum 79\nFaint extensions to 18h 01m,-14 deg 00 (B1950)(E25); and 18h 14m,-17 deg 00 (B1950). [Editors note E25 is designation from Sharpless (1953)].
+158	271.586200	-14.194000	Serpens		23		Gum 80	BBW34201; HS128; E25; G80	Moderate-brightness H-alpha emission region\nGum catalog: Gum 80
+159	276.223300	-16.571600	Sagittarius		15				Moderate-brightness H-alpha emission region\nSurrounded by diffuse emission.
+160	275.345200	-15.975800	Sagittarius		70x60		Omega Nebula / Gum 81a / Gum 81b	NGC6618; (IC4706,7); BBW34202	Bright H-alpha emission region\nGum catalog: Gum 81a, Gum 81b\nSurrounded by diffuse emission 40' wide.
+161	275.215800	-15.126400	Serpens		80x40			HS143	Moderate-brightness H-alpha emission region
+162	275.713300	-14.640700	Scutum		22x10		Gum 82	BBW34401; HS146; E44; G82	Bright H-alpha emission region\nGum catalog: Gum 82\nOval-shaped, possible concentration of general diffuse emission present.
+163	277.491800	-15.365400	Scutum		10x9				Moderate-brightness H-alpha emission region
+164	276.464100	-14.820400	Scutum		8x6			HS148; E46	Bright H-alpha emission region
+165	274.709400	-13.878900	Serpens		90x66		Eagle Nebula / Gum 83	NGC6611; BBW34400; HS142; G83	Bright H-alpha emission region\nGum catalog: Gum 83\nAppears connected with adjacent regions by diffuse emission.
+166	276.355400	-13.120900	Scutum		15			HS147; E45	Faint H-alpha emission region\nSurrounded by diffuse emission.
+167	275.199200	-11.876500	Serpens		180x90		Gum 84 / Gum 85	(NGC6604); BBW34600; E41; G84,5	Moderate-brightness H-alpha emission region\nGum catalog: Gum 84, Gum 85
+168	275.186000	-9.243200	Serpens		1				Bright H-alpha emission region
+169	277.738400	-9.764200	Scutum		7			HS150; E48	Moderate-brightness H-alpha emission region\nCircular region.
+170	277.810200	-9.113800	Scutum		7x5				Faint H-alpha emission region
+171	277.831700	-8.413700	Scutum		5			HS151; E49	Moderate-brightness H-alpha emission region
+172	279.127100	-7.490800	Scutum		7			HS155?; E53	Faint H-alpha emission region
+173	279.172900	-6.640600	Scutum		17			BBW35201; HS154; E52	Moderate-brightness H-alpha emission region
+174	277.951400	-2.179700	Serpens		5x4			HS152	Faint H-alpha emission region
+175	281.708800	-3.745100	Aquila		7x5			HS159; E57	Moderate-brightness H-alpha emission region\nCrescent-shaped.
+176	281.325500	-2.013500	Aquila		8			HS158; E56	Moderate-brightness H-alpha emission region
+177	281.092600	-0.348000	Aquila		12			HS156; E55	Moderate-brightness H-alpha emission region
+178	285.429800	2.389300	Aquila		2				Moderate-brightness H-alpha emission region
+179	285.930600	2.224900	Aquila		20x15				Faint H-alpha emission region
+180	282.185500	6.374000	Serpens		1				Bright H-alpha emission region\nStellar-like.
+181	283.687200	6.064400	Serpens		5				Faint H-alpha emission region
+182	287.189800	5.614200	Aquila		3			E61	Moderate-brightness H-alpha emission region

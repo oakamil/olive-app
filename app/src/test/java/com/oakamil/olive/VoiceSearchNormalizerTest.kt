@@ -70,6 +70,16 @@ class VoiceSearchNormalizerTest {
         assertEquals("Lyn", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lynn"))
         assertEquals("Lyn", VoiceSearchNormalizer.normalizeSpokenSearchQuery("lynne"))
         assertEquals("Lynga", VoiceSearchNormalizer.normalizeSpokenSearchQuery("linga"))
+        assertEquals("vdB 139", VoiceSearchNormalizer.normalizeSpokenSearchQuery("V.D.B. 139"))
+        assertEquals("vdB 36", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Vandenberg thirty six"))
+        assertEquals("vdB-Hagen 4", VoiceSearchNormalizer.normalizeSpokenSearchQuery("vdB-Hagen 4"))
+        assertEquals("HCG 92", VoiceSearchNormalizer.normalizeSpokenSearchQuery("H.C.G. 92"))
+        assertEquals("HCG 92", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Hixon ninety two"))
+        assertEquals("RCW 38", VoiceSearchNormalizer.normalizeSpokenSearchQuery("R C W 38"))
+        assertEquals("Gum 29", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Gum twenty nine"))
+        assertEquals("Palomar 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Palomar five"))
+        assertEquals("Palomar 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Pal 5"))
+        assertEquals("Terzan 5", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Tarzan five"))
         assertEquals("IC434", VoiceSearchNormalizer.normalizeSpokenSearchQuery("I see 434"))
         assertEquals("M31", VoiceSearchNormalizer.normalizeSpokenSearchQuery("em 31"))
         assertEquals("M31", VoiceSearchNormalizer.normalizeSpokenSearchQuery("Messiah 31"))
@@ -263,8 +273,12 @@ class VoiceSearchNormalizerTest {
         assertTrue("Tauri" in phrases)
         assertTrue("Boötis" in phrases)
         assertTrue("Maia" in phrases)
+        assertTrue("Palomar" in phrases)
+        assertTrue("Terzan" in phrases)
+        assertTrue("van den Bergh" in phrases)
         assertTrue("Albireo" in phrases)
         assertTrue("Betelgeuse" in phrases)
+        assertTrue("Orion Nebula" in VoiceSearchNormalizer.buildBiasPhrases())
     }
 
     @Test
@@ -455,6 +469,10 @@ class VoiceSearchNormalizerTest {
         assertEquals(0, VoiceSearchNormalizer.relevanceTier(lyn653, "Lynga5", emptyList()))
         assertEquals(0, VoiceSearchNormalizer.relevanceTier(berkeley5, "Berkeley 5", emptyList()))
         assertEquals(2, VoiceSearchNormalizer.relevanceTier(berkeley58, "Berkeley 5", emptyList()))
+        val rcw12 = sampleObj(15, "RCW", "12", commonName = "Gum 7")
+        val rcw146 = sampleObj(16, "RCW", "146", commonName = "Lagoon Nebula / Gum 72 / Gum 75")
+        assertEquals(0, VoiceSearchNormalizer.relevanceTier(rcw12, "Gum 7", emptyList()))
+        assertEquals(2, VoiceSearchNormalizer.relevanceTier(rcw146, "Gum 7", emptyList()))
 
         // Non-ASCII IAU star names match exact ASCII and partial ASCII prefixes (including 'ś' and 'ā') without demoting Aldebaran
         assertEquals(listOf("Áldu"), termsFor("Aldu"))
