@@ -160,19 +160,99 @@
       <p>
         External USB (UVC) cameras are supported on <strong>Android</strong> (devices with USB Host / OTG) and <strong>iPad</strong> (iPadOS 17+ with USB-C external camera support). External UVC cameras are not supported on iPhone due to iOS system restrictions.
       </p>
-      <p><strong>Tested working:</strong></p>
-      <ul>
-        <li><strong>ELP SC2210</strong> (<strong>25mm</strong> or <strong>12&ndash;25mm</strong> varifocal lens) &mdash; SmartSens Starlight sensor; supports <code>5 fps</code> capture on Android. <em>iPad caveat:</em> on iPadOS it can only go down to <code>15 fps</code> (<code>~67 ms</code> exposures), making it less versatile in heavy light pollution on iPads.</li>
-        <li><strong>Innomaker IMX662</strong> (<code>U20CAM-IMX662</code>, <strong>16mm or 25mm lens</strong>) &mdash; Sony STARVIS 2 sensor; supports uncompressed <code>5 fps</code> and <code>30 fps</code> capture.</li>
-        <li><strong>GXIVISION SC200AI</strong> (<strong>16mm lens</strong>) &mdash; SmartSens Starlight sensor; supports uncompressed <code>5 fps</code> and <code>30 fps</code> capture along with intermediate frame rates.</li>
-        <li><strong>Innomaker U20CAM-1080P-WDR</strong> (<strong>16mm lens</strong>) &mdash; supports <code>5&ndash;30 fps</code> capture (including uncompressed <code>5 fps</code> and multiple intermediate frame rates).</li>
-        <li><strong>Innomaker U20CAM-1080P</strong> (<strong>16mm lens</strong>) &mdash; supports uncompressed <code>5 fps</code> and <code>30 fps</code> capture.</li>
-        <li><strong>REDEAGLE 2K F5253</strong> (<code>GC4053</code> sensor, <strong>16mm or 25mm lens</strong>) &mdash; supports up to <code>500 ms</code> exposures (<code>2 fps</code>).</li>
-      </ul>
-      <p><strong>Tested, partially working:</strong></p>
-      <ul>
-        <li><strong>Arducam IMX662</strong> &mdash; locked at <code>30 fps</code> (<code>~33 ms</code> exposures), limiting faint-star detection under light pollution.</li>
-      </ul>
+      <div class="table-wrap">
+        <table class="camera-table">
+          <thead>
+            <tr>
+              <th>Camera</th>
+              <th>Sensor</th>
+              <th>Sensor Size</th>
+              <th>Recommended Lens</th>
+              <th>Supported Frame Rates</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="tier-green">ELP*** SC2210</td>
+              <td>SmartSens SC2210</td>
+              <td class="col-nowrap">1/1.8&Prime;</td>
+              <td class="col-nowrap">25mm</td>
+              <td>2*, 5*, 10*, 15, 20, 25**, 30fps</td>
+              <td>Largest and most sensitive sensor, limited frame rate selection on iPads</td>
+            </tr>
+            <tr>
+              <td class="tier-green">Innomaker U20CAM-1080P-WDR</td>
+              <td>PixArt PS5268</td>
+              <td class="col-nowrap">1/2.7&Prime;</td>
+              <td class="col-nowrap">16mm</td>
+              <td>5, 10, 15, 20, 25, 30fps</td>
+              <td>Excellent performance with wide range of frame rates</td>
+            </tr>
+            <tr>
+              <td class="tier-green">GXIVISION SC200AI</td>
+              <td>SmartSens SC200AI</td>
+              <td class="col-nowrap">1/2.8&Prime;</td>
+              <td class="col-nowrap">16mm</td>
+              <td>5, 10, 15, 20, 25**, 30fps</td>
+              <td>Good performance with wide range of frame rates</td>
+            </tr>
+            <tr>
+              <td class="tier-yellow">Innomaker U20CAM-IMX662</td>
+              <td>Sony IMX662</td>
+              <td class="col-nowrap">1/2.8&Prime;</td>
+              <td class="col-nowrap">16mm or 25mm</td>
+              <td>5, 20, 30fps</td>
+              <td>Good performance</td>
+            </tr>
+            <tr>
+              <td class="tier-yellow">Innomaker U20CAM-1080P-S1</td>
+              <td>Unknown</td>
+              <td class="col-nowrap">1/3&Prime;</td>
+              <td class="col-nowrap">16mm</td>
+              <td>5 and 30fps</td>
+              <td>Budget option</td>
+            </tr>
+            <tr>
+              <td class="tier-yellow">REDEAGLE 2K F5253</td>
+              <td>GalaxyCore GC4053</td>
+              <td class="col-nowrap">1/3&Prime;</td>
+              <td class="col-nowrap">16mm</td>
+              <td>2, 10, 30fps</td>
+              <td>Budget option</td>
+            </tr>
+            <tr>
+              <td class="tier-red">ELP*** IMX323</td>
+              <td>Sony IMX323</td>
+              <td class="col-nowrap">1/2.9&Prime;</td>
+              <td class="col-nowrap">12mm or 16mm</td>
+              <td>15, 25, and 30fps</td>
+              <td>No low frame rate selections</td>
+            </tr>
+            <tr>
+              <td class="tier-red">Arducam IMX662</td>
+              <td>Sony IMX662</td>
+              <td class="col-nowrap">1/2.8&Prime;</td>
+              <td class="col-nowrap">16mm or 25mm</td>
+              <td>30fps only</td>
+              <td>Locked high frame rate</td>
+            </tr>
+            <tr>
+              <td class="tier-red">ELP*** AR0234</td>
+              <td>onsemi AR0234</td>
+              <td class="col-nowrap">1/2.6&Prime;</td>
+              <td class="col-nowrap">&mdash;</td>
+              <td>5, 10, 15, 20, 25, 30fps</td>
+              <td>Firmware bug keeps exposure fast even on low frame rates</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-footnotes">
+        * Android only<br>
+        ** iOS only<br>
+        *** Typically also available under SVPRO and IFWATER brands
+      </p>
       <p>
         <strong>Startup tip:</strong> Point the camera at a <strong>clear patch of the night sky before starting the engine</strong> (away from bright lights, trees, buildings, or an indoor room) so the camera's onboard firmware exposure and gain algorithms can adapt cleanly to the night sky.
       </p>
