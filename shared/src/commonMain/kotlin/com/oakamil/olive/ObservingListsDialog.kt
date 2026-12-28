@@ -36,8 +36,10 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,6 +98,16 @@ private data class TimedImportBanner(
     val id: Long,
     val banner: ImportBanner
 )
+
+private sealed interface SkippedPopupContent {
+    data class ImportFailed(val result: MainViewModel.CsvImportResult) : SkippedPopupContent
+    data class SkylistExportSkipped(
+        val fileName: String,
+        val result: SkylistExportResult
+    ) : SkippedPopupContent
+}
+
+private const val MAX_SKIPPED_OBJECTS_DISPLAYED = 100
 
 /**
  * Full-screen manager for user-created observing lists and past night observation logs.
@@ -208,6 +220,8 @@ fun ObservingListsDialog(
     var showKeyboard by remember { mutableStateOf(false) }
     val hideKeyboard = { showKeyboard = false }
     var showSettingsMenu by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
+    var skippedPopup by remember { mutableStateOf<SkippedPopupContent?>(null) }
     var isEditingItems by remember { mutableStateOf(false) }
     var isEditingDrawerLists by remember { mutableStateOf(false) }
 
@@ -303,6 +317,7 @@ fun ObservingListsDialog(
 
     LaunchedEffect(selectedView) {
         isEditingItems = false
+        showExportMenu = false
         pendingUndo = null
     }
 
@@ -484,14 +499,14 @@ fun ObservingListsDialog(
     val amLabel = stringResource(Res.string.label_am)
     val pmLabel = stringResource(Res.string.label_pm)
     val importedListNamePattern = stringResource(Res.string.format_imported_list_name, "{ts}")
-    val launchCsvPicker = rememberCsvFilePicker(
-        onFilePicked = { csvContent ->
-            if (isImporting) return@rememberCsvFilePicker
+    val launchFilePicker = rememberListFilePicker(
+        onFilePicked = { pickedFileName, fileContent ->
+            if (isImporting) return@rememberListFilePicker
             isImporting = true
             coroutineScope.launch {
                 try {
                     val parsed = withContext(Dispatchers.IO) {
-                        ObservingListCsv.parse(csvContent)
+                        ObservingListCsv.parse(fileContent)
                     }
                     if (parsed == null) {
                         showImportBanner(ImportBanner.Message(Res.string.msg_import_unsupported_format))
@@ -507,65 +522,66 @@ fun ObservingListsDialog(
                         amLabel = amLabel,
                         pmLabel = pmLabel
                     )
-                    val singleListName = importedListNamePattern.replace("{ts}", timestampLabel)
+                    val fallbackName = importedListNamePattern.replace("{ts}", timestampLabel)
+                    val singleListName = ObservingListCsv.deriveImportedListName(
+                        fileName = pickedFileName,
+                        fallback = fallbackName
+                    )
                     val result = viewModel.importParsedCsv(
                         parsed = parsed,
                         singleListName = singleListName,
                         lat = lat,
                         lon = lon
                     )
-                    when (result.format) {
-                        CsvImportFormat.SINGLE_LIST -> {
-                            val newId = result.primaryListId
-                            if (newId != null) {
-                                selectedView = SelectedObservingView.Manual(newId)
-                                showImportBanner(ImportBanner.SingleList(result.objectsAdded))
-                                drawerState.close()
-                            } else {
-                                showImportBanner(ImportBanner.Message(Res.string.msg_import_no_valid_rows))
-                            }
-                        }
+                    val navigated = when (result.format) {
+                        CsvImportFormat.SINGLE_LIST -> result.primaryListId?.also {
+                            selectedView = SelectedObservingView.Manual(it)
+                        } != null
 
-                        CsvImportFormat.FULL_LISTS -> {
-                            val openId = result.primaryListId
-                            if (openId != null && result.listsTouched > 0) {
-                                selectedView = SelectedObservingView.Manual(openId)
-                                showImportBanner(
-                                    ImportBanner.FullLists(
-                                        result.listsTouched,
-                                        result.objectsAdded
-                                    )
-                                )
-                                drawerState.close()
-                            } else if (result.duplicateObjectsSkipped > 0) {
-                                showImportBanner(ImportBanner.Message(Res.string.msg_import_already_exists))
-                            } else {
-                                showImportBanner(ImportBanner.Message(Res.string.msg_import_no_valid_rows))
-                            }
-                        }
+                        CsvImportFormat.FULL_LISTS -> (result.primaryListId?.takeIf { result.listsTouched > 0 })?.also {
+                            selectedView = SelectedObservingView.Manual(it)
+                        } != null
 
-                        CsvImportFormat.OBSERVATIONS -> {
-                            val latestNight = result.latestImportedNight
-                            if (latestNight != null) {
-                                selectedView = SelectedObservingView.NightSession(latestNight)
-                                showImportBanner(
-                                    ImportBanner.Observations(
-                                        added = result.observationsAdded,
-                                        duplicatesSkipped = result.duplicateObservationsSkipped
-                                    )
+                        CsvImportFormat.OBSERVATIONS -> result.latestImportedNight?.also {
+                            selectedView = SelectedObservingView.NightSession(it)
+                        } != null
+                    }
+                    if (navigated) drawerState.close()
+
+                    val dupsSkipped = if (result.format == CsvImportFormat.OBSERVATIONS) {
+                        result.duplicateObservationsSkipped
+                    } else {
+                        result.duplicateObjectsSkipped
+                    }
+                    when {
+                        result.failedObjects.isNotEmpty() ->
+                            skippedPopup = SkippedPopupContent.ImportFailed(result)
+
+                        navigated -> showImportBanner(
+                            when (result.format) {
+                                CsvImportFormat.SINGLE_LIST -> ImportBanner.SingleList(result.objectsAdded)
+                                CsvImportFormat.FULL_LISTS -> ImportBanner.FullLists(
+                                    result.listsTouched,
+                                    result.objectsAdded
                                 )
-                                drawerState.close()
-                            } else if (result.duplicateObservationsSkipped > 0) {
-                                showImportBanner(ImportBanner.Message(Res.string.msg_import_already_exists))
-                            } else {
-                                showImportBanner(ImportBanner.Message(Res.string.msg_import_no_valid_rows))
+
+                                CsvImportFormat.OBSERVATIONS -> ImportBanner.Observations(
+                                    result.observationsAdded,
+                                    result.duplicateObservationsSkipped
+                                )
                             }
-                        }
+                        )
+
+                        dupsSkipped > 0 ->
+                            showImportBanner(ImportBanner.Message(Res.string.msg_import_already_exists))
+
+                        else ->
+                            showImportBanner(ImportBanner.Message(Res.string.msg_import_no_valid_rows))
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e("ObservingListsDialog", "Failed to import CSV: ${e.message}")
+                    Log.e("ObservingListsDialog", "Failed to import file: ${e.message}")
                     showImportBanner(ImportBanner.Message(Res.string.msg_import_read_failed))
                 } finally {
                     isImporting = false
@@ -649,7 +665,7 @@ fun ObservingListsDialog(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { launchCsvPicker() },
+                                    onClick = { launchFilePicker() },
                                     enabled = !isImporting,
                                     modifier = Modifier.size(40.dp)
                                 ) {
@@ -962,37 +978,88 @@ fun ObservingListsDialog(
                         },
                         actions = {
                             if (selectedView != null && loadedView == selectedView && !isLoading && rawEntries.isNotEmpty() && !isEditingItems) {
-                                IconButton(
-                                    enabled = !isExporting,
-                                    onClick = {
-                                        if (activeManualList != null) {
-                                            val listName = activeManualList.name
-                                            val entriesSnapshot = rawEntries.toList()
-                                            runExport {
-                                                val csv = withContext(Dispatchers.IO) {
-                                                    UserDatabase.buildManualListCsv(
-                                                        entriesSnapshot
-                                                    )
+                                if (activeManualList != null) {
+                                    Box {
+                                        IconButton(
+                                            enabled = !isExporting,
+                                            onClick = { showExportMenu = true }
+                                        ) {
+                                            Icon(
+                                                imageVector = Default.Download,
+                                                contentDescription = stringResource(Res.string.cd_export_list),
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        OliveDropdownMenu(
+                                            expanded = showExportMenu,
+                                            onDismissRequest = { showExportMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(Res.string.menu_export_csv)) },
+                                                onClick = {
+                                                    showExportMenu = false
+                                                    val listName = activeManualList.name
+                                                    val entriesSnapshot = rawEntries.toList()
+                                                    runExport {
+                                                        val csv = withContext(Dispatchers.IO) {
+                                                            UserDatabase.buildManualListCsv(
+                                                                entriesSnapshot
+                                                            )
+                                                        }
+                                                        val fileName = "${
+                                                            UserDatabase.sanitizeExportFileName(
+                                                                listName
+                                                            )
+                                                        }.csv"
+                                                        shareFile(fileName, "text/csv", csv)
+                                                    }
                                                 }
-                                                val fileName =
-                                                    "${
-                                                        UserDatabase.sanitizeExportFileName(
-                                                            listName
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(Res.string.menu_export_skysafari)) },
+                                                onClick = {
+                                                    showExportMenu = false
+                                                    val listName = activeManualList.name
+                                                    val entriesSnapshot = rawEntries.toList()
+                                                    runExport {
+                                                        val res = viewModel.buildManualListSkylist(
+                                                            entriesSnapshot
                                                         )
-                                                    }.csv"
-                                                shareFile(fileName, "text/csv", csv)
-                                            }
-                                        } else if (activeNightKey != null) {
+                                                        val fileName = "${
+                                                            UserDatabase.sanitizeExportFileName(
+                                                                listName
+                                                            )
+                                                        }.skylist"
+                                                        if (res.skippedNames.isEmpty()) {
+                                                            if (res.exportedCount > 0) {
+                                                                shareFile(
+                                                                    fileName,
+                                                                    "application/octet-stream",
+                                                                    res.content
+                                                                )
+                                                            }
+                                                        } else {
+                                                            skippedPopup =
+                                                                SkippedPopupContent.SkylistExportSkipped(
+                                                                    fileName = fileName,
+                                                                    result = res
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else if (activeNightKey != null) {
+                                    IconButton(
+                                        enabled = !isExporting,
+                                        onClick = {
                                             runExport {
                                                 val obs =
-                                                    viewModel.getObservationsForNight(
-                                                        activeNightKey
-                                                    )
+                                                    viewModel.getObservationsForNight(activeNightKey)
                                                 if (obs.isNotEmpty()) {
                                                     val csv = withContext(Dispatchers.IO) {
-                                                        UserDatabase.buildObservationsCsv(
-                                                            obs
-                                                        )
+                                                        UserDatabase.buildObservationsCsv(obs)
                                                     }
                                                     shareFile(
                                                         "observations_$activeNightKey.csv",
@@ -1002,13 +1069,13 @@ fun ObservingListsDialog(
                                                 }
                                             }
                                         }
+                                    ) {
+                                        Icon(
+                                            imageVector = Default.Download,
+                                            contentDescription = stringResource(Res.string.cd_export_csv),
+                                            modifier = Modifier.size(26.dp)
+                                        )
                                     }
-                                ) {
-                                    Icon(
-                                        imageVector = Default.Download,
-                                        contentDescription = stringResource(Res.string.cd_export_csv),
-                                        modifier = Modifier.size(26.dp)
-                                    )
                                 }
                             }
 
@@ -1016,6 +1083,7 @@ fun ObservingListsDialog(
                                 IconButton(
                                     onClick = {
                                         hideKeyboard()
+                                        showExportMenu = false
                                         isEditingItems = !isEditingItems
                                     }
                                 ) {
@@ -1622,7 +1690,9 @@ fun ObservingListsDialog(
         showCreateListDialog,
         renamingList,
         selectedObject,
-        showSettingsMenu
+        showSettingsMenu,
+        showExportMenu,
+        skippedPopup
     ) {
         voiceController.stopListening()
     }
@@ -1731,6 +1801,18 @@ fun ObservingListsDialog(
         )
     }
 
+    val activeSkippedPopup = skippedPopup
+    if (activeSkippedPopup != null) {
+        SkippedObjectsInfoPopup(
+            content = activeSkippedPopup,
+            onDismiss = { skippedPopup = null },
+            onConfirmShare = { fileName, skylistContent ->
+                skippedPopup = null
+                runExport { shareFile(fileName, "application/octet-stream", skylistContent) }
+            }
+        )
+    }
+
     val obj = selectedObject
     if (obj != null) {
         val altAz = if (viewModel.hasValidLocation && lat != null && lon != null) {
@@ -1753,6 +1835,125 @@ fun ObservingListsDialog(
             },
             initialObservationsExpanded = selectedFromNightSession
         )
+    }
+}
+
+@Composable
+private fun SkippedObjectsInfoPopup(
+    content: SkippedPopupContent,
+    onDismiss: () -> Unit,
+    onConfirmShare: (fileName: String, skylistContent: String) -> Unit
+) {
+    val extColors = LocalOliveExtendedColors.current
+    val title: String
+    val summary: String
+    val items: List<String>
+    val sharePayload: Pair<String, String>?
+    when (content) {
+        is SkippedPopupContent.ImportFailed -> {
+            val res = content.result
+            items = res.failedObjects
+            sharePayload = null
+            val isObs = res.format == CsvImportFormat.OBSERVATIONS
+            val added = if (isObs) res.observationsAdded else res.objectsAdded
+            val dups = if (isObs) res.duplicateObservationsSkipped else res.duplicateObjectsSkipped
+            title = stringResource(
+                if (added > 0 || dups > 0) Res.string.title_import_summary
+                else Res.string.title_no_objects_imported
+            )
+            if (added == 0 && dups == 0) {
+                summary = stringResource(Res.string.msg_import_none_matched, items.size)
+            } else {
+                val statusLine = when {
+                    added == 0 -> stringResource(Res.string.msg_import_already_exists)
+                    res.format == CsvImportFormat.SINGLE_LIST ->
+                        stringResource(Res.string.msg_imported_single_list, added)
+
+                    res.format == CsvImportFormat.FULL_LISTS ->
+                        stringResource(Res.string.msg_imported_full_lists, res.listsTouched, added)
+
+                    dups > 0 ->
+                        stringResource(Res.string.msg_imported_observations_with_dups, added, dups)
+
+                    else ->
+                        stringResource(Res.string.msg_imported_observations, added)
+                }
+                summary = statusLine + "\n" + stringResource(
+                    Res.string.msg_import_unmatched_header,
+                    items.size
+                )
+            }
+        }
+
+        is SkippedPopupContent.SkylistExportSkipped -> {
+            val res = content.result
+            items = res.skippedNames
+            title = stringResource(Res.string.title_skylist_export_skipped)
+            if (res.exportedCount > 0) {
+                summary = stringResource(
+                    Res.string.msg_skylist_export_partial,
+                    res.exportedCount,
+                    items.size
+                )
+                sharePayload = content.fileName to res.content
+            } else {
+                summary = stringResource(Res.string.msg_skylist_export_none, items.size)
+                sharePayload = null
+            }
+        }
+    }
+    val overflowCount = (items.size - MAX_SKIPPED_OBJECTS_DISPLAYED).coerceAtLeast(0)
+    val moreLine = if (overflowCount > 0) "\n" + stringResource(
+        Res.string.msg_skipped_objects_more,
+        overflowCount
+    ) else ""
+    val bulletText = remember(items, moreLine) {
+        items.take(MAX_SKIPPED_OBJECTS_DISPLAYED).joinToString("\n") { "• $it" } + moreLine
+    }
+    InfoPopup(
+        title = title,
+        onDismiss = onDismiss,
+        fillMaxWidth = true,
+        bottomBar = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = stringResource(
+                            if (sharePayload != null) Res.string.btn_cancel else Res.string.btn_ok
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (sharePayload != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onConfirmShare(sharePayload.first, sharePayload.second) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text(stringResource(Res.string.btn_share))
+                    }
+                }
+            }
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = bulletText,
+                style = MaterialTheme.typography.bodySmall,
+                color = extColors.secondaryText
+            )
+        }
     }
 }
 

@@ -32,7 +32,9 @@ import platform.UIKit.UIViewController
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
+import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeCommaSeparatedText
+import platform.UniformTypeIdentifiers.UTTypeData
 import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.darwin.NSObject
 import platform.posix.fclose
@@ -114,7 +116,7 @@ actual fun rememberFileSharer(): suspend (fileName: String, mimeType: String, co
             }
             if (written) {
                 val presenter = findTopViewController()
-                if (presenter == null || presenter.isBeingDismissed()) {
+                if (presenter == null || presenter.isBeingDismissed() || presenter.isBeingPresented()) {
                     Log.e(TAG, "No active presenter available to share $safeName")
                     NSFileManager.defaultManager.removeItemAtPath(exportDirPath, null)
                 } else {
@@ -147,12 +149,12 @@ actual fun rememberFileSharer(): suspend (fileName: String, mimeType: String, co
 }
 
 // Strongly retains the weak UIDocumentPickerViewController.delegate until completion, cancel, or dispose.
-private class IosCsvPickerDelegateHolder {
+private class IosListPickerDelegateHolder {
     var activeDelegate: UIDocumentPickerDelegateProtocol? = null
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun readFileBoundedUtf8(filePath: String): Any? {
+private fun readFileBoundedText(filePath: String): Any? {
     val fp = fopen(filePath, "rb") ?: return null
     val chunks = mutableListOf<ByteArray>()
     var total = 0
@@ -165,7 +167,7 @@ private fun readFileBoundedUtf8(filePath: String): Any? {
             }.toInt()
             if (readCount <= 0) break
             total += readCount
-            if (total > MAX_CSV_IMPORT_BYTES) {
+            if (total > MAX_IMPORT_FILE_BYTES) {
                 return FilePickError.TOO_LARGE
             }
             chunks.add(if (readCount == chunkSize) buf else buf.copyOf(readCount))
@@ -179,19 +181,19 @@ private fun readFileBoundedUtf8(filePath: String): Any? {
         chunk.copyInto(combined, destinationOffset = offset)
         offset += chunk.size
     }
-    return combined.decodeToString()
+    return decodeUtf8OrWindows1252(combined)
 }
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
-actual fun rememberCsvFilePicker(
-    onFilePicked: (String) -> Unit,
+actual fun rememberListFilePicker(
+    onFilePicked: (fileName: String?, content: String) -> Unit,
     onError: (FilePickError) -> Unit
 ): () -> Unit {
     val coroutineScope = rememberCoroutineScope()
     val currentOnFilePicked by rememberUpdatedState(onFilePicked)
     val currentOnError by rememberUpdatedState(onError)
-    val delegateHolder = remember { IosCsvPickerDelegateHolder() }
+    val delegateHolder = remember { IosListPickerDelegateHolder() }
 
     DisposableEffect(delegateHolder) {
         onDispose {
@@ -208,12 +210,17 @@ actual fun rememberCsvFilePicker(
                 presenter.isBeingPresented() ||
                 presenter.presentedViewController != null
             ) {
-                Log.e(TAG, "No active presenter available to open CSV picker")
+                Log.e(TAG, "No active presenter available to open file picker")
                 currentOnError(FilePickError.READ_FAILED)
                 return@openPicker
             }
             val picker = UIDocumentPickerViewController(
-                forOpeningContentTypes = listOf(UTTypeCommaSeparatedText, UTTypePlainText),
+                forOpeningContentTypes = listOfNotNull(
+                    UTTypeCommaSeparatedText,
+                    UTTypePlainText,
+                    UTType.typeWithFilenameExtension("skylist"),
+                    UTTypeData
+                ),
                 asCopy = true
             )
             picker.allowsMultipleSelection = false
@@ -229,11 +236,12 @@ actual fun rememberCsvFilePicker(
                         currentOnError(FilePickError.READ_FAILED)
                         return
                     }
+                    val pickedName = url.lastPathComponent?.takeIf { it.isNotBlank() }
                     coroutineScope.launch {
                         try {
                             val readResult = withContext(Dispatchers.IO) {
                                 try {
-                                    readFileBoundedUtf8(filePath)
+                                    readFileBoundedText(filePath)
                                 } finally {
                                     NSFileManager.defaultManager.removeItemAtPath(
                                         filePath,
@@ -242,7 +250,7 @@ actual fun rememberCsvFilePicker(
                                 }
                             }
                             when (readResult) {
-                                is String -> currentOnFilePicked(readResult)
+                                is String -> currentOnFilePicked(pickedName, readResult)
                                 is FilePickError -> currentOnError(readResult)
                                 else -> currentOnError(FilePickError.READ_FAILED)
                             }
@@ -250,7 +258,7 @@ actual fun rememberCsvFilePicker(
                             NSFileManager.defaultManager.removeItemAtPath(filePath, null)
                             throw e
                         } catch (e: Exception) {
-                            Log.e(TAG, "Failed to read imported CSV: ${e.message}")
+                            Log.e(TAG, "Failed to read imported file: ${e.message}")
                             currentOnError(FilePickError.READ_FAILED)
                         }
                     }

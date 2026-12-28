@@ -37,14 +37,14 @@ class AstrometryPrecessionTest {
     @Test
     fun skyHorizontalFrameMatchesUnprecessedAtJ2000() {
         val j2000Ms = utcEpochMs(2000, 1, 1, 12, 0)
-        for ((lat, lon) in listOf(37.7749 to -122.4194, 0.0 to 0.0)) {
+        for ([lat, lon] in listOf(37.7749 to -122.4194, 0.0 to 0.0)) {
             val lst = AstrometryUtils.calculateLST(lon, j2000Ms)
             val precessed = AstrometryUtils.horizontalFrame(lat, lon, j2000Ms)
             val unprecessed = SkyHorizontalFrame.unprecessed(lat, lst)
 
             assertEquals(unprecessed, precessed)
-            val (azP, altP) = precessed.raDecToAltAz(83.822, -5.391)
-            val (azU, altU) = unprecessed.raDecToAltAz(83.822, -5.391)
+            val [azP, altP] = precessed.raDecToAltAz(83.822, -5.391)
+            val [azU, altU] = unprecessed.raDecToAltAz(83.822, -5.391)
             assertEquals(azU, azP, 1e-9)
             assertEquals(altU, altP, 1e-9)
         }
@@ -93,13 +93,13 @@ class AstrometryPrecessionTest {
             0.0 to 0.0
         )
         for (epochMs in epochs) {
-            for ((lat, lon) in locations) {
+            for ([lat, lon] in locations) {
                 val frame = AstrometryUtils.horizontalFrame(lat, lon, epochMs)
-                for ((ra, dec) in targets) {
-                    val (az, alt) = frame.raDecToAltAz(ra, dec)
+                for ([ra, dec] in targets) {
+                    val [az, alt] = frame.raDecToAltAz(ra, dec)
                     assertFalse(az.isNaN())
                     assertFalse(alt.isNaN())
-                    val (rtRa, rtDec) = frame.altAzToRaDec(az, alt)
+                    val [rtRa, rtDec] = frame.altAzToRaDec(az, alt)
                     assertFalse(rtRa.isNaN())
                     assertFalse(rtDec.isNaN())
                     assertEquals("Dec round-trip failed", dec, rtDec, 1e-7)
@@ -122,7 +122,7 @@ class AstrometryPrecessionTest {
 
         fun poleDistanceArcmin(year: Int): Double {
             val frame = AstrometryUtils.horizontalFrame(90.0, 0.0, utcEpochMs(year, 1, 1, 12, 0))
-            val (_, altDeg) = frame.raDecToAltAz(polarisRa, polarisDec)
+            val [_, altDeg] = frame.raDecToAltAz(polarisRa, polarisDec)
             return (90.0 - altDeg) * 60.0
         }
 
@@ -150,12 +150,12 @@ class AstrometryPrecessionTest {
             return AstrometryUtils.horizontalFrame(0.0, lon, epochMs).zenithRaDecJ2000()
         }
 
-        val (ra2100, dec2100) = equinoxOfDateInJ2000(2100)
+        val [ra2100, dec2100] = equinoxOfDateInJ2000(2100)
         val signedRa2100 = if (ra2100 > 180.0) ra2100 - 360.0 else ra2100
         assertEquals(-1.281, signedRa2100, 0.01)
         assertEquals(-0.557, dec2100, 0.01)
 
-        val (ra1900, dec1900) = equinoxOfDateInJ2000(1900)
+        val [ra1900, dec1900] = equinoxOfDateInJ2000(1900)
         val signedRa1900 = if (ra1900 > 180.0) ra1900 - 360.0 else ra1900
         assertEquals(1.281, signedRa1900, 0.01)
         assertEquals(0.557, dec1900, 0.01)
@@ -165,13 +165,13 @@ class AstrometryPrecessionTest {
     fun getSunCoordinatesReturnsJ2000AlignedWithSolarEclipses() {
         // 2024-04-08 18:18 UTC total solar eclipse (geocentric Sun J2000: RA ~17.59 deg, Dec ~+7.46 deg;
         // of-date is ~17.91 deg, +7.59 deg — a ~0.34 deg shift).
-        val (ra2024, dec2024) = AstrometryUtils.getSunCoordinates(utcEpochMs(2024, 4, 8, 18, 18))
+        val [ra2024, dec2024] = AstrometryUtils.getSunCoordinates(utcEpochMs(2024, 4, 8, 18, 18))
         assertEquals(17.59, ra2024, 0.05)
         assertEquals(7.46, dec2024, 0.05)
 
         // 1900-05-28 14:50 UTC total solar eclipse (geocentric Sun J2000: RA ~66.41 deg, Dec ~+21.68 deg;
         // of-date is ~64.93 deg, +21.45 deg — a ~1.49 deg shift).
-        val (ra1900, dec1900) = AstrometryUtils.getSunCoordinates(utcEpochMs(1900, 5, 28, 14, 50))
+        val [ra1900, dec1900] = AstrometryUtils.getSunCoordinates(utcEpochMs(1900, 5, 28, 14, 50))
         assertEquals(66.41, ra1900, 0.05)
         assertEquals(21.68, dec1900, 0.05)
     }
@@ -203,14 +203,14 @@ class AstrometryPrecessionTest {
                 assertTrue("Expected non-zero precessed ez at $epochMs", abs(frame.ez) > 1e-4)
             }
 
-            for ((centerAz, centerAlt) in listOf(35.0 to 25.0, 195.0 to 42.0, 290.0 to 65.0)) {
+            for ([centerAz, centerAlt] in listOf(35.0 to 25.0, 195.0 to 42.0, 290.0 to 65.0)) {
                 val skyProj = SkyMapProjection(centerAz, centerAlt, fov, width, height)
                 val eqProj = EqToScreenProjector().apply {
                     configure(centerAz, centerAlt, fov, width, height, frame)
                 }
 
-                for ((ra, dec) in samples) {
-                    val (az, alt) = frame.raDecToAltAz(ra, dec)
+                for ([ra, dec] in samples) {
+                    val [az, alt] = frame.raDecToAltAz(ra, dec)
                     val expected = skyProj.toScreenOffset(az, alt)
                     val raRad = ra * PI / 180.0
                     val decRad = dec * PI / 180.0
@@ -239,7 +239,7 @@ class AstrometryPrecessionTest {
     @Test
     fun moonAppearanceCoversPhasesAndFlipsOrientationBetweenHemispheres() {
         val equinoxMs = utcEpochMs(2026, 3, 20, 14, 46)
-        val (sunRa, sunDec) = AstrometryUtils.getSunCoordinates(equinoxMs)
+        val [sunRa, sunDec] = AstrometryUtils.getSunCoordinates(equinoxMs)
 
         val full = AstrometryUtils.getMoonAppearance(equinoxMs, (sunRa + 180.0) % 360.0, -sunDec)
         assertEquals(0.0, full.phaseAngleRad, 1e-4)
@@ -283,7 +283,7 @@ class AstrometryPrecessionTest {
         val inclinedNew = moonAtEcliptic(0.0)
         assertEquals(MoonPhase.NEW_MOON, inclinedNew.phase)
         assertTrue(inclinedNew.illuminationPercent in 0.1..0.3)
-        for ((deltaLon, expectedPhase) in listOf(
+        for ([deltaLon, expectedPhase] in listOf(
             6.5 to MoonPhase.WAXING_CRESCENT, // dRA is ~3.9 deg (< 6.1 deg), catching obliquity sign or dRA bugs
             135.0 to MoonPhase.WAXING_GIBBOUS,
             225.0 to MoonPhase.WANING_GIBBOUS,
@@ -300,7 +300,7 @@ class AstrometryPrecessionTest {
 
         fun projectSteps(latDeg: Double): Pair<Offset, Offset> {
             val frame = SkyHorizontalFrame.unprecessed(latDeg = latDeg, lstDeg = 90.0)
-            val (az, alt) = frame.raDecToAltAz(90.0, 0.0)
+            val [az, alt] = frame.raDecToAltAz(90.0, 0.0)
             val proj =
                 SkyMapProjection(az, alt, fov = 10.0, viewportWidth = 1000f, viewportHeight = 1000f)
             val center = proj.toScreenRaDecOffset(90.0, 0.0, frame)
@@ -308,10 +308,10 @@ class AstrometryPrecessionTest {
                     (proj.toScreenRaDecOffset(stepNorth!!.first, stepNorth.second, frame) - center)
         }
 
-        val (northSunDelta, northPoleDelta) = projectSteps(latDeg = 40.0)
+        val [northSunDelta, northPoleDelta] = projectSteps(latDeg = 40.0)
         assertTrue(northSunDelta.x > 0f && northPoleDelta.y < 0f)
 
-        val (southSunDelta, southPoleDelta) = projectSteps(latDeg = -35.0)
+        val [southSunDelta, southPoleDelta] = projectSteps(latDeg = -35.0)
         assertTrue(southSunDelta.x < 0f && southPoleDelta.y > 0f)
     }
 }

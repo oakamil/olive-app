@@ -422,6 +422,11 @@ class IosCatalogDatabase(
         results
     }
 
+    override fun getNamedObjects(): List<CatalogObject> = mutex.withLock {
+        val database = openDatabase() ?: return@withLock emptyList()
+        executeCatalogQuery(database, CatalogDatabase.buildNamedObjectsQuerySql()) {}
+    }
+
     private fun executeCatalogQuery(
         database: CPointer<sqlite3>,
         sql: String,

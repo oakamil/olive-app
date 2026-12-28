@@ -403,6 +403,19 @@ class CatalogDatabaseHelper(
         }
     }
 
+    override fun getNamedObjects(): List<CatalogObject> = try {
+        synchronized(dbLock) {
+            openDatabaseLocked()
+            val database = db ?: return emptyList()
+            database.rawQuery(CatalogDatabase.buildNamedObjectsQuerySql(), null).use { cursor ->
+                readCatalogObjects(cursor)
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Error querying named objects", e)
+        emptyList()
+    }
+
     private fun readCatalogObjects(c: Cursor): List<CatalogObject> {
         val results = mutableListOf<CatalogObject>()
         while (c.moveToNext()) {

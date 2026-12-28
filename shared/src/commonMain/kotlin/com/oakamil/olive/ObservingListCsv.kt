@@ -25,7 +25,10 @@ data class ParsedCsvRow(
     val lonDeg: Double? = null,
     val altDeg: Double? = null,
     val azDeg: Double? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val candidateDesignations: List<String> = emptyList(),
+    val objectIdType: Int? = null,
+    val displayLabel: String = ""
 )
 
 data class ParsedCsvImport(
@@ -38,6 +41,21 @@ data class ParsedCsvImport(
  * multi-list backups, and observation logs exported by [UserDatabase].
  */
 object ObservingListCsv {
+
+    private val IMPORT_EXTENSION_REGEX = Regex("\\.(?:skylist|csv|txt)$", RegexOption.IGNORE_CASE)
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+
+    /** Derives a human-readable list name from a picked filename, falling back when absent/blank. */
+    fun deriveImportedListName(fileName: String?, fallback: String): String {
+        val base = fileName?.trim()
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.replace(IMPORT_EXTENSION_REGEX, "")
+            ?.replace('_', ' ')
+            ?.replace(MULTI_SPACE_REGEX, " ")
+            ?.trim()
+        return base?.takeIf { it.isNotEmpty() } ?: fallback
+    }
 
     /**
      * Parses RFC 4180 CSV content into logical records, supporting UTF-8 BOM,
@@ -125,11 +143,12 @@ object ObservingListCsv {
     }
 
     /**
-     * Auto-detects the CSV format (single observing list, full multi-list export, or
-     * observation log) from headers and parses all valid data rows. Returns `null` if
-     * the input is empty or its headers do not match any supported format.
+     * Auto-detects the import format (SkySafari `.skylist`, single observing list CSV,
+     * full multi-list CSV, or observation log CSV) and parses all valid data rows.
+     * Returns `null` if the input is empty or does not match any supported format.
      */
     fun parse(content: String): ParsedCsvImport? {
+        SkySafariSkylist.parse(content)?.let { return it }
         val records = parseCsvRecords(content)
         if (records.isEmpty()) return null
 

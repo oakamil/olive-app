@@ -239,8 +239,14 @@ interface CatalogDatabase {
             require(pairCount > 0) { "pairCount must be positive" }
             val clauses = List(pairCount) { "(catalog_label = ? AND catalog_entry = ?)" }
                 .joinToString(" OR ")
-            return "SELECT $CATALOG_OBJECT_COLUMNS_SQL FROM catalog WHERE $clauses;"
+            return "SELECT $CATALOG_OBJECT_COLUMNS_SQL FROM catalog WHERE $clauses " +
+                    "ORDER BY magnitude IS NULL ASC, magnitude ASC, id ASC;"
         }
+
+        fun buildNamedObjectsQuerySql(): String =
+            "SELECT $CATALOG_OBJECT_COLUMNS_SQL FROM catalog " +
+                    "WHERE common_name IS NOT NULL AND common_name != '' " +
+                    "ORDER BY ${buildPriorityCaseSql()} ASC, magnitude IS NULL ASC, magnitude ASC, id ASC;"
 
         /** Builds the SQLite WHERE clause and bound parameters for [searchObjects]. */
         fun buildSearchSelectionSql(
@@ -648,6 +654,8 @@ interface CatalogDatabase {
 
     fun getObjectsByDesignations(keys: Collection<Pair<String, String>>): List<CatalogObject> =
         emptyList()
+
+    fun getNamedObjects(): List<CatalogObject> = emptyList()
 
     fun getDistinctCommonNames(): List<String> = emptyList()
 

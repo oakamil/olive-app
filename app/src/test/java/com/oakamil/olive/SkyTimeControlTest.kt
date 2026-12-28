@@ -288,7 +288,7 @@ class SkyTimeControlTest {
         val t1 = LocalDateTime(2026, 6, 15, 22, 0).toInstant(tz).toEpochMilliseconds()
         val t2 = LocalDateTime(2026, 6, 16, 10, 0).toInstant(tz).toEpochMilliseconds() // +12h
 
-        val (sql1, _) = CatalogDatabase.buildSearchQuerySql(
+        val [sql1, _] = CatalogDatabase.buildSearchQuerySql(
             searchQuery = "",
             catalogFilter = "M",
             sortBy = "catalog ID",
@@ -306,7 +306,7 @@ class SkyTimeControlTest {
             offset = 0,
             currentTimeMs = t1
         )
-        val (sql2, _) = CatalogDatabase.buildSearchQuerySql(
+        val [sql2, _] = CatalogDatabase.buildSearchQuerySql(
             searchQuery = "",
             catalogFilter = "M",
             sortBy = "catalog ID",
@@ -326,9 +326,9 @@ class SkyTimeControlTest {
         )
 
         assertNotEquals(sql1, sql2)
-        val (zRa1Deg, zDec1Deg) = AstrometryUtils.horizontalFrame(37.7749, -122.4194, t1)
+        val [zRa1Deg, zDec1Deg] = AstrometryUtils.horizontalFrame(37.7749, -122.4194, t1)
             .zenithRaDecJ2000()
-        val (zRa2Deg, zDec2Deg) = AstrometryUtils.horizontalFrame(37.7749, -122.4194, t2)
+        val [zRa2Deg, zDec2Deg] = AstrometryUtils.horizontalFrame(37.7749, -122.4194, t2)
             .zenithRaDecJ2000()
         val degToRad = PI / 180.0
         val expectedZRa1Rad = zRa1Deg * degToRad

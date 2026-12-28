@@ -62,7 +62,7 @@ class MountControlTest {
             "Reconnecting" to MountUiState.RECONNECTING
         )
         assertEquals(MountUiState.entries.size, expected.size)
-        for ((raw, state) in expected) {
+        for ([raw, state] in expected) {
             assertEquals(state, MountUiState.fromRaw(raw))
         }
         for (fallback in listOf(null, "", "UnknownState")) {

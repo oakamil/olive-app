@@ -1395,7 +1395,8 @@ open class MainViewModel(
         val objectsAdded: Int,
         val duplicateObjectsSkipped: Int,
         val observationsAdded: Int,
-        val duplicateObservationsSkipped: Int
+        val duplicateObservationsSkipped: Int,
+        val failedObjects: List<String> = emptyList()
     )
 
     private fun epochSeconds(ms: Long): Long =
@@ -1429,13 +1430,27 @@ open class MainViewModel(
             var duplicateObjectsSkipped = 0
             var observationsAdded = 0
             var duplicateObservationsSkipped = 0
+            val failedObjects = mutableListOf<String>()
+
+            fun recordFailed(row: ParsedCsvRow) {
+                val label = row.displayLabel.ifBlank {
+                    row.designation.ifBlank { row.name }
+                }.trim()
+                if (label.isNotEmpty()) failedObjects.add(label)
+            }
 
             userDb.runInTransaction {
                 when (parsed.format) {
                     CsvImportFormat.SINGLE_LIST -> {
-                        val validRefs = resolvedRows.mapNotNull { it.second }
+                        val validRefs = mutableListOf<TargetRef>()
+                        for ([row, ref] in resolvedRows) {
+                            if (ref != null) validRefs.add(ref) else recordFailed(row)
+                        }
                         if (validRefs.isNotEmpty()) {
-                            val listId = userDb.createManualList(singleListName)
+                            val existingLower = userDb.getManualLists()
+                                .mapTo(HashSet()) { it.name.lowercase() }
+                            val finalName = uniqueManualListName(singleListName, existingLower)
+                            val listId = userDb.createManualList(finalName)
                             if (listId > 0L) {
                                 primaryListId = listId
                                 listsTouched = 1
@@ -1450,8 +1465,11 @@ open class MainViewModel(
                         val grouped = LinkedHashMap<String, MutableList<TargetRef>>()
                         for ([row, ref] in resolvedRows) {
                             val listName = row.listName?.trim().orEmpty()
-                            if (listName.isNotEmpty() && ref != null) {
+                            if (listName.isEmpty()) continue
+                            if (ref != null) {
                                 grouped.getOrPut(listName) { mutableListOf() }.add(ref)
+                            } else {
+                                recordFailed(row)
                             }
                         }
                         val existingByName =
@@ -1488,7 +1506,10 @@ open class MainViewModel(
                             }
                         for ([row, ref] in resolvedRows) {
                             val ts = row.observedAtMs ?: continue
-                            if (ref == null) continue
+                            if (ref == null) {
+                                recordFailed(row)
+                                continue
+                            }
                             val trimmedNotes = row.notes.trim()
                             val dedupKey = Triple(ref.objectKey, epochSeconds(ts), trimmedNotes)
                             if (!seenKeys.add(dedupKey)) {
@@ -1527,7 +1548,8 @@ open class MainViewModel(
                 objectsAdded = objectsAdded,
                 duplicateObjectsSkipped = duplicateObjectsSkipped,
                 observationsAdded = observationsAdded,
-                duplicateObservationsSkipped = duplicateObservationsSkipped
+                duplicateObservationsSkipped = duplicateObservationsSkipped,
+                failedObjects = failedObjects
             )
         }
         if (result.primaryListId != null) {
@@ -1543,137 +1565,25 @@ open class MainViewModel(
         rows: List<ParsedCsvRow>,
         lat: Double?,
         lon: Double?
-    ): List<Pair<ParsedCsvRow, TargetRef?>> {
-        if (rows.isEmpty()) return emptyList()
-        val parsedPairs = rows.map { row ->
-            if (row.designation.isNotBlank()) {
-                CatalogDatabase.parseCatalogDesignation(row.designation)
-            } else {
-                CatalogDatabase.parseCatalogDesignation(row.name)
-            }
-        }
-
-        val staticQueryPairs = LinkedHashSet<Pair<String, String>>()
-        var needsDynamic = false
-
-        rows.forEachIndexed { idx, row ->
-            val pair = parsedPairs[idx]
-            if (pair != null) {
-                if (pair.first in CatalogDatabase.DYNAMIC_CATALOG_LABELS) {
-                    needsDynamic = true
-                } else {
-                    staticQueryPairs.add(pair)
-                }
-            } else {
-                if (row.designation.isNotBlank()) {
-                    staticQueryPairs.add("Str" to row.designation)
-                    needsDynamic = true
-                }
-                if (row.name.isNotBlank()) {
-                    staticQueryPairs.add("Str" to row.name)
-                    needsDynamic = true
-                }
-            }
-        }
-
-        val staticByKey = HashMap<String, CatalogObject>()
-        if (staticQueryPairs.isNotEmpty()) {
-            for (obj in catalogDb.getObjectsByDesignations(staticQueryPairs.toList())) {
-                staticByKey[UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)] = obj
-            }
-        }
-
-        val dynamicByKey = HashMap<String, CatalogObject>()
-        val dynamicByNameLower = HashMap<String, CatalogObject>()
-        if (needsDynamic) {
+    ): List<Pair<ParsedCsvRow, TargetRef?>> = resolveImportedRows(
+        rows = rows,
+        catalogDb = catalogDb,
+        loadDynamicObjects = {
             val timeMs = effectiveSkyTimeMs()
-            val sun = AstrometryUtils.getSun(timeMs)
-            val allDynamic =
-                listOf(sun) +
-                        getPlanets(lat, lon, timeMs) +
-                        getAsteroids(lat, lon, timeMs) +
-                        getComets(lat, lon, timeMs)
-            for (obj in allDynamic) {
-                dynamicByKey[UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)] = obj
-                dynamicByNameLower.getOrPut(obj.catalogEntry.lowercase()) { obj }
-                dynamicByNameLower.getOrPut(obj.displayName.lowercase()) { obj }
-            }
+            val lookupLat = lat ?: 0.0
+            val lookupLon = lon ?: 0.0
+            listOf(AstrometryUtils.getSun(timeMs)) +
+                    getPlanets(lookupLat, lookupLon, timeMs) +
+                    getAsteroids(lookupLat, lookupLon, timeMs) +
+                    getComets(lookupLat, lookupLon, timeMs)
         }
+    )
 
-        return rows.mapIndexed { idx, row ->
-            val pair = parsedPairs[idx]
-            val matchedObj = when {
-                pair != null -> {
-                    val key = UserDatabase.objectKey(pair.first, pair.second)
-                    staticByKey[key]
-                        ?: dynamicByKey[key]
-                        ?: if (pair.first in CatalogDatabase.DYNAMIC_CATALOG_LABELS) {
-                            dynamicByNameLower[pair.second.lowercase()]
-                        } else {
-                            null
-                        }
-                }
-
-                else -> {
-                    val desLower = row.designation.lowercase()
-                    val nameLower = row.name.lowercase()
-                    dynamicByNameLower[desLower]
-                        ?: dynamicByNameLower[nameLower]
-                        ?: staticByKey[UserDatabase.objectKey("Str", row.designation)]
-                        ?: staticByKey[UserDatabase.objectKey("Str", row.name)]
-                }
-            }
-
-            val ref = when {
-                matchedObj != null -> UserDatabase.targetRefFrom(
-                    catalogObject = matchedObj,
-                    coords = matchedObj.ra to matchedObj.dec,
-                    fallbackTitle = matchedObj.displayName
-                )
-
-                row.raDeg != null && row.decDeg != null -> {
-                    val fallbackTitle = row.name.ifBlank {
-                        row.designation.ifBlank {
-                            "${pureFormat("%.4f", row.raDeg)}, ${pureFormat("%.4f", row.decDeg)}"
-                        }
-                    }
-                    val preservedDynamicLabel = when (row.objectType) {
-                        "Sun" -> "Solar System"
-                        "Planet", "Moon" -> "Planet"
-                        "Asteroid", "Comet" -> row.objectType
-                        else -> null
-                    }
-                    when {
-                        pair != null -> TargetRef(
-                            catalogLabel = pair.first,
-                            catalogEntry = pair.second,
-                            name = fallbackTitle,
-                            objectType = row.objectType.ifBlank { pair.first },
-                            raDeg = row.raDeg,
-                            decDeg = row.decDeg
-                        )
-
-                        preservedDynamicLabel != null &&
-                                (row.designation.isNotBlank() || row.name.isNotBlank()) -> TargetRef(
-                            catalogLabel = preservedDynamicLabel,
-                            catalogEntry = row.designation.ifBlank { row.name },
-                            name = fallbackTitle,
-                            objectType = row.objectType,
-                            raDeg = row.raDeg,
-                            decDeg = row.decDeg
-                        )
-
-                        else -> UserDatabase.targetRefFrom(
-                            catalogObject = null,
-                            coords = row.raDeg to row.decDeg,
-                            fallbackTitle = fallbackTitle
-                        )
-                    }
-                }
-
-                else -> null
-            }
-            row to ref
+    suspend fun buildManualListSkylist(
+        entries: List<ResolvedListEntry>
+    ): SkylistExportResult = withContext(Dispatchers.IO) {
+        SkySafariSkylist.buildSkylist(entries) { obj ->
+            catalogDb.getCoLocatedObjects(obj)
         }
     }
 
@@ -1798,7 +1708,8 @@ open class MainViewModel(
         }
         if (staticPairs.isNotEmpty()) {
             for (obj in catalogDb.getObjectsByDesignations(staticPairs)) {
-                result[UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)] = obj
+                val key = UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)
+                if (key !in result) result[key] = obj
             }
         }
         if (needsPlanets) {
@@ -3103,7 +3014,255 @@ open class MainViewModel(
         const val SCREEN_UPDATE_RATE_HZ = 10
         const val SCREEN_UPDATE_INTERVAL_MS = 1000L / SCREEN_UPDATE_RATE_HZ
 
+        private val DYNAMIC_CSV_TYPES = setOf("Sun", "Planet", "Moon", "Asteroid", "Comet")
+        private val PERIODIC_COMET_PREFIX_REGEX = Regex("^(\\d+[pd])/", RegexOption.IGNORE_CASE)
+
         fun isValidCoordinate(lat: Double?, lon: Double?): Boolean =
             lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0
+
+        fun uniqueManualListName(desired: String, existingLower: Set<String>): String {
+            val trimmed = desired.trim().ifEmpty { "Imported List" }
+            if (trimmed.lowercase() !in existingLower) return trimmed
+            var suffix = 2
+            while ("$trimmed ($suffix)".lowercase() in existingLower) suffix++
+            return "$trimmed ($suffix)"
+        }
+
+        fun resolveImportedRows(
+            rows: List<ParsedCsvRow>,
+            catalogDb: CatalogDatabase,
+            loadDynamicObjects: () -> List<CatalogObject>
+        ): List<Pair<ParsedCsvRow, TargetRef?>> {
+            if (rows.isEmpty()) return emptyList()
+
+            val rowCandidates = ArrayList<List<String>>(rows.size)
+            val isDynamicOnlyRow = BooleanArray(rows.size)
+            val staticKeysByRow = ArrayList<List<Pair<String, String>>>(rows.size)
+            val staticQueryPairs = LinkedHashSet<Pair<String, String>>()
+            var needsDynamic = false
+
+            rows.forEachIndexed { idx, row ->
+                val isExplicitCustom = row.objectType == UserDatabase.CUSTOM_CATALOG_LABEL &&
+                        row.designation.isBlank() &&
+                        row.candidateDesignations.isEmpty() &&
+                        row.raDeg != null && row.decDeg != null
+                val cands = when {
+                    isExplicitCustom -> emptyList()
+                    row.candidateDesignations.isNotEmpty() -> row.candidateDesignations
+                    else -> listOfNotNull(
+                        row.designation.takeIf { it.isNotBlank() },
+                        row.name.takeIf { it.isNotBlank() }
+                    ).distinct()
+                }
+                rowCandidates.add(cands)
+
+                val dynamicOnly = row.objectIdType == 1 ||
+                        row.objectType in DYNAMIC_CSV_TYPES ||
+                        (row.designation.isNotBlank() &&
+                                CatalogDatabase.parseCatalogDesignation(row.designation)?.first in CatalogDatabase.DYNAMIC_CATALOG_LABELS)
+                isDynamicOnlyRow[idx] = dynamicOnly
+
+                if (cands.isEmpty()) {
+                    staticKeysByRow.add(emptyList())
+                    return@forEachIndexed
+                }
+                if (dynamicOnly) {
+                    staticKeysByRow.add(emptyList())
+                    needsDynamic = true
+                    return@forEachIndexed
+                }
+                val rowKeys = LinkedHashSet<Pair<String, String>>()
+                for (cand in cands) {
+                    val extracted = SkySafariSkylist.extractStaticLookupKeys(cand)
+                    if (extracted.isNotEmpty()) {
+                        rowKeys.addAll(extracted)
+                        staticQueryPairs.addAll(extracted)
+                    } else {
+                        if (row.objectIdType == null) needsDynamic = true
+                        if (row.candidateDesignations.isEmpty()) {
+                            rowKeys.add("Str" to cand)
+                            staticQueryPairs.add("Str" to cand)
+                        }
+                    }
+                }
+                staticKeysByRow.add(rowKeys.toList())
+            }
+
+            val staticByKey = HashMap<String, CatalogObject>()
+            if (staticQueryPairs.isNotEmpty()) {
+                for (obj in catalogDb.getObjectsByDesignations(staticQueryPairs)) {
+                    val key = UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry)
+                    if (key !in staticByKey) staticByKey[key] = obj
+                }
+            }
+
+            val dynamicByKey = HashMap<String, CatalogObject>()
+            val dynamicByNameLower = HashMap<String, CatalogObject>()
+            val periodicCometByPrefix = HashMap<String, CatalogObject>()
+            fun putDynamicKey(key: String, obj: CatalogObject) {
+                if (key !in dynamicByKey) dynamicByKey[key] = obj
+            }
+
+            fun putDynamicName(key: String, obj: CatalogObject) {
+                if (key.isNotEmpty() && key !in dynamicByNameLower) dynamicByNameLower[key] = obj
+            }
+            if (needsDynamic) {
+                for (obj in loadDynamicObjects()) {
+                    putDynamicKey(UserDatabase.objectKey(obj.catalogLabel, obj.catalogEntry), obj)
+                    putDynamicName(obj.catalogEntry.lowercase(), obj)
+                    putDynamicName(obj.displayName.lowercase(), obj)
+                    val cnameLower = obj.commonName?.trim()?.lowercase().orEmpty()
+                    when (obj.catalogLabel) {
+                        "Asteroid" -> {
+                            val stripped =
+                                obj.catalogEntry.trimStart('0').ifEmpty { obj.catalogEntry }
+                            putDynamicKey(UserDatabase.objectKey("Asteroid", stripped), obj)
+                            putDynamicName(stripped.lowercase(), obj)
+                            if (cnameLower.isNotEmpty()) {
+                                putDynamicName(cnameLower, obj)
+                                putDynamicName("$stripped $cnameLower", obj)
+                                putDynamicName("($stripped) $cnameLower", obj)
+                            }
+                        }
+
+                        "Comet" -> if (cnameLower.isNotEmpty()) {
+                            putDynamicName(cnameLower, obj)
+                            if (" (" in cnameLower) {
+                                putDynamicName(cnameLower.substringBefore(" (").trim(), obj)
+                            }
+                            PERIODIC_COMET_PREFIX_REGEX.find(cnameLower)?.groupValues?.get(1)
+                                ?.lowercase()?.let { p ->
+                                    if (p !in periodicCometByPrefix) periodicCometByPrefix[p] = obj
+                                }
+                        }
+                    }
+                }
+            }
+
+            fun matchDynamic(cands: List<String>): CatalogObject? {
+                for (cand in cands) {
+                    val trimmed = cand.trim()
+                    val parsed = CatalogDatabase.parseCatalogDesignation(trimmed)
+                    if (parsed != null && parsed.first in CatalogDatabase.DYNAMIC_CATALOG_LABELS) {
+                        dynamicByKey[UserDatabase.objectKey(
+                            parsed.first,
+                            parsed.second
+                        )]?.let { return it }
+                        dynamicByNameLower[parsed.second.lowercase()]?.let { return it }
+                        PERIODIC_COMET_PREFIX_REGEX.find(parsed.second)?.groupValues?.get(1)
+                            ?.lowercase()?.let { periodicCometByPrefix[it] }?.let { return it }
+                    }
+                    val lower = trimmed.lowercase()
+                    dynamicByNameLower[lower]?.let { return it }
+                    PERIODIC_COMET_PREFIX_REGEX.find(lower)?.groupValues?.get(1)
+                        ?.let { periodicCometByPrefix[it] }?.let { return it }
+                }
+                return null
+            }
+
+            val matchedObjects = arrayOfNulls<CatalogObject>(rows.size)
+            var hasUnmatchedStatic = false
+            rows.forEachIndexed { idx, row ->
+                val cands = rowCandidates[idx]
+                if (cands.isEmpty()) return@forEachIndexed
+                val matched = if (isDynamicOnlyRow[idx]) {
+                    matchDynamic(cands)
+                } else {
+                    staticKeysByRow[idx].firstNotNullOfOrNull { (l, e) ->
+                        staticByKey[UserDatabase.objectKey(l, e)]
+                    } ?: if (row.objectIdType == null) matchDynamic(cands) else null
+                }
+                matchedObjects[idx] = matched
+                if (matched == null && !isDynamicOnlyRow[idx]) hasUnmatchedStatic = true
+            }
+
+            if (hasUnmatchedStatic) {
+                val namedByAlias = HashMap<String, CatalogObject>()
+                for (obj in catalogDb.getNamedObjects()) {
+                    val rawCn = obj.commonName?.trim() ?: continue
+                    if (rawCn.equals("none", ignoreCase = true) || rawCn.equals(
+                            "nl",
+                            ignoreCase = true
+                        )
+                    ) continue
+                    val fullKey = SkySafariSkylist.canonicalAliasKey(rawCn)
+                    if (fullKey !in namedByAlias) namedByAlias[fullKey] = obj
+                    if ('/' in rawCn || '=' in rawCn || ',' in rawCn) {
+                        for (part in rawCn.split(SkySafariSkylist.ALIAS_SPLIT_REGEX)) {
+                            val key = SkySafariSkylist.canonicalAliasKey(part)
+                            if (key.isNotEmpty() && key !in namedByAlias) namedByAlias[key] = obj
+                        }
+                    }
+                }
+                for (idx in rows.indices) {
+                    if (matchedObjects[idx] != null || isDynamicOnlyRow[idx]) continue
+                    matchedObjects[idx] = rowCandidates[idx].firstNotNullOfOrNull { cand ->
+                        namedByAlias[SkySafariSkylist.canonicalAliasKey(cand)]
+                    }
+                }
+            }
+
+            return rows.mapIndexed { idx, row ->
+                val matchedObj = matchedObjects[idx]
+                val ref = when {
+                    matchedObj != null -> UserDatabase.targetRefFrom(
+                        catalogObject = matchedObj,
+                        coords = matchedObj.ra to matchedObj.dec,
+                        fallbackTitle = matchedObj.displayName
+                    )
+
+                    row.raDeg != null && row.decDeg != null -> {
+                        val pair = CatalogDatabase.parseCatalogDesignation(
+                            row.designation.ifBlank { row.name }
+                        )
+                        val fallbackTitle = row.name.ifBlank {
+                            row.designation.ifBlank {
+                                "${pureFormat("%.4f", row.raDeg)}, ${
+                                    pureFormat(
+                                        "%.4f",
+                                        row.decDeg
+                                    )
+                                }"
+                            }
+                        }
+                        val preservedDynamicLabel = when (row.objectType) {
+                            "Sun" -> "Solar System"
+                            "Planet", "Moon" -> "Planet"
+                            "Asteroid", "Comet" -> row.objectType
+                            else -> null
+                        }
+                        when {
+                            pair != null -> TargetRef(
+                                catalogLabel = pair.first,
+                                catalogEntry = pair.second,
+                                name = fallbackTitle,
+                                objectType = row.objectType.ifBlank { pair.first },
+                                raDeg = row.raDeg,
+                                decDeg = row.decDeg
+                            )
+
+                            preservedDynamicLabel != null &&
+                                    (row.designation.isNotBlank() || row.name.isNotBlank()) -> TargetRef(
+                                catalogLabel = preservedDynamicLabel,
+                                catalogEntry = row.designation.ifBlank { row.name },
+                                name = fallbackTitle,
+                                objectType = row.objectType,
+                                raDeg = row.raDeg,
+                                decDeg = row.decDeg
+                            )
+
+                            else -> UserDatabase.targetRefFrom(
+                                catalogObject = null,
+                                coords = row.raDeg to row.decDeg,
+                                fallbackTitle = fallbackTitle
+                            )
+                        }
+                    }
+
+                    else -> null
+                }
+                row to ref
+            }
+        }
     }
 }

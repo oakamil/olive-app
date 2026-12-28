@@ -212,7 +212,7 @@ object VoiceSearchNormalizer {
         register(bareName = "SAC Red Stars", labelCode = "SaR", "sack red star", "sack red stars")
     }
 
-    private val CANONICAL_GREEK_LETTERS = mapOf(
+    internal val CANONICAL_GREEK_LETTERS = mapOf(
         "alpha" to "Alpha", "beta" to "Beta", "gamma" to "Gamma", "delta" to "Delta",
         "epsilon" to "Epsilon", "zeta" to "Zeta", "eta" to "Eta", "theta" to "Theta",
         "iota" to "Iota", "kappa" to "Kappa", "lambda" to "Lambda", "mu" to "Mu",
@@ -333,7 +333,7 @@ object VoiceSearchNormalizer {
         ConstellationData.CONSTELLATIONS.mapNotNull { it.genitive.takeIf(String::isNotEmpty) }
     }
 
-    private val nominativeToGenitive: Map<String, String> by lazy {
+    internal val nominativeToGenitive: Map<String, String> by lazy {
         buildMap {
             for (info in ConstellationData.CONSTELLATIONS) {
                 if (info.genitive.isNotEmpty()) {

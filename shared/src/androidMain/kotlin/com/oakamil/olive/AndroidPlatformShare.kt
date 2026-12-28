@@ -5,6 +5,7 @@ package com.oakamil.olive
 
 import android.content.ClipData
 import android.content.Intent
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -23,6 +24,8 @@ import java.io.File
 import java.util.UUID
 
 private const val EXPORT_RETENTION_MS = 60L * 60L * 1000L
+
+private data class PickedImportFile(val name: String?, val content: String)
 
 @Composable
 actual fun rememberFileSharer(): suspend (fileName: String, mimeType: String, content: String) -> Unit {
@@ -75,8 +78,8 @@ actual fun rememberFileSharer(): suspend (fileName: String, mimeType: String, co
 }
 
 @Composable
-actual fun rememberCsvFilePicker(
-    onFilePicked: (String) -> Unit,
+actual fun rememberListFilePicker(
+    onFilePicked: (fileName: String?, content: String) -> Unit,
     onError: (FilePickError) -> Unit
 ): () -> Unit {
     val context = LocalContext.current
@@ -91,6 +94,27 @@ actual fun rememberCsvFilePicker(
         coroutineScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
+                    val fileName = runCatching {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { c ->
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+                        }
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { seg ->
+                            seg.isNotBlank() && (
+                                    uri.scheme == "file" ||
+                                            seg.endsWith(".skylist", ignoreCase = true) ||
+                                            seg.endsWith(".csv", ignoreCase = true) ||
+                                            seg.endsWith(".txt", ignoreCase = true)
+                                    )
+                        }
+
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: return@withContext null
                     stream.use { input ->
@@ -101,23 +125,23 @@ actual fun rememberCsvFilePicker(
                             val read = input.read(buffer)
                             if (read < 0) break
                             total += read
-                            if (total > MAX_CSV_IMPORT_BYTES) {
+                            if (total > MAX_IMPORT_FILE_BYTES) {
                                 return@withContext FilePickError.TOO_LARGE
                             }
                             out.write(buffer, 0, read)
                         }
-                        out.toString(Charsets.UTF_8.name())
+                        PickedImportFile(fileName, decodeUtf8OrWindows1252(out.toByteArray()))
                     }
                 }
                 when (result) {
-                    is String -> currentOnFilePicked(result)
+                    is PickedImportFile -> currentOnFilePicked(result.name, result.content)
                     is FilePickError -> currentOnError(result)
                     else -> currentOnError(FilePickError.READ_FAILED)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("AndroidPlatformShare", "Failed to read imported CSV: ${e.message}")
+                Log.e("AndroidPlatformShare", "Failed to read imported file: ${e.message}")
                 currentOnError(FilePickError.READ_FAILED)
             }
         }
@@ -126,17 +150,9 @@ actual fun rememberCsvFilePicker(
     return remember(launcher) {
         {
             try {
-                launcher.launch(
-                    arrayOf(
-                        "text/csv",
-                        "text/comma-separated-values",
-                        "text/plain",
-                        "application/csv",
-                        "*/*"
-                    )
-                )
+                launcher.launch(arrayOf("*/*"))
             } catch (e: Exception) {
-                Log.e("AndroidPlatformShare", "Failed to launch CSV picker: ${e.message}")
+                Log.e("AndroidPlatformShare", "Failed to launch file picker: ${e.message}")
                 currentOnError(FilePickError.READ_FAILED)
             }
         }
