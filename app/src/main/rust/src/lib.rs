@@ -1366,12 +1366,10 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_processTelescopeData<'
     let controller_opt = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
     if let Some(controller_lock) = controller_opt {
         if let Ok(data_bytes) = env.convert_byte_array(&data) {
-            if let Ok(mut controller) = controller_lock.write() {
-                let response = controller.process_client_data(&data_bytes);
-                if !response.is_empty() {
-                    if let Ok(j_array) = env.byte_array_from_slice(&response) {
-                        return j_array.into_raw();
-                    }
+            let mut controller = controller_lock.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(response) = controller.process_client_data(&data_bytes) {
+                if let Ok(j_array) = env.byte_array_from_slice(&response) {
+                    return j_array.into_raw();
                 }
             }
         }
@@ -1384,15 +1382,10 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_resetTelescopeServer<'
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) {
-    if let Some(_engine_state_arc) = lock_or_recover(&ENGINE_STATE, "ENGINE_STATE").clone() {
-        // Clear per-connection parser buffer and client dialect flag on reconnect.
-        let controller_opt = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
-        if let Some(controller_lock) = controller_opt {
-            if let Ok(mut controller) = controller_lock.write() {
-                controller.client_buffer.clear();
-                controller.is_stellarium = false;
-            }
-        }
+    let controller_opt = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
+    if let Some(controller_lock) = controller_opt {
+        let mut controller = controller_lock.write().unwrap_or_else(|e| e.into_inner());
+        controller.on_new_connection();
     }
 }
 

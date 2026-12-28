@@ -19,8 +19,10 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructTimeval
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -230,7 +232,6 @@ class OliveService : Service() {
 
     private var lx200Thread: Thread? = null
     private var lx200Fd: FileDescriptor? = null
-    private var lastLx200DisconnectTime: Long = 0
 
     private var alpacaThread: Thread? = null
     private var alpacaThreadV6: Thread? = null
@@ -251,16 +252,58 @@ class OliveService : Service() {
                     try {
                         val clientFd = Os.accept(fd, null)
 
-                        val now = System.currentTimeMillis()
-                        if (now - lastLx200DisconnectTime > 5000) {
-                            OliveEngine.resetTelescopeServer()
-                        }
+                        OliveEngine.resetTelescopeServer()
                         var inputStream: ParcelFileDescriptor.AutoCloseInputStream? = null
                         var outputStream: ParcelFileDescriptor.AutoCloseOutputStream? = null
                         var readPfd: ParcelFileDescriptor? = null
                         var writePfd: ParcelFileDescriptor? = null
                         var ownsClientFd = true
                         try {
+                            try {
+                                Os.setsockoptTimeval(
+                                    clientFd,
+                                    OsConstants.SOL_SOCKET,
+                                    OsConstants.SO_RCVTIMEO,
+                                    StructTimeval.fromMillis(1000L)
+                                )
+                                Os.setsockoptInt(
+                                    clientFd,
+                                    OsConstants.IPPROTO_TCP,
+                                    OsConstants.TCP_NODELAY,
+                                    1
+                                )
+                            } catch (e: Exception) {
+                                Log.w("OliveService", "Failed to configure LX200 socket options", e)
+                            }
+                            try {
+                                Os.setsockoptInt(
+                                    clientFd,
+                                    OsConstants.SOL_SOCKET,
+                                    OsConstants.SO_KEEPALIVE,
+                                    1
+                                )
+                                // Linux UAPI IPPROTO_TCP keepalive options (not exposed in OsConstants).
+                                Os.setsockoptInt(
+                                    clientFd,
+                                    OsConstants.IPPROTO_TCP,
+                                    4,
+                                    15
+                                ) // TCP_KEEPIDLE
+                                Os.setsockoptInt(
+                                    clientFd,
+                                    OsConstants.IPPROTO_TCP,
+                                    5,
+                                    5
+                                )  // TCP_KEEPINTVL
+                                Os.setsockoptInt(
+                                    clientFd,
+                                    OsConstants.IPPROTO_TCP,
+                                    6,
+                                    3
+                                )  // TCP_KEEPCNT
+                            } catch (e: Exception) {
+                                Log.w("OliveService", "Failed to configure LX200 TCP keepalive", e)
+                            }
                             readPfd = ParcelFileDescriptor.dup(clientFd)
                             inputStream = ParcelFileDescriptor.AutoCloseInputStream(readPfd)
                             readPfd = null
@@ -277,21 +320,39 @@ class OliveService : Service() {
 
                             val buffer = ByteArray(1024)
                             while (!Thread.currentThread().isInterrupted) {
-                                val bytesRead = inputStream.read(buffer)
+                                val bytesRead = try {
+                                    inputStream.read(buffer)
+                                } catch (e: Exception) {
+                                    val errno = (e.cause as? ErrnoException)?.errno
+                                        ?: (e as? ErrnoException)?.errno
+                                    if (errno == OsConstants.EAGAIN) 0 else throw e
+                                }
                                 if (bytesRead == -1) break
-                                if (bytesRead > 0) {
-                                    val data = buffer.copyOfRange(0, bytesRead)
-                                    val response = OliveEngine.processTelescopeData(data)
-                                    if (response != null && response.isNotEmpty()) {
-                                        outputStream.write(response)
-                                        outputStream.flush()
-                                    }
+                                // 1 s SO_RCVTIMEO tick (IoBridge returns 0 on EAGAIN): re-check interrupt, keep client open.
+                                if (bytesRead == 0) continue
+                                val data = buffer.copyOfRange(0, bytesRead)
+                                val response = OliveEngine.processTelescopeData(data) ?: break
+                                if (response.isNotEmpty()) {
+                                    outputStream.write(response)
+                                    outputStream.flush()
                                 }
                             }
                         } catch (e: Exception) {
-                            Log.e("OliveService", "LX200 error during connection", e)
+                            val errno =
+                                (e.cause as? ErrnoException)?.errno ?: (e as? ErrnoException)?.errno
+                            if (errno == OsConstants.ECONNRESET ||
+                                errno == OsConstants.EPIPE ||
+                                errno == OsConstants.ECONNABORTED ||
+                                errno == OsConstants.ETIMEDOUT
+                            ) {
+                                Log.d(
+                                    "OliveService",
+                                    "LX200 connection closed (errno=$errno)"
+                                )
+                            } else {
+                                Log.e("OliveService", "LX200 error during connection", e)
+                            }
                         } finally {
-                            lastLx200DisconnectTime = System.currentTimeMillis()
                             closeQuietly(inputStream)
                             closeQuietly(outputStream)
                             closeQuietly(readPfd)
