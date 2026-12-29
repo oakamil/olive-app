@@ -314,4 +314,30 @@ class AstrometryPrecessionTest {
         val [southSunDelta, southPoleDelta] = projectSteps(latDeg = -35.0)
         assertTrue(southSunDelta.x < 0f && southPoleDelta.y > 0f)
     }
+
+    @Test
+    fun celestialPolesAndAltAzGuidanceOffsets() {
+        val epoch = utcEpochMs(2026, 12, 29, 8, 0)
+        val [lat, lon] = 37.7749 to -122.4194
+        val frame = AstrometryUtils.horizontalFrame(lat, lon, epoch)
+        val [ncpRa, ncpDec] = AstrometryUtils.celestialPoleRaDecJ2000(epoch, isNorth = true)
+        val [scpRa, scpDec] = AstrometryUtils.celestialPoleRaDecJ2000(epoch, isNorth = false)
+        val [nAz, nAlt] = frame.raDecToAltAz(ncpRa, ncpDec)
+        val [sAz, sAlt] = frame.raDecToAltAz(scpRa, scpDec)
+        assertEquals(lat, nAlt, 1e-7)
+        assertEquals(-lat, sAlt, 1e-7)
+        assertTrue(angularDiffDeg(0.0, nAz) < 1e-6 && angularDiffDeg(180.0, sAz) < 1e-6)
+
+        for (curAz in listOf(3.0, 357.0)) {
+            val [curRa, curDec] = frame.altAzToRaDec(curAz, lat - 2.0)
+            val [dAz, dAlt, angle] = AstrometryUtils.calculateAltAzGuidanceOffsets(
+                curRa, curDec, ncpRa, ncpDec, lat, lon, epoch
+            )
+            val expectedDAz = if (curAz < 180.0) -3.0 else 3.0
+            assertEquals(expectedDAz, dAz, 1e-5)
+            assertEquals(2.0, dAlt, 1e-5)
+            val expectedAngle = atan2(-expectedDAz * cos((lat - 2.0) * PI / 180.0), 2.0) * 180.0 / PI
+            assertEquals(expectedAngle, angle, 1e-5)
+        }
+    }
 }

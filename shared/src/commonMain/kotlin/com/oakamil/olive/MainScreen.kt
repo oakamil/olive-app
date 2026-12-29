@@ -217,7 +217,7 @@ fun MainScreen(
         ) {
             GuidanceDisplay(
                 viewModel.engineStats,
-                viewModel.guidanceMode == "alt_az",
+                viewModel.effectiveGuidanceIsAltAz,
                 isLowPowerMode = true,
                 isImuEnabled = settingsManager.motionSensorMode != 0,
                 isCompactLayout = false

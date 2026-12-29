@@ -22,11 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -72,30 +69,20 @@ fun GuidanceDisplay(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
+        val hasTarget = stats.targetRa != null && stats.targetDec != null
         val rot = if (isAltAz) stats.offsetAz else stats.offsetRa
         val tilt = if (isAltAz) stats.offsetAlt else stats.offsetDec
-        val angle = stats.offsetAngle
-
-        var lastRot by remember { mutableStateOf<Double?>(null) }
-        var lastTilt by remember { mutableStateOf<Double?>(null) }
-        var lastAngle by remember { mutableStateOf<Double?>(null) }
-
-        LaunchedEffect(rot, tilt, angle, stats.targetRa, stats.targetDec, stats.status) {
-            if (stats.targetRa == null || stats.targetDec == null) {
-                lastRot = null
-                lastTilt = null
-                lastAngle = null
-            } else {
-                if (rot != null) lastRot = rot
-                if (tilt != null) lastTilt = tilt
-                if (angle != null) lastAngle = angle
+        val latched = remember(stats.targetRa, stats.targetDec, isAltAz) { arrayOfNulls<Double>(3) }
+        SideEffect {
+            if (hasTarget) {
+                if (rot != null) latched[0] = rot
+                if (tilt != null) latched[1] = tilt
+                stats.offsetAngle?.let { latched[2] = it }
             }
         }
-
-        val hasTarget = stats.targetRa != null && stats.targetDec != null
-        val displayRot = lastRot
-        val displayTilt = lastTilt
-        val displayAngle = lastAngle
+        val displayRot = if (hasTarget) rot ?: latched[0] else null
+        val displayTilt = if (hasTarget) tilt ?: latched[1] else null
+        val displayAngle = if (hasTarget) stats.offsetAngle ?: latched[2] else null
 
         if (!hasTarget) {
             val extColors = LocalOliveExtendedColors.current

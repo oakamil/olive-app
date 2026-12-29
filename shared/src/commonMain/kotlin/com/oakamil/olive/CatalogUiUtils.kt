@@ -542,12 +542,25 @@ fun findTappedSkyObject(
     maxHitRadiusPx: Float,
     iconBiasPx: Float = 0f,
     labelInflatePx: Float = 12f
-): CatalogObject? {
+): CatalogObject? = findTappedSkyObjectHit(
+    items, stars, starXs, starYs, tapOffset, maxHitRadiusPx, iconBiasPx, labelInflatePx
+)?.first
+
+fun findTappedSkyObjectHit(
+    items: List<PlacedCatalogItem>,
+    stars: List<CatalogObject>,
+    starXs: List<Float>,
+    starYs: List<Float>,
+    tapOffset: Offset,
+    maxHitRadiusPx: Float,
+    iconBiasPx: Float = 0f,
+    labelInflatePx: Float = 12f
+): Pair<CatalogObject, Float>? {
     // 1. Direct hit on inflated label text
     for (item in items) {
         if (item.obj.isSunObject()) continue
         if (item.labelRect?.inflate(labelInflatePx)?.contains(tapOffset) == true) {
-            return item.obj
+            return item.obj to 0f
         }
     }
 
@@ -558,7 +571,7 @@ fun findTappedSkyObject(
         if (item.obj.isSunObject()) continue
         val dist = hypot(item.screenX - tapOffset.x, item.screenY - tapOffset.y)
         if (item.discRadiusPx > 0f && dist <= item.discRadiusPx) {
-            return item.obj
+            return item.obj to 0f
         }
         if (dist < maxHitRadiusPx && dist < minCatDist) {
             minCatDist = dist
@@ -586,10 +599,12 @@ fun findTappedSkyObject(
 
     return when {
         closestCat != null && closestStar != null ->
-            if (minStarDist + iconBiasPx < minCatDist) closestStar else closestCat
+            if (minStarDist + iconBiasPx < minCatDist) closestStar to minStarDist
+            else closestCat to minCatDist
 
-        closestCat != null -> closestCat
-        else -> closestStar
+        closestCat != null -> closestCat to minCatDist
+        closestStar != null -> closestStar to minStarDist
+        else -> null
     }
 }
 

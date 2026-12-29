@@ -638,6 +638,7 @@ fun ObjectInfoPopup(
     altAz: AltAz? = null,
     onCloseToMap: () -> Unit = onDismiss,
     initialObservationsExpanded: Boolean = false,
+    pushOnlyTitle: String? = null,
 ) {
     val extColors = LocalOliveExtendedColors.current
     val coroutineScope = rememberCoroutineScope()
@@ -677,7 +678,8 @@ fun ObjectInfoPopup(
         coLocatedReady = true
     }
 
-    val title = catalogObject?.displayName ?: stringResource(
+    val isPushOnly = pushOnlyTitle != null
+    val title = pushOnlyTitle ?: catalogObject?.displayName ?: stringResource(
         Res.string.format_ra_dec,
         String.format("%.2f", coords.first),
         String.format("%.2f", coords.second),
@@ -687,10 +689,12 @@ fun ObjectInfoPopup(
         UserDatabase.targetRefFrom(catalogObject, coords, title)
     }
 
-    LaunchedEffect(targetRef, coLocatedReady, coLocated, viewModel.userDataVersion) {
-        memberListIds = viewModel.getListIdsContainingObject(targetRef)
-        if (coLocatedReady) {
-            targetObservations = viewModel.getObservationsForTarget(targetRef, coLocated)
+    if (!isPushOnly) {
+        LaunchedEffect(targetRef, coLocatedReady, coLocated, viewModel.userDataVersion) {
+            memberListIds = viewModel.getListIdsContainingObject(targetRef)
+            if (coLocatedReady) {
+                targetObservations = viewModel.getObservationsForTarget(targetRef, coLocated)
+            }
         }
     }
 
@@ -702,12 +706,16 @@ fun ObjectInfoPopup(
     val isRunning = viewModel.isEngineRunning
     val isAbove = altAz == null || altAz.alt >= 0.0
     val isSelectedTarget = isRunning && stats.isTargetMatch(coords.first, coords.second)
-    val isMountActiveOrPending = viewModel.isMountActiveOrPending
+    val useMountGoTo = !isPushOnly && viewModel.isMountActiveOrPending
     val showGoToButton = isAbove && isRunning &&
-            if (isMountActiveOrPending) !(isSelectedTarget && stats.mountState.isSlewActive)
+            if (useMountGoTo) !(isSelectedTarget && stats.mountState.isSlewActive)
             else !isSelectedTarget && stats.ra != null && stats.dec != null
-    val isGoToEnabled = viewModel.canTriggerGoToNow
-    val canAlign = isAbove && isRunning && stats.isCoordInCameraView(coords.first, coords.second)
+    val isGoToEnabled = isPushOnly || viewModel.canTriggerGoToNow
+    val canAlign =
+        !isPushOnly && isAbove && isRunning && stats.isCoordInCameraView(
+            coords.first,
+            coords.second
+        )
 
     InfoPopup(
         title = title,
@@ -735,7 +743,7 @@ fun ObjectInfoPopup(
                         modifier = itemModifier,
                         icon = Icons.Default.GpsFixed,
                         label = stringResource(
-                            if (isMountActiveOrPending) Res.string.btn_goto else Res.string.btn_push_to
+                            if (useMountGoTo) Res.string.btn_goto else Res.string.btn_push_to
                         ),
                         enabled = isGoToEnabled,
                         iconSize = 24.dp,
@@ -743,11 +751,19 @@ fun ObjectInfoPopup(
                         labelColor = MaterialTheme.colorScheme.primary,
                         singleLine = true,
                         onClick = {
-                            viewModel.setGoToTarget(
-                                coords.first,
-                                coords.second,
-                                targetKey = targetRef.objectKey
-                            )
+                            if (pushOnlyTitle != null) {
+                                viewModel.setPushOnlyTarget(
+                                    coords.first,
+                                    coords.second,
+                                    pushOnlyTitle
+                                )
+                            } else {
+                                viewModel.setGoToTarget(
+                                    coords.first,
+                                    coords.second,
+                                    targetKey = targetRef.objectKey
+                                )
+                            }
                             onCloseToMap()
                         },
                     )
@@ -766,7 +782,7 @@ fun ObjectInfoPopup(
                         modifier = itemModifier,
                         icon = Icons.Default.Stop,
                         label = stringResource(
-                            if (stats.mountState.isSlewActive) Res.string.btn_abort_slew
+                            if (!isPushOnly && stats.mountState.isSlewActive) Res.string.btn_abort_slew
                             else Res.string.btn_stop
                         ),
                         iconSize = 24.dp,
@@ -778,50 +794,52 @@ fun ObjectInfoPopup(
                         },
                     )
                 }
-                IconBarItem(
-                    modifier = itemModifier,
-                    icon = if (inAnyManualList) {
-                        Icons.AutoMirrored.Outlined.PlaylistAddCheck
-                    } else {
-                        Icons.AutoMirrored.Outlined.PlaylistAdd
-                    },
-                    label = stringResource(Res.string.btn_lists),
-                    iconSize = 24.dp,
-                    iconTint = if (inAnyManualList) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    labelColor = if (inAnyManualList) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    onClick = {
-                        if (manualLists.isEmpty()) {
-                            showCreateListPrompt = true
+                if (!isPushOnly) {
+                    IconBarItem(
+                        modifier = itemModifier,
+                        icon = if (inAnyManualList) {
+                            Icons.AutoMirrored.Outlined.PlaylistAddCheck
                         } else {
-                            showListPicker = true
-                        }
-                    },
-                )
-                IconBarItem(
-                    modifier = itemModifier,
-                    icon = Icons.Outlined.EditNote,
-                    label = stringResource(Res.string.btn_log),
-                    iconSize = 24.dp,
-                    iconTint = if (hasObservations) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    labelColor = if (hasObservations) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    onClick = { showLogObservationDialog = true },
-                )
+                            Icons.AutoMirrored.Outlined.PlaylistAdd
+                        },
+                        label = stringResource(Res.string.btn_lists),
+                        iconSize = 24.dp,
+                        iconTint = if (inAnyManualList) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        labelColor = if (inAnyManualList) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        onClick = {
+                            if (manualLists.isEmpty()) {
+                                showCreateListPrompt = true
+                            } else {
+                                showListPicker = true
+                            }
+                        },
+                    )
+                    IconBarItem(
+                        modifier = itemModifier,
+                        icon = Icons.Outlined.EditNote,
+                        label = stringResource(Res.string.btn_log),
+                        iconSize = 24.dp,
+                        iconTint = if (hasObservations) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        labelColor = if (hasObservations) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        onClick = { showLogObservationDialog = true },
+                    )
+                }
             }
         },
     ) {
@@ -893,7 +911,7 @@ fun ObjectInfoPopup(
                     formatAltAz(it.alt, it.az),
                 )
             }
-            if (isSelectedTarget && stats.mountState.isEnabled) {
+            if (!isPushOnly && isSelectedTarget && stats.mountState.isEnabled) {
                 MountStatusRows(stats = stats)
             }
             metadata?.notes?.let { notes ->
@@ -1336,13 +1354,17 @@ private fun ObservingListLinkRow(
 }
 
 @Composable
-fun formatAltAz(altDeg: Double, azDeg: Double): String =
-    stringResource(
+fun formatAltAz(altDeg: Double, azDeg: Double): String {
+    val safeAlt = if (abs(altDeg) < 0.05) 0.0 else altDeg
+    val wrappedAz = ((azDeg % 360.0) + 360.0) % 360.0
+    val safeAz = if (wrappedAz >= 359.95) 0.0 else wrappedAz
+    return stringResource(
         Res.string.format_alt_az,
-        String.format("%.1f", altDeg),
-        String.format("%.1f", azDeg),
-        localizedCompassDirection(azDeg)
+        String.format("%.1f", safeAlt),
+        String.format("%.1f", safeAz),
+        localizedCompassDirection(safeAz)
     )
+}
 
 data class SplitDegreeCoord(
     val isPositive: Boolean,

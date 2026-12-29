@@ -534,6 +534,38 @@ object AstrometryUtils {
     }
 
     /**
+     * Returns the J2000/ICRS `(raDeg, decDeg)` of the true North or South Celestial Pole of date
+     * at [epochMs] (`v_J2000 = P^T * (0, 0, ±1)`).
+     */
+    fun celestialPoleRaDecJ2000(epochMs: Long, isNorth: Boolean): Pair<Double, Double> {
+        val [x, y, z] = PrecessionMatrix.forEpochMs(epochMs)
+            .dateToJ2000(0.0, 0.0, if (isNorth) 1.0 else -1.0)
+        return vectorToRaDec(x, y, z)
+    }
+
+    /**
+     * Computes Alt/Az Push-To guidance offsets `(offsetAzDeg, offsetAltDeg, offsetAngleDeg)`
+     * from J2000 `(curRaDeg, curDecDeg)` to J2000 `(targetRaDeg, targetDecDeg)`, matching
+     * `olive-engine`'s `GuidanceDisplay` sign convention.
+     */
+    fun calculateAltAzGuidanceOffsets(
+        curRaDeg: Double,
+        curDecDeg: Double,
+        targetRaDeg: Double,
+        targetDecDeg: Double,
+        latDeg: Double,
+        lonDeg: Double,
+        epochMs: Long
+    ): Triple<Double, Double, Double> {
+        val frame = horizontalFrame(latDeg, lonDeg, epochMs)
+        val [curAz, curAlt] = frame.raDecToAltAz(curRaDeg, curDecDeg)
+        val [tAz, tAlt] = frame.raDecToAltAz(targetRaDeg, targetDecDeg)
+        val dAlt = tAlt - curAlt
+        val dAz = normalizeDeg360(tAz - curAz).let { if (it > 180.0) it - 360.0 else it }
+        return Triple(dAz, dAlt, atan2(-dAz * cos(curAlt * DEG_TO_RAD), dAlt) * RAD_TO_DEG)
+    }
+
+    /**
      * Creates a CatalogObject representing the Sun at the given epoch timestamp.
      */
     fun getSun(epochMs: Long): CatalogObject {

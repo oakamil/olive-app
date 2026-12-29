@@ -746,7 +746,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 GuidanceDisplay(
                                     viewModel.engineStats,
-                                    settingsManager.guidanceMode == "alt_az",
+                                    viewModel.effectiveGuidanceIsAltAz,
                                     false,
                                     settingsManager.motionSensorMode != 0
                                 )

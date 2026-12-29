@@ -203,7 +203,7 @@ private data class SkyQueryKey(
  *   (`SkyQueryKey`) when `fov < 60°` to stream deeper stars/DSOs during pan/zoom.
  * - Draw passes run in painter's order (0: HiPS sky background, 1–5: horizon/cardinals/zenith/
  *   constellations, 6: warped live camera FOV preview, 7: catalog items & decrowded stars,
- *   8–11: alignment reticle, target marker/guide line, selection ring, user FOV circles).
+ *   8–11: alignment reticle, target marker/guideline, selection ring, user FOV circles).
  * - `layoutKey` caching gates projection, text measurement, and reticle/label/star decrowding so
  *   stationary redraws reuse pre-allocated buffers without per-frame heap churn.
  * - Gestures: pinch-zoom noise (`zoom !in 0.98f..1.02f`) preserves `skyMapCameraLocked`; explicit
@@ -404,10 +404,11 @@ fun SkyMapView(
 
     // Overlay & popup state
     var selectedObject by remember { mutableStateOf<CatalogObject?>(null) }
+    var selectedPoleIsNorth by remember { mutableStateOf<Boolean?>(null) }
     var showFullStats by remember { mutableStateOf(false) }
     var showTelescopeControlInfo by remember { mutableStateOf(false) }
     var targetPopup by remember {
-        mutableStateOf<Pair<Pair<Double, Double>, CatalogObject?>?>(null)
+        mutableStateOf<Triple<Pair<Double, Double>, CatalogObject?, String?>?>(null)
     }
     var showTimeBar by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -474,6 +475,7 @@ fun SkyMapView(
 
     LaunchedEffect(viewModel.simulatedTimeMs) {
         selectedObject = null
+        selectedPoleIsNorth = null
         targetPopup = null
     }
 
@@ -487,6 +489,7 @@ fun SkyMapView(
     LaunchedEffect(viewModel.isLowPowerMode) {
         if (viewModel.isLowPowerMode) {
             selectedObject = null
+            selectedPoleIsNorth = null
             targetPopup = null
             showFullStats = false
             showTelescopeControlInfo = false
@@ -497,6 +500,7 @@ fun SkyMapView(
         viewModel.isEngineRunning,
         targetRa,
         targetDec,
+        viewModel.pushOnlyTargetLabel,
         playback?.currentObject,
         playbackCurrentLive,
         solPlanets,
@@ -507,7 +511,7 @@ fun SkyMapView(
             showFullStats = false
             showTelescopeControlInfo = false
         }
-        if (hasActiveTarget) {
+        if (hasActiveTarget && viewModel.pushOnlyTargetLabel == null) {
             val playbackSnapshot = playback?.currentObject
             val playbackMatch = playbackCurrentLive?.takeIf { live ->
                 stats.isTargetMatch(live.ra, live.dec) ||
@@ -554,20 +558,21 @@ fun SkyMapView(
                 targetObject?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
             val currentPopup = targetPopup
             if (resolved != null && currentPopup != null && currentPopup.second == null &&
-                currentPopup.first == (targetRa to targetDec)
+                currentPopup.third == null && currentPopup.first == (targetRa to targetDec)
             ) {
-                targetPopup = currentPopup.first to resolved
+                targetPopup = Triple(currentPopup.first, resolved, null)
             }
         } else {
             targetObject = null
         }
     }
 
-    BackHandler(enabled = selectedObject != null || targetPopup != null || showFullStats || showTelescopeControlInfo || showTimeBar) {
+    BackHandler(enabled = selectedObject != null || selectedPoleIsNorth != null || targetPopup != null || showFullStats || showTelescopeControlInfo || showTimeBar) {
         when {
             showTelescopeControlInfo -> showTelescopeControlInfo = false
             showFullStats -> showFullStats = false
             targetPopup != null -> targetPopup = null
+            selectedPoleIsNorth != null -> selectedPoleIsNorth = null
             selectedObject != null -> selectedObject = null
             showTimeBar -> showTimeBar = false
         }
@@ -577,29 +582,30 @@ fun SkyMapView(
     val textScale = LocalOliveTextScale.current
     val zenithText = stringResource(Res.string.label_zenith)
     val nadirText = stringResource(Res.string.label_nadir)
-    val zenithTextLayout = remember(textMeasurer, zenithText, extColors, textScale) {
-        textMeasurer.measure(
-            text = zenithText,
-            style = TextStyle(
-                color = extColors.zenithNadir,
-                fontSize = (SkyMapTuning.ZENITH_NADIR_FONT_SIZE_SP * textScale).sp,
-                fontWeight = FontWeight.SemiBold,
-                shadow = Shadow.None,
-                textDecoration = TextDecoration.None
-            )
+    val ncpText = stringResource(Res.string.label_ncp)
+    val scpText = stringResource(Res.string.label_scp)
+    val ncpFullTitle = stringResource(Res.string.title_north_celestial_pole)
+    val scpFullTitle = stringResource(Res.string.title_south_celestial_pole)
+    val refTextStyle = remember(extColors, textScale) {
+        TextStyle(
+            color = extColors.zenithNadir,
+            fontSize = (SkyMapTuning.ZENITH_NADIR_FONT_SIZE_SP * textScale).sp,
+            fontWeight = FontWeight.SemiBold,
+            shadow = Shadow.None,
+            textDecoration = TextDecoration.None
         )
     }
-    val nadirTextLayout = remember(textMeasurer, nadirText, extColors, textScale) {
-        textMeasurer.measure(
-            text = nadirText,
-            style = TextStyle(
-                color = extColors.zenithNadir,
-                fontSize = (SkyMapTuning.ZENITH_NADIR_FONT_SIZE_SP * textScale).sp,
-                fontWeight = FontWeight.SemiBold,
-                shadow = Shadow.None,
-                textDecoration = TextDecoration.None
-            )
-        )
+    val zenithTextLayout = remember(textMeasurer, zenithText, refTextStyle) {
+        textMeasurer.measure(zenithText, refTextStyle)
+    }
+    val nadirTextLayout = remember(textMeasurer, nadirText, refTextStyle) {
+        textMeasurer.measure(nadirText, refTextStyle)
+    }
+    val ncpTextLayout = remember(textMeasurer, ncpText, refTextStyle) {
+        textMeasurer.measure(ncpText, refTextStyle)
+    }
+    val scpTextLayout = remember(textMeasurer, scpText, refTextStyle) {
+        textMeasurer.measure(scpText, refTextStyle)
     }
     val cardinalLabels = mapOf(
         "N" to stringResource(Res.string.dir_north),
@@ -854,6 +860,7 @@ fun SkyMapView(
     val lastCatalogLayoutKey = remember { arrayOfNulls<Any>(1) }
     val solarLayoutIndices = remember { IntArray(2) { -1 } }
     val moonLayoutAngles = remember { FloatArray(2) }
+    val drawnPoleCoords = remember { FloatArray(4) { Float.NaN } }
 
     // Reusable Path and Array buffers to eliminate per-frame 60 FPS draw allocations
     val horizonPath = remember { Path() }
@@ -1060,9 +1067,10 @@ fun SkyMapView(
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { tapOffset ->
+                        val maxHitPx = 36.dp.toPx()
                         val tapDsoScale =
                             SkyMapTuning.dsoScaleForFov(viewModel.skyMapFov) * viewModel.textSize.scale
-                        val tapped = findTappedSkyObject(
+                        val hit = findTappedSkyObjectHit(
                             items = if (drawnPlaybackMarkers.isEmpty()) {
                                 placedCatalogItems
                             } else {
@@ -1072,11 +1080,35 @@ fun SkyMapView(
                             starXs = placedStarXs,
                             starYs = placedStarYs,
                             tapOffset = tapOffset,
-                            maxHitRadiusPx = 36.dp.toPx(),
+                            maxHitRadiusPx = maxHitPx,
                             iconBiasPx = (SkyMapTuning.BASE_DSO_ICON_SIZE_DP * tapDsoScale * 0.75f).toPx()
                         )
-                        if (tapped != null) {
+                        val tapped = hit?.first
+                        val armPx = 10.dp.toPx()
+                        val labelLeadPx = 11.dp.toPx()
+                        var pickedPoleIsNorth: Boolean? = null
+                        var bestPoleDist = minOf(maxHitPx, hit?.second ?: maxHitPx)
+                        for (poleIdx in 0..1) {
+                            val px = drawnPoleCoords[poleIdx * 2]
+                            if (!px.isNaN()) {
+                                val py = drawnPoleCoords[poleIdx * 2 + 1]
+                                val layout = if (poleIdx == 0) ncpTextLayout else scpTextLayout
+                                val onPole = abs(tapOffset.y - py) <= armPx &&
+                                        tapOffset.x in (px - armPx)..(px + labelLeadPx + layout.size.width)
+                                val d =
+                                    if (onPole) -1f else hypot(px - tapOffset.x, py - tapOffset.y)
+                                if (d < bestPoleDist) {
+                                    bestPoleDist = d
+                                    pickedPoleIsNorth = poleIdx == 0
+                                }
+                            }
+                        }
+                        if (pickedPoleIsNorth != null) {
+                            selectedPoleIsNorth = pickedPoleIsNorth
+                            selectedObject = null
+                        } else if (tapped != null) {
                             selectedObject = tapped
+                            selectedPoleIsNorth = null
                         }
                         // Tapping empty space does nothing (preserves selection until dismissed)
                     }
@@ -1095,6 +1127,7 @@ fun SkyMapView(
 
             placedLabelRects.clear()
             placedReticleRects.clear()
+            drawnPoleCoords.fill(Float.NaN)
 
             // 0. Sky Background
             val isNightVision = viewModel.currentTheme != "blue"
@@ -1253,6 +1286,44 @@ fun SkyMapView(
                         color = extColors.zenithNadir,
                         topLeft = Offset(nLeft, nTop)
                     )
+                }
+
+                // North & South Celestial Poles (NCP / SCP)
+                for (poleIdx in 0..1) {
+                    val isNorth = poleIdx == 0
+                    val poleAz = if (isNorth) 0.0 else 180.0
+                    val poleAlt = if (isNorth) lat else -lat
+                    val polePt = projection.toScreenOffset(poleAz, poleAlt)
+                    if (polePt.isSpecified &&
+                        polePt.x in -50f..size.width + 50f &&
+                        polePt.y in -50f..size.height + 50f
+                    ) {
+                        val pX = polePt.x
+                        val pY = polePt.y
+                        drawnPoleCoords[poleIdx * 2] = pX
+                        drawnPoleCoords[poleIdx * 2 + 1] = pY
+                        val poleColor =
+                            if (poleAlt >= 0.0) extColors.zenithNadir else extColors.skyBelowHorizon
+                        val pGap = 2.5.dp.toPx()
+                        val pArm = 9.dp.toPx()
+                        val stroke = 1.5.dp.toPx()
+                        drawCircle(
+                            poleColor,
+                            4.dp.toPx(),
+                            Offset(pX, pY),
+                            style = strokeZenithCircle
+                        )
+                        drawLine(poleColor, Offset(pX - pArm, pY), Offset(pX - pGap, pY), stroke)
+                        drawLine(poleColor, Offset(pX + pGap, pY), Offset(pX + pArm, pY), stroke)
+                        drawLine(poleColor, Offset(pX, pY - pArm), Offset(pX, pY - pGap), stroke)
+                        drawLine(poleColor, Offset(pX, pY + pGap), Offset(pX, pY + pArm), stroke)
+                        val poleLayout = if (isNorth) ncpTextLayout else scpTextLayout
+                        drawText(
+                            poleLayout,
+                            poleColor,
+                            Offset(pX + 11.dp.toPx(), pY - poleLayout.size.height / 2f)
+                        )
+                    }
                 }
             }
 
@@ -2077,7 +2148,7 @@ fun SkyMapView(
                         strokeWidth = stroke
                     )
 
-                    // Guide line from camera boresight/alignment reticle to target (only during active GoTo/Push-To)
+                    // Guideline from camera boresight/alignment reticle to target (only during active GoTo/Push-To)
                     if (hasActiveTarget) {
                         val guideStart = alignPt ?: projectCameraBoresight()
 
@@ -2096,7 +2167,19 @@ fun SkyMapView(
 
             // 10. Selected Object Highlight Ring
             val selObj = selectedObject
-            if (selObj != null) {
+            val selPoleNorth = selectedPoleIsNorth
+            if (selPoleNorth != null) {
+                val idx = if (selPoleNorth) 0 else 2
+                val px = drawnPoleCoords[idx]
+                if (!px.isNaN()) {
+                    drawCircle(
+                        color = extColors.selectedRing,
+                        radius = maxOf(iconSize * 0.75f, 11.dp.toPx()),
+                        center = Offset(px, drawnPoleCoords[idx + 1]),
+                        style = strokeSelectionCircle
+                    )
+                }
+            } else if (selObj != null) {
                 var selItem: PlacedCatalogItem? = null
                 for (i in placedCatalogItems.indices) {
                     val item = placedCatalogItems[i]
@@ -2668,11 +2751,13 @@ fun SkyMapView(
                 if (hasActiveTarget || playback != null) {
                     val guidanceWidth = 88.dp * 16f / 9f
                     val targetDisplayName = if (hasActiveTarget) {
-                        targetObject?.skyMapLabel ?: stringResource(
-                            Res.string.format_ra_dec,
-                            String.format("%.2f", targetRa),
-                            String.format("%.2f", targetDec)
-                        )
+                        viewModel.pushOnlyTargetLabel
+                            ?: targetObject?.skyMapLabel
+                            ?: stringResource(
+                                Res.string.format_ra_dec,
+                                String.format("%.2f", targetRa),
+                                String.format("%.2f", targetDec)
+                            )
                     } else {
                         playbackCurrentLive?.skyMapLabel.orEmpty()
                     }
@@ -2801,10 +2886,12 @@ fun SkyMapView(
                                         else -> null
                                     }
                                     if (coords != null) {
+                                        val pushLabel =
+                                            if (hasActiveTarget) viewModel.pushOnlyTargetLabel else null
                                         val obj =
                                             (if (hasActiveTarget) targetObject else playbackCurrentLive)
-                                                ?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
-                                        targetPopup = coords to obj
+                                                ?.takeUnless { pushLabel != null || it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL }
+                                        targetPopup = Triple(coords, obj, pushLabel)
                                     }
                                 },
                             colors = CardDefaults.cardColors(
@@ -2887,7 +2974,7 @@ fun SkyMapView(
                                 ) {
                                     GuidanceDisplay(
                                         stats = stats,
-                                        isAltAz = viewModel.guidanceMode == "alt_az",
+                                        isAltAz = viewModel.effectiveGuidanceIsAltAz,
                                         isLowPowerMode = false,
                                         isImuEnabled = viewModel.settingsManager.motionSensorMode != 0,
                                         isCompactLayout = false
@@ -2949,30 +3036,44 @@ fun SkyMapView(
             )
         }
 
-        // Selected Object Info Popup
-        val obj = selectedObject?.let { sel ->
-            if (sel.isMoonObject()) solPlanets.firstOrNull { it.isMoonObject() } ?: sel else sel
-        }
-        if (obj != null) {
+        // Selected Object / Celestial Pole Info Popup
+        val activePoleNorth = selectedPoleIsNorth?.takeIf { hasValidLocation }
+        val obj = if (activePoleNorth == null) {
+            selectedObject?.let { sel ->
+                if (sel.isMoonObject()) solPlanets.firstOrNull { it.isMoonObject() } ?: sel else sel
+            }
+        } else null
+        if (activePoleNorth != null || obj != null) {
+            val coords = if (activePoleNorth != null) {
+                AstrometryUtils.celestialPoleRaDecJ2000(effectiveTimeMs, activePoleNorth)
+            } else obj!!.ra to obj.dec
             ObjectInfoPopup(
-                coords = obj.ra to obj.dec,
-                catalogObject = obj.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL },
+                coords = coords,
+                catalogObject = obj?.takeUnless { it.catalogLabel == UserDatabase.CUSTOM_CATALOG_LABEL },
                 viewModel = viewModel,
                 timeMs = effectiveTimeMs,
-                onDismiss = { selectedObject = null },
-                altAz = calculateOptionalAltAz(
-                    viewModel.hasValidLocation,
-                    obj.ra,
-                    obj.dec,
-                    horizontalFrame
-                ),
+                onDismiss = {
+                    selectedPoleIsNorth = null
+                    selectedObject = null
+                },
+                altAz = if (activePoleNorth != null) {
+                    AltAz(if (activePoleNorth) lat else -lat, if (activePoleNorth) 0.0 else 180.0)
+                } else {
+                    calculateOptionalAltAz(
+                        hasValidLocation,
+                        coords.first,
+                        coords.second,
+                        horizontalFrame
+                    )
+                },
+                pushOnlyTitle = activePoleNorth?.let { if (it) ncpFullTitle else scpFullTitle },
             )
         }
 
         // Target Object Info Popup (opened by tapping Target Object Bubble; pinned to the tapped object)
         val activeTargetPopup = targetPopup
         if (activeTargetPopup != null) {
-            val [popupCoords, popupCatalogObj] = activeTargetPopup
+            val [popupCoords, popupCatalogObj, pushOnlyLabel] = activeTargetPopup
             ObjectInfoPopup(
                 coords = popupCoords,
                 catalogObject = popupCatalogObj,
@@ -2980,11 +3081,12 @@ fun SkyMapView(
                 timeMs = effectiveTimeMs,
                 onDismiss = { targetPopup = null },
                 altAz = calculateOptionalAltAz(
-                    viewModel.hasValidLocation,
+                    hasValidLocation,
                     popupCoords.first,
                     popupCoords.second,
                     horizontalFrame
                 ),
+                pushOnlyTitle = pushOnlyLabel,
             )
         }
 

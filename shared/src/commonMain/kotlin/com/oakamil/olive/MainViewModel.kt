@@ -1825,6 +1825,48 @@ open class MainViewModel(
     var activeGoToStoppedAlert by mutableStateOf<GoToStoppedAlert?>(null)
     internal var activeTargetName: String? = null
     private var lunarTargetCoords: Pair<Double, Double>? = null
+    private var pushOnlyTarget by mutableStateOf<Triple<Double, Double, String>?>(null)
+    private var clearedEngineTargetBeforePushOnly: Pair<Double, Double>? = null
+
+    @Volatile
+    private var pushOnlyStatsGeneration = 0L
+    private var lastRawEngineStats: EngineStats = EngineStats()
+
+    val pushOnlyTargetLabel: String? get() = pushOnlyTarget?.third
+    val effectiveGuidanceIsAltAz: Boolean
+        get() = guidanceMode == "alt_az" || (hasValidLocation && pushOnlyTarget != null)
+
+    private fun overlayPushOnlyTarget(raw: EngineStats): EngineStats {
+        val [tRa, tDec, _] = pushOnlyTarget ?: return raw
+        val lat = currentLat
+        val lon = currentLon
+        val offsets = if (lat != null && lon != null && isValidCoordinate(
+                lat,
+                lon
+            ) && raw.ra != null && raw.dec != null
+        ) {
+            AstrometryUtils.calculateAltAzGuidanceOffsets(
+                raw.ra, raw.dec, tRa, tDec, lat, lon, Clock.System.now().toEpochMilliseconds()
+            )
+        } else null
+        return raw.copy(
+            targetRa = tRa, targetDec = tDec,
+            offsetRa = null, offsetDec = null,
+            offsetAz = offsets?.first, offsetAlt = offsets?.second, offsetAngle = offsets?.third
+        )
+    }
+
+    private fun clearPushOnlyOverlay() {
+        clearedEngineTargetBeforePushOnly = null
+        if (pushOnlyTarget == null) return
+        pushOnlyTarget = null
+        engineStats = lastRawEngineStats.copy(
+            targetRa = null, targetDec = null,
+            offsetRa = null, offsetDec = null,
+            offsetAz = null, offsetAlt = null, offsetAngle = null
+        )
+    }
+
     private var statsJob: Job? = null
     private var frameJob: Job? = null
 
@@ -1858,19 +1900,29 @@ open class MainViewModel(
         }
     }
 
-    private fun applyStatsSnapshot(snapshot: StatsSnapshot) {
-        val prevStats = engineStats
-        engineStats = snapshot.stats
-        if (snapshot.stats.targetRa != null || !snapshot.stats.mountState.isEnabled) {
+    private fun applyStatsSnapshot(snapshot: StatsSnapshot, readGen: Long) {
+        val prevRawStats = lastRawEngineStats
+        val rawStats = snapshot.stats
+        lastRawEngineStats = rawStats
+        if (rawStats.targetRa == null || rawStats.targetDec == null) {
+            clearedEngineTargetBeforePushOnly = null
+        } else if (readGen == pushOnlyStatsGeneration &&
+            (rawStats.targetRa to rawStats.targetDec) != clearedEngineTargetBeforePushOnly
+        ) {
+            pushOnlyTarget = null
+            clearedEngineTargetBeforePushOnly = null
+        }
+        engineStats = overlayPushOnlyTarget(rawStats)
+        if (rawStats.targetRa != null || !rawStats.mountState.isEnabled || pushOnlyTarget != null) {
             activeGoToStoppedAlert = null
         } else {
             val isLunar =
-                lunarTargetCoords?.let { prevStats.isTargetMatch(it.first, it.second) } == true
-            detectGoToStoppedAlert(prevStats, snapshot.stats, activeTargetName, isLunar)?.let {
+                lunarTargetCoords?.let { prevRawStats.isTargetMatch(it.first, it.second) } == true
+            detectGoToStoppedAlert(prevRawStats, rawStats, activeTargetName, isLunar)?.let {
                 activeGoToStoppedAlert = it
             }
         }
-        if (prevStats.targetRa != snapshot.stats.targetRa || prevStats.targetDec != snapshot.stats.targetDec) {
+        if (prevRawStats.targetRa != rawStats.targetRa || prevRawStats.targetDec != rawStats.targetDec) {
             activeTargetName = null
         }
         snapshot.stats.focus?.let { calibratedFocus ->
@@ -1912,6 +1964,7 @@ open class MainViewModel(
             var lastStatsErrorTime = 0L
             while (isActive) {
                 try {
+                    val statsGen = pushOnlyStatsGeneration
                     val statsSnapshot = readStatsSnapshot()
                     val settingsSnapshot = readRealtimeSettings(
                         mode = activeMode,
@@ -1920,7 +1973,7 @@ open class MainViewModel(
                     )
                     withContext(Dispatchers.Main) {
                         if (isActive && isEngineRunning) {
-                            statsSnapshot?.let { applyStatsSnapshot(it) }
+                            statsSnapshot?.let { applyStatsSnapshot(it, statsGen) }
                             if (engineMode == activeMode) {
                                 applyRealtimeSettings(settingsSnapshot)
                             }
@@ -2019,6 +2072,10 @@ open class MainViewModel(
         activeGoToStoppedAlert = null
         activeTargetName = null
         lunarTargetCoords = null
+        pushOnlyTarget = null
+        clearedEngineTargetBeforePushOnly = null
+        pushOnlyStatsGeneration++
+        lastRawEngineStats = EngineStats()
     }
 
     private fun resetEngineUiState() {
@@ -2518,6 +2575,7 @@ open class MainViewModel(
         isLunar: Boolean = false
     ) {
         if (canTriggerGoToNow) {
+            clearPushOnlyOverlay()
             lunarTargetCoords = if (isLunar) ra to dec else null
             engine.setGoToTarget(ra, dec, epoch, isLunar)
             skyMapCenterTarget = null
@@ -2534,10 +2592,30 @@ open class MainViewModel(
         }
     }
 
+    fun setPushOnlyTarget(ra: Double, dec: Double, label: String) {
+        if (!isEngineRunning) return
+        activeListPlayback = null
+        lunarTargetCoords = null
+        activeGoToStoppedAlert = null
+        activeTargetName = null
+        clearedEngineTargetBeforePushOnly =
+            lastRawEngineStats.targetRa?.let { r -> lastRawEngineStats.targetDec?.let { r to it } }
+        if (engineStats.mountState.isSlewActive) abortMountSlew()
+        engine.clearGoToTarget()
+        pushOnlyStatsGeneration++
+        pushOnlyTarget = Triple(ra, dec, label)
+        engineStats = overlayPushOnlyTarget(lastRawEngineStats)
+        skyMapCenterTarget = null
+        skyMapCameraLocked = true
+        Log.i("MainViewModel", "Push-To Target set: RA=$ra, Dec=$dec, label=$label")
+    }
+
     private fun activatePlaybackObject(obj: CatalogObject) {
         if (isEngineRunning && canTriggerGoToNow) {
             applyGoToTarget(obj.ra, obj.dec, 2000.0, isLunar = obj.isMoonObject())
         } else {
+            lunarTargetCoords = null
+            clearPushOnlyOverlay()
             if (isEngineRunning) {
                 engine.clearGoToTarget()
             }
@@ -2631,6 +2709,7 @@ open class MainViewModel(
     fun clearGoToTarget() {
         activeListPlayback = null
         lunarTargetCoords = null
+        clearPushOnlyOverlay()
         if (isEngineRunning) {
             engine.clearGoToTarget()
             Log.i("MainViewModel", "GoTo Target cleared")
@@ -3168,7 +3247,7 @@ open class MainViewModel(
                 val matched = if (isDynamicOnlyRow[idx]) {
                     matchDynamic(cands)
                 } else {
-                    staticKeysByRow[idx].firstNotNullOfOrNull { (l, e) ->
+                    staticKeysByRow[idx].firstNotNullOfOrNull { [l, e] ->
                         staticByKey[UserDatabase.objectKey(l, e)]
                     } ?: if (row.objectIdType == null) matchDynamic(cands) else null
                 }
