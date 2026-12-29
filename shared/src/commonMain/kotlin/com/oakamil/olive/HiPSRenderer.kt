@@ -58,7 +58,8 @@ class EqToScreenProjector {
         fovDeg: Double,
         viewportWidth: Float,
         viewportHeight: Float,
-        frame: SkyHorizontalFrame
+        frame: SkyHorizontalFrame,
+        rotationRad: Double = 0.0
     ) {
         val minDim = minOf(viewportWidth, viewportHeight).toDouble()
         val clFov = if (fovDeg.isFinite()) fovDeg.coerceIn(0.1, 359.0) else 60.0
@@ -86,15 +87,29 @@ class EqToScreenProjector {
         fwdZ = fn * frame.nz + fe * frame.ez + sinAlt0 * frame.uz
 
         val rn = -sinAz0
-        rgtX = rn * frame.nx + cosAz0 * frame.ex
-        rgtY = rn * frame.ny + cosAz0 * frame.ey
-        rgtZ = rn * frame.nz + cosAz0 * frame.ez
+        val r0x = rn * frame.nx + cosAz0 * frame.ex
+        val r0y = rn * frame.ny + cosAz0 * frame.ey
+        val r0z = rn * frame.nz + cosAz0 * frame.ez
 
         val un = -sinAlt0 * cosAz0
         val ue = -sinAlt0 * sinAz0
-        upX = un * frame.nx + ue * frame.ex + cosAlt0 * frame.ux
-        upY = un * frame.ny + ue * frame.ey + cosAlt0 * frame.uy
-        upZ = un * frame.nz + ue * frame.ez + cosAlt0 * frame.uz
+        val u0x = un * frame.nx + ue * frame.ex + cosAlt0 * frame.ux
+        val u0y = un * frame.ny + ue * frame.ey + cosAlt0 * frame.uy
+        val u0z = un * frame.nz + ue * frame.ez + cosAlt0 * frame.uz
+
+        if (rotationRad != 0.0) {
+            val cosR = cos(rotationRad)
+            val sinR = sin(rotationRad)
+            rgtX = r0x * cosR + u0x * sinR
+            rgtY = r0y * cosR + u0y * sinR
+            rgtZ = r0z * cosR + u0z * sinR
+            upX = -r0x * sinR + u0x * cosR
+            upY = -r0y * sinR + u0y * cosR
+            upZ = -r0z * sinR + u0z * cosR
+        } else {
+            rgtX = r0x; rgtY = r0y; rgtZ = r0z
+            upX = u0x; upY = u0y; upZ = u0z
+        }
     }
 
     /** Project equatorial unit vector `(qx, qy, qz)` -> packed `screenX, screenY`. Returns `sinAlt`, or `Double.NaN` if antipode-culled. */
@@ -236,7 +251,8 @@ class HiPSRenderState {
             fovDeg = fovDeg,
             viewportWidth = w,
             viewportHeight = h,
-            frame = frame
+            frame = frame,
+            rotationRad = projection.rotationRad
         )
 
         tilePaint.colorFilter = if (isNightVision) NIGHT_VISION_FILTER else DAY_VISION_FILTER

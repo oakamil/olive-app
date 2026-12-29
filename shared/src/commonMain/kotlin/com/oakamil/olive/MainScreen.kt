@@ -422,7 +422,8 @@ fun MainScreen(
                     bottomOverlayInset = if (isWideLayout) 0.dp else actionBarHeightDp,
                     endOverlayInset = if (isWideLayout) actionBarWidthDp else 0.dp,
                     onEnterPipMode = if (capabilities.supportsPip) onEnterPipMode else null,
-                    onManualSlewPointerChange = { activeJoystickPointerId[0] = it }
+                    onManualSlewPointerChange = { activeJoystickPointerId[0] = it },
+                    onRefreshLocation = onRefreshLocation
                 )
                 ActionButtons(
                     isVertical = isWideLayout,

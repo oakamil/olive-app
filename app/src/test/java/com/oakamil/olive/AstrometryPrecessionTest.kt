@@ -340,4 +340,58 @@ class AstrometryPrecessionTest {
             assertEquals(expectedAngle, angle, 1e-5)
         }
     }
+
+    @Test
+    fun deviceAxesEnuToSkyMapPoseMatchesRotatedProjectors() {
+        // Portrait facing North with 90° CW roll: screen right = Down (0,0,-1), up = East (1,0,0), +Z = South (0,-1,0).
+        val rolled = deviceAxesEnuToSkyMapPose(0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0)
+        assertEquals(0.0, rolled.azDeg, 1e-6)
+        assertEquals(0.0, rolled.altDeg, 1e-6)
+        assertEquals(-PI / 2.0, rolled.rollRad, 1e-6)
+
+        // LandscapeRight (90° CCW physical turn) upright facing North: devX=Up, devY=West, devZ=South -> level North.
+        val land = deviceAxesEnuToSkyMapPose(0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 90)
+        assertEquals(0.0, land.azDeg, 1e-6)
+        assertEquals(0.0, land.altDeg, 1e-6)
+        assertEquals(0.0, land.rollRad, 1e-6)
+
+        // Zenith pole guard stays finite; rolled SkyMapProjection and EqToScreenProjector match pixel-for-pixel.
+        val zenith = deviceAxesEnuToSkyMapPose(-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0)
+        assertEquals(90.0, zenith.altDeg, 1e-6)
+        assertEquals(PI, abs(zenith.rollRad), 1e-6)
+
+        val frame = SkyHorizontalFrame.unprecessed(37.7749, 120.0)
+        val [zRa, zDec] = frame.altAzToRaDec(0.0, 90.0)
+        val skyPt = SkyMapProjection(rolled.azDeg, rolled.altDeg, 60.0, 1000f, 1000f, rolled.rollRad)
+            .toScreenOffset(0.0, 90.0)
+        val eqProj = EqToScreenProjector().apply {
+            configure(rolled.azDeg, rolled.altDeg, 60.0, 1000f, 1000f, frame, rolled.rollRad)
+        }
+        val out = FloatArray(2)
+        val raRad = zRa * PI / 180.0; val decRad = zDec * PI / 180.0
+        eqProj.project(cos(decRad) * cos(raRad), cos(decRad) * sin(raRad), sin(decRad), out, 0)
+        assertTrue(skyPt.x < 500f && abs(skyPt.y - 500f) < 1e-2f)
+        assertEquals(skyPt.x, out[0], 1e-2f)
+        assertEquals(skyPt.y, out[1], 1e-2f)
+
+        // Oblique pose (az=35°, alt=40°, roll=25°, rot=270°) exercises sinAz0*sinAlt0 cross-terms.
+        val az = 35.0 * PI / 180.0; val al = 40.0 * PI / 180.0; val rl = 25.0 * PI / 180.0
+        val fE = cos(al) * sin(az); val fN = cos(al) * cos(az); val fU = sin(al)
+        val rE = cos(az) * cos(rl) - sin(al) * sin(az) * sin(rl)
+        val rN = -sin(az) * cos(rl) - sin(al) * cos(az) * sin(rl)
+        val rU = cos(al) * sin(rl)
+        val uE = -cos(az) * sin(rl) - sin(al) * sin(az) * cos(rl)
+        val uN = sin(az) * sin(rl) - sin(al) * cos(az) * cos(rl)
+        val uU = cos(al) * cos(rl)
+        // rot=270°: devX = -u, devY = r, devZ = -f
+        val ob = deviceAxesEnuToSkyMapPose(-uE, -uN, -uU, rE, rN, rU, -fE, -fN, -fU, 270)
+        assertEquals(35.0, ob.azDeg, 1e-5)
+        assertEquals(40.0, ob.altDeg, 1e-5)
+        assertEquals(rl, ob.rollRad, 1e-5)
+        val obSky = SkyMapProjection(ob.azDeg, ob.altDeg, 60.0, 1000f, 1000f, ob.rollRad).toScreenOffset(0.0, 90.0)
+        eqProj.configure(ob.azDeg, ob.altDeg, 60.0, 1000f, 1000f, frame, ob.rollRad)
+        eqProj.project(cos(decRad) * cos(raRad), cos(decRad) * sin(raRad), sin(decRad), out, 0)
+        assertEquals(obSky.x, out[0], 1e-2f)
+        assertEquals(obSky.y, out[1], 1e-2f)
+    }
 }

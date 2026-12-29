@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.ExploreOff
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Loop
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -61,6 +63,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +91,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -120,9 +124,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.imageResource
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -221,7 +227,8 @@ fun SkyMapView(
     bottomOverlayInset: Dp = 0.dp,
     endOverlayInset: Dp = 0.dp,
     onEnterPipMode: (() -> Unit)? = null,
-    onManualSlewPointerChange: (PointerId?) -> Unit = {}
+    onManualSlewPointerChange: (PointerId?) -> Unit = {},
+    onRefreshLocation: () -> Unit = {}
 ) {
     val coroutineScope = rememberCoroutineScope()
     var isEnteringPip by remember { mutableStateOf(false) }
@@ -296,6 +303,43 @@ fun SkyMapView(
 
     val isCameraLocked = viewModel.skyMapCameraLocked
     val isReversed = viewModel.reverseLayout
+    val isMotionAvailable = rememberSkyMapMotionAvailable()
+    var isExploreActive by remember { mutableStateOf(false) }
+    var skyMapRollRad by remember { mutableDoubleStateOf(0.0) }
+    val windowController = LocalPlatformWindowController.current
+    fun disableExplore() {
+        isExploreActive = false
+        skyMapRollRad = 0.0
+    }
+
+    val exploreSensorEnabled = isExploreActive && !isStarting && !viewModel.isEngineRunning &&
+            !viewModel.showCatalog && !viewModel.showObservingLists && hasValidLocation
+
+    DisposableEffect(exploreSensorEnabled) {
+        if (exploreSensorEnabled) windowController.setKeepScreenOn(true)
+        onDispose {
+            if (exploreSensorEnabled && !viewModel.isEngineRunning) windowController.setKeepScreenOn(
+                false
+            )
+        }
+    }
+
+    LaunchedEffect(isStarting, viewModel.isEngineRunning, hasValidLocation) {
+        if (isStarting || viewModel.isEngineRunning || !hasValidLocation) disableExplore()
+    }
+
+    SkyMapMotionSensorEffect(
+        enabled = exploreSensorEnabled,
+        latDeg = lat,
+        lonDeg = lon,
+        onPose = { pose ->
+            if (!isExploreActive || viewModel.skyMapCenterTarget != null) return@SkyMapMotionSensorEffect
+            viewModel.skyMapCenterAz = pose.azDeg
+            viewModel.skyMapCenterAlt = pose.altDeg
+            skyMapRollRad = pose.rollRad
+        },
+        onUnavailable = ::disableExplore
+    )
 
     LaunchedEffect(Unit) {
         if (viewModel.skyMapCenterAz == null) viewModel.skyMapCenterAz = initialAltAz.first
@@ -339,6 +383,7 @@ fun SkyMapView(
 
     LaunchedEffect(viewModel.skyMapCenterTarget, horizontalFrame) {
         val target = viewModel.skyMapCenterTarget ?: return@LaunchedEffect
+        disableExplore()
         val [az, alt] = horizontalFrame.raDecToAltAz(target.first, target.second)
         viewModel.skyMapCenterAz = az
         viewModel.skyMapCenterAlt = alt
@@ -959,7 +1004,9 @@ fun SkyMapView(
                 val alt = viewModel.skyMapCenterAlt ?: initialAltAz.second
                 val currentFov = viewModel.skyMapFov
                 val stepSize = maxOf(0.1, currentFov * 0.15)
-                val azGrid = floor(az / stepSize).toInt()
+                val azStep =
+                    (stepSize / cos(alt * (PI / 180.0)).coerceAtLeast(1e-4)).coerceAtMost(360.0)
+                val azGrid = floor(az / azStep).toInt()
                 val altGrid = floor(alt / stepSize).toInt()
                 val fovGrid = floor(
                     ln(currentFov.coerceAtLeast(0.5)) / ln(1.15)
@@ -1034,10 +1081,26 @@ fun SkyMapView(
                 }
         }
 
+        val gestureHadMultiTouch = remember { booleanArrayOf(false) }
+        val singleFingerDragPx = remember { floatArrayOf(0f) }
+
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val pressed =
+                                awaitPointerEvent(PointerEventPass.Initial).changes.count { it.pressed }
+                            if (pressed >= 2) gestureHadMultiTouch[0] = true
+                            else if (pressed == 0) {
+                                gestureHadMultiTouch[0] = false
+                                singleFingerDragPx[0] = 0f
+                            }
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         if (zoom != 1f) {
@@ -1045,6 +1108,12 @@ fun SkyMapView(
                                 (viewModel.skyMapFov / zoom.toDouble()).coerceIn(0.5, 180.0)
                         }
                         if (pan != Offset.Zero) {
+                            if (isExploreActive) {
+                                if (gestureHadMultiTouch[0]) return@detectTransformGestures
+                                singleFingerDragPx[0] += hypot(pan.x, pan.y)
+                                if (singleFingerDragPx[0] < 10.dp.toPx()) return@detectTransformGestures
+                                disableExplore()
+                            }
                             if (viewModel.skyMapCameraLocked && zoom !in 0.98f..1.02f) {
                                 // Pinch-zoom touch noise shouldn't disengage camera lock
                             } else {
@@ -1122,7 +1191,8 @@ fun SkyMapView(
                 centerAlt = centerAlt,
                 fov = fov,
                 viewportWidth = size.width,
-                viewportHeight = size.height
+                viewportHeight = size.height,
+                rotationRad = skyMapRollRad
             )
 
             placedLabelRects.clear()
@@ -1509,6 +1579,7 @@ fun SkyMapView(
                 textScale,
                 centerAz,
                 centerAlt,
+                skyMapRollRad,
                 fov,
                 size.width,
                 size.height,
@@ -2985,8 +3056,41 @@ fun SkyMapView(
                     }
                 }
 
-                // Sky Time Machine (shown only when engine is stopped)
+                // Sky Explore & Time Machine (shown only when engine is stopped)
                 if (!viewModel.isEngineRunning) {
+                    if (isMotionAvailable) {
+                        OutlinedIconButton(
+                            onClick = {
+                                if (isExploreActive) {
+                                    disableExplore()
+                                } else if (needsLocationPermissionForExplore()) {
+                                    onRefreshLocation()
+                                } else if (!hasValidLocation) {
+                                    if (viewModel.settingsManager.locationMode == "Auto") onRefreshLocation()
+                                    else viewModel.showLocationDialog = true
+                                } else {
+                                    isExploreActive = true
+                                }
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isExploreActive) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder
+                            ),
+                            colors = IconButtonDefaults.outlinedIconButtonColors(
+                                containerColor = if (isExploreActive) extColors.mapButtonActiveSurface else extColors.mapOverlaySurface
+                            ),
+                            shape = CircleShape,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isExploreActive) Icons.Outlined.ExploreOff else Icons.Outlined.Explore,
+                                contentDescription = stringResource(
+                                    if (isExploreActive) Res.string.cd_sky_map_explore_off else Res.string.cd_sky_map_explore
+                                ),
+                                tint = if (isExploreActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     SkyTimeControlOverlay(
                         isExpanded = showTimeBar,
                         isSimulatedActive = viewModel.isSimulatedTimeActive,

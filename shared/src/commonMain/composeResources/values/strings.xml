@@ -353,6 +353,8 @@
     <string name="label_scp">SCP</string>
     <string name="title_north_celestial_pole">North Celestial Pole</string>
     <string name="title_south_celestial_pole">South Celestial Pole</string>
+    <string name="cd_sky_map_explore">Enable sky map motion tracking</string>
+    <string name="cd_sky_map_explore_off">Disable sky map motion tracking</string>
     <string name="theme_night_vision">Night Vision</string>
     <string name="label_text_size">Display Size</string>
     <string name="value_text_size_extra_small">Extra Small</string>

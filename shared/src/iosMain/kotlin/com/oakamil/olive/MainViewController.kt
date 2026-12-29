@@ -344,11 +344,13 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         IosLocationProvider(
             onLocationUpdated = { rawLat, rawLon ->
                 pendingLocationRefresh = false
-                val rLat = round(rawLat * 100.0) / 100.0
-                val rLon = round(rawLon * 100.0) / 100.0
-                viewModel.currentLat = rLat
-                viewModel.currentLon = rLon
-                settingsManager.saveLocation(rLat.toFloat(), rLon.toFloat())
+                if (settingsManager.locationMode == "Auto" || !viewModel.hasValidLocation) {
+                    val rLat = round(rawLat * 100.0) / 100.0
+                    val rLon = round(rawLon * 100.0) / 100.0
+                    viewModel.currentLat = rLat
+                    viewModel.currentLon = rLon
+                    settingsManager.saveLocation(rLat.toFloat(), rLon.toFloat())
+                }
                 viewModel.locationRefreshStatus = MainViewModel.LocationRefreshStatus.SUCCESS
                 coroutineScope.launch {
                     delay(1500L.milliseconds)

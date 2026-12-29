@@ -33,7 +33,7 @@ class SkyMapProjection(
     fov: Double,
     var viewportWidth: Float,
     var viewportHeight: Float,
-    rotationRad: Double = 0.0
+    val rotationRad: Double = 0.0
 ) {
     var fov: Double = if (fov.isFinite()) fov.coerceIn(0.1, 359.0) else 60.0
 
