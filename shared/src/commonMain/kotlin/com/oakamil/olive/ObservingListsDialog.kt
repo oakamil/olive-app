@@ -239,9 +239,9 @@ fun ObservingListsDialog(
     var observedFilter by viewModel::listsObservedFilter
 
     val currentRaState =
-        remember { mutableStateOf(if (viewModel.isEngineRunning) viewModel.engineStats.ra else null) }
+        remember { mutableStateOf(if (viewModel.isPointingActive) viewModel.engineStats.ra else null) }
     val currentDecState =
-        remember { mutableStateOf(if (viewModel.isEngineRunning) viewModel.engineStats.dec else null) }
+        remember { mutableStateOf(if (viewModel.isPointingActive) viewModel.engineStats.dec else null) }
     val currentTimeMsState =
         remember { mutableLongStateOf(viewModel.effectiveSkyTimeMs()) }
 
@@ -249,11 +249,12 @@ fun ObservingListsDialog(
         viewModel.refreshUserData()
     }
 
-    LaunchedEffect(viewModel.simulatedTimeMs) {
+    LaunchedEffect(viewModel.simulatedTimeMs, viewModel.isPointingActive) {
         while (true) {
-            currentRaState.value = if (viewModel.isEngineRunning) viewModel.engineStats.ra else null
+            currentRaState.value =
+                if (viewModel.isPointingActive) viewModel.engineStats.ra else null
             currentDecState.value =
-                if (viewModel.isEngineRunning) viewModel.engineStats.dec else null
+                if (viewModel.isPointingActive) viewModel.engineStats.dec else null
             currentTimeMsState.longValue = viewModel.effectiveSkyTimeMs()
             delay(5000.milliseconds)
         }
@@ -1442,7 +1443,7 @@ fun ObservingListsDialog(
                                             CatalogObjectListRow(
                                                 obj = obj,
                                                 isBelowHorizon = isBelowHorizon,
-                                                isEngineRunning = viewModel.isEngineRunning,
+                                                isEngineRunning = viewModel.isPointingActive,
                                                 canGoTo = viewModel.canTriggerGoToNow,
                                                 isMountActive = viewModel.isMountActiveOrPending,
                                                 isObserved = !isManualSelected || viewModel.isObjectObserved(
@@ -1797,6 +1798,10 @@ fun ObservingListsDialog(
             viewModel = viewModel,
             onDismiss = {
                 showAddObjectsDialog = false
+            },
+            onCloseToMap = {
+                showAddObjectsDialog = false
+                onDismiss()
             }
         )
     }

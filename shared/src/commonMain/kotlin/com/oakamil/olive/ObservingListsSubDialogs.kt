@@ -374,7 +374,8 @@ internal fun AddObjectsToListDialog(
     list: ObservingListSummary,
     existingKeys: Set<String>,
     viewModel: MainViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCloseToMap: () -> Unit = onDismiss
 ) {
     val extColors = LocalOliveExtendedColors.current
     val coroutineScope = rememberCoroutineScope()
@@ -685,7 +686,7 @@ internal fun AddObjectsToListDialog(
             altAz = altAz,
             onCloseToMap = {
                 previewObj = null
-                onDismiss()
+                onCloseToMap()
             }
         )
     }

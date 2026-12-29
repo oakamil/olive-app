@@ -327,6 +327,9 @@ class AstrometryPrecessionTest {
         assertEquals(lat, nAlt, 1e-7)
         assertEquals(-lat, sAlt, 1e-7)
         assertTrue(angularDiffDeg(0.0, nAz) < 1e-6 && angularDiffDeg(180.0, sAz) < 1e-6)
+        val [pRa, pDec] = AstrometryUtils.precessToJ2000(0.0, 90.0, 2000.0 + (epoch - 946_728_000_000L) / (365.25 * 86_400_000.0))
+        assertTrue(angularDiffDeg(ncpRa, pRa) < 1e-6 && abs(ncpDec - pDec) < 1e-7)
+        assertEquals(123.4 to -45.6, AstrometryUtils.precessToJ2000(123.4, -45.6, 2000.0))
 
         for (curAz in listOf(3.0, 357.0)) {
             val [curRa, curDec] = frame.altAzToRaDec(curAz, lat - 2.0)

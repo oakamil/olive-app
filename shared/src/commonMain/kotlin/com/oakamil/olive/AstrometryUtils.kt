@@ -534,6 +534,17 @@ object AstrometryUtils {
     }
 
     /**
+     * Precesses equatorial `(raDeg, decDeg)` from Julian year [epochYear] to J2000/ICRS.
+     */
+    fun precessToJ2000(raDeg: Double, decDeg: Double, epochYear: Double): Pair<Double, Double> {
+        if (abs(epochYear - 2000.0) <= 1e-3) return raDeg to decDeg
+        val epochMs = J2000_EPOCH_MS + ((epochYear - 2000.0) * 365.25 * 86_400_000.0).toLong()
+        val [vx, vy, vz] = raDecToVector(raDeg, decDeg)
+        val [x, y, z] = PrecessionMatrix.forEpochMs(epochMs).dateToJ2000(vx, vy, vz)
+        return vectorToRaDec(x, y, z)
+    }
+
+    /**
      * Returns the J2000/ICRS `(raDeg, decDeg)` of the true North or South Celestial Pole of date
      * at [epochMs] (`v_J2000 = P^T * (0, 0, ±1)`).
      */

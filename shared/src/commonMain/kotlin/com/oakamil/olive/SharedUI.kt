@@ -704,10 +704,11 @@ fun ObjectInfoPopup(
 
     val stats = viewModel.engineStats
     val isRunning = viewModel.isEngineRunning
+    val isPointing = viewModel.isPointingActive
     val isAbove = altAz == null || altAz.alt >= 0.0
-    val isSelectedTarget = isRunning && stats.isTargetMatch(coords.first, coords.second)
+    val isSelectedTarget = isPointing && stats.isTargetMatch(coords.first, coords.second)
     val useMountGoTo = !isPushOnly && viewModel.isMountActiveOrPending
-    val showGoToButton = isAbove && isRunning &&
+    val showGoToButton = isAbove && isPointing &&
             if (useMountGoTo) !(isSelectedTarget && stats.mountState.isSlewActive)
             else !isSelectedTarget && stats.ra != null && stats.dec != null
     val isGoToEnabled = isPushOnly || viewModel.canTriggerGoToNow

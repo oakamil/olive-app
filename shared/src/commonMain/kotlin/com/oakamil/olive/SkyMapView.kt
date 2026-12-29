@@ -63,7 +63,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -304,16 +303,12 @@ fun SkyMapView(
     val isCameraLocked = viewModel.skyMapCameraLocked
     val isReversed = viewModel.reverseLayout
     val isMotionAvailable = rememberSkyMapMotionAvailable()
-    var isExploreActive by remember { mutableStateOf(false) }
-    var skyMapRollRad by remember { mutableDoubleStateOf(0.0) }
     val windowController = LocalPlatformWindowController.current
-    fun disableExplore() {
-        isExploreActive = false
-        skyMapRollRad = 0.0
-    }
 
-    val exploreSensorEnabled = isExploreActive && !isStarting && !viewModel.isEngineRunning &&
-            !viewModel.showCatalog && !viewModel.showObservingLists && hasValidLocation
+    val exploreSensorEnabled =
+        viewModel.isExploreActive && !isStarting && !viewModel.isEngineRunning &&
+                !viewModel.showCatalog && !viewModel.showObservingLists &&
+                viewModel.skyMapCenterTarget == null && hasValidLocation
 
     DisposableEffect(exploreSensorEnabled) {
         if (exploreSensorEnabled) windowController.setKeepScreenOn(true)
@@ -325,20 +320,19 @@ fun SkyMapView(
     }
 
     LaunchedEffect(isStarting, viewModel.isEngineRunning, hasValidLocation) {
-        if (isStarting || viewModel.isEngineRunning || !hasValidLocation) disableExplore()
+        if (isStarting || viewModel.isEngineRunning || !hasValidLocation) viewModel.disableExplore()
+    }
+
+    LaunchedEffect(viewModel.isExploreActive, effectiveTimeMs, lat, lon, hasValidLocation) {
+        if (viewModel.isExploreActive && hasValidLocation) viewModel.refreshExplorePointing()
     }
 
     SkyMapMotionSensorEffect(
         enabled = exploreSensorEnabled,
         latDeg = lat,
         lonDeg = lon,
-        onPose = { pose ->
-            if (!isExploreActive || viewModel.skyMapCenterTarget != null) return@SkyMapMotionSensorEffect
-            viewModel.skyMapCenterAz = pose.azDeg
-            viewModel.skyMapCenterAlt = pose.altDeg
-            skyMapRollRad = pose.rollRad
-        },
-        onUnavailable = ::disableExplore
+        onPose = viewModel::updateExplorePose,
+        onUnavailable = viewModel::disableExplore
     )
 
     LaunchedEffect(Unit) {
@@ -348,6 +342,7 @@ fun SkyMapView(
 
     // Auto-center on alignment point when camera lock is active and solves are available
     LaunchedEffect(
+        viewModel.isEngineRunning,
         stats.ra,
         stats.dec,
         stats.centerRa,
@@ -361,7 +356,7 @@ fun SkyMapView(
         viewModel.skyMapCameraLocked,
         horizontalFrame
     ) {
-        if (viewModel.skyMapCameraLocked) {
+        if (viewModel.isEngineRunning && viewModel.skyMapCameraLocked) {
             val alignCoord = getAlignmentPointRaDec()
             if (alignCoord != null) {
                 val [az, alt] = horizontalFrame.raDecToAltAz(
@@ -383,7 +378,7 @@ fun SkyMapView(
 
     LaunchedEffect(viewModel.skyMapCenterTarget, horizontalFrame) {
         val target = viewModel.skyMapCenterTarget ?: return@LaunchedEffect
-        disableExplore()
+        viewModel.disableExplore()
         val [az, alt] = horizontalFrame.raDecToAltAz(target.first, target.second)
         viewModel.skyMapCenterAz = az
         viewModel.skyMapCenterAlt = alt
@@ -461,7 +456,7 @@ fun SkyMapView(
 
     val targetRa = stats.targetRa
     val targetDec = stats.targetDec
-    val hasActiveTarget = viewModel.isEngineRunning && targetRa != null && targetDec != null
+    val hasActiveTarget = viewModel.isPointingActive && targetRa != null && targetDec != null
 
     val activeSolEpochMs = if (solPlanets.isNotEmpty()) {
         solEpochMs
@@ -543,6 +538,7 @@ fun SkyMapView(
 
     LaunchedEffect(
         viewModel.isEngineRunning,
+        viewModel.isExploreActive,
         targetRa,
         targetDec,
         viewModel.pushOnlyTargetLabel,
@@ -1108,11 +1104,11 @@ fun SkyMapView(
                                 (viewModel.skyMapFov / zoom.toDouble()).coerceIn(0.5, 180.0)
                         }
                         if (pan != Offset.Zero) {
-                            if (isExploreActive) {
+                            if (viewModel.isExploreActive) {
                                 if (gestureHadMultiTouch[0]) return@detectTransformGestures
                                 singleFingerDragPx[0] += hypot(pan.x, pan.y)
                                 if (singleFingerDragPx[0] < 10.dp.toPx()) return@detectTransformGestures
-                                disableExplore()
+                                viewModel.disableExplore()
                             }
                             if (viewModel.skyMapCameraLocked && zoom !in 0.98f..1.02f) {
                                 // Pinch-zoom touch noise shouldn't disengage camera lock
@@ -1192,7 +1188,7 @@ fun SkyMapView(
                 fov = fov,
                 viewportWidth = size.width,
                 viewportHeight = size.height,
-                rotationRad = skyMapRollRad
+                rotationRad = viewModel.skyMapRollRad
             )
 
             placedLabelRects.clear()
@@ -1579,7 +1575,7 @@ fun SkyMapView(
                 textScale,
                 centerAz,
                 centerAlt,
-                skyMapRollRad,
+                viewModel.skyMapRollRad,
                 fov,
                 size.width,
                 size.height,
@@ -2073,8 +2069,20 @@ fun SkyMapView(
                 } else {
                     projectCameraBoresight()
                 }
+            } else if (!viewModel.isEngineRunning && viewModel.isExploreActive) {
+                Offset(size.width / 2f, size.height / 2f)
             } else null
-            if (alignPt != null && activeFovCircles.isEmpty()) {
+            val fovAnchorPt = when {
+                activeFovCircles.isEmpty() -> null
+                viewModel.isEngineRunning -> alignPt
+                fovCirclesMode == SettingsManager.FOV_MODE_ALWAYS -> Offset(
+                    size.width / 2f,
+                    size.height / 2f
+                )
+
+                else -> null
+            }
+            if (alignPt != null && fovAnchorPt == null) {
                 val s = iconSize / 2f
                 val arm = s * 0.6f
                 val stroke = 1.5.dp.toPx()
@@ -2280,16 +2288,6 @@ fun SkyMapView(
             }
 
             // 11. User FOV Circles (4-segment quadrant arcs drawn on top with zero collision logic)
-            val fovAnchorPt = when {
-                activeFovCircles.isEmpty() -> null
-                viewModel.isEngineRunning -> alignPt
-                fovCirclesMode == SettingsManager.FOV_MODE_ALWAYS -> Offset(
-                    size.width / 2f,
-                    size.height / 2f
-                )
-
-                else -> null
-            }
             if (fovAnchorPt != null) {
                 val minRadiusPx = 6.dp.toPx()
                 val gapPx = 8.dp.toPx()
@@ -3047,7 +3045,7 @@ fun SkyMapView(
                                         stats = stats,
                                         isAltAz = viewModel.effectiveGuidanceIsAltAz,
                                         isLowPowerMode = false,
-                                        isImuEnabled = viewModel.settingsManager.motionSensorMode != 0,
+                                        isImuEnabled = viewModel.isExploreActive || viewModel.settingsManager.motionSensorMode != 0,
                                         isCompactLayout = false
                                     )
                                 }
@@ -3059,35 +3057,36 @@ fun SkyMapView(
                 // Sky Explore & Time Machine (shown only when engine is stopped)
                 if (!viewModel.isEngineRunning) {
                     if (isMotionAvailable) {
+                        val exploreActive = viewModel.isExploreActive
                         OutlinedIconButton(
                             onClick = {
-                                if (isExploreActive) {
-                                    disableExplore()
+                                if (exploreActive) {
+                                    viewModel.disableExplore()
                                 } else if (needsLocationPermissionForExplore()) {
                                     onRefreshLocation()
                                 } else if (!hasValidLocation) {
                                     if (viewModel.settingsManager.locationMode == "Auto") onRefreshLocation()
                                     else viewModel.showLocationDialog = true
                                 } else {
-                                    isExploreActive = true
+                                    viewModel.enableExplore(::resolvePlaybackObject)
                                 }
                             },
                             border = BorderStroke(
                                 1.dp,
-                                if (isExploreActive) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder
+                                if (exploreActive) MaterialTheme.colorScheme.primary else extColors.mapButtonBorder
                             ),
                             colors = IconButtonDefaults.outlinedIconButtonColors(
-                                containerColor = if (isExploreActive) extColors.mapButtonActiveSurface else extColors.mapOverlaySurface
+                                containerColor = if (exploreActive) extColors.mapButtonActiveSurface else extColors.mapOverlaySurface
                             ),
                             shape = CircleShape,
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                imageVector = if (isExploreActive) Icons.Outlined.ExploreOff else Icons.Outlined.Explore,
+                                imageVector = if (exploreActive) Icons.Outlined.ExploreOff else Icons.Outlined.Explore,
                                 contentDescription = stringResource(
-                                    if (isExploreActive) Res.string.cd_sky_map_explore_off else Res.string.cd_sky_map_explore
+                                    if (exploreActive) Res.string.cd_sky_map_explore_off else Res.string.cd_sky_map_explore
                                 ),
-                                tint = if (isExploreActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                tint = if (exploreActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
