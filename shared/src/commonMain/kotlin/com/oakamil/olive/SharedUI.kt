@@ -1506,9 +1506,18 @@ fun solvedCropLabel(solvedCrop: String?): String = when (solvedCrop) {
 }
 
 @Composable
+fun bleNoticeMessage(kind: BleNoticeKind): String = when (kind) {
+    BleNoticeKind.BLUETOOTH_OFF -> stringResource(Res.string.msg_ble_off)
+    BleNoticeKind.PERMISSION_DENIED -> stringResource(Res.string.msg_ble_permission_denied)
+    BleNoticeKind.LOCATION_OFF -> stringResource(Res.string.msg_ble_location_off)
+    BleNoticeKind.UNSUPPORTED -> stringResource(Res.string.msg_ble_unsupported)
+}
+
+@Composable
 fun StatsDisplay(
     stats: EngineStats,
     detectedIpAddress: String = "",
+    bleServerState: BleServerState = BleServerState.IDLE,
     onInfoClick: (() -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1611,6 +1620,20 @@ fun StatsDisplay(
         if (stats.mountState.isEnabled) {
             Spacer(modifier = Modifier.height(8.dp))
             MountStatusRows(stats = stats, useColon = false)
+        }
+
+        if (bleServerState != BleServerState.IDLE) {
+            Spacer(modifier = Modifier.height(8.dp))
+            LabeledValueRow(
+                label = stringResource(Res.string.stat_bluetooth),
+                value = stringResource(
+                    if (bleServerState == BleServerState.CONNECTED) {
+                        Res.string.stat_ble_connected
+                    } else {
+                        Res.string.stat_ble_advertising
+                    }
+                )
+            )
         }
 
         if (detectedIpAddress.isNotEmpty()) {

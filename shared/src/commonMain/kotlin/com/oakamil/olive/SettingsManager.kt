@@ -302,6 +302,21 @@ SettingsManager(
             value.coerceIn(MOUNT_MANUAL_SPEED_RANGE)
         )
 
+    var externalFinderTransport: String
+        get() = if (storage.getString(
+                "external_finder_transport",
+                EFINDER_TRANSPORT_WIFI
+            ) == EFINDER_TRANSPORT_BLE
+        ) {
+            EFINDER_TRANSPORT_BLE
+        } else {
+            EFINDER_TRANSPORT_WIFI
+        }
+        set(value) = storage.putString(
+            "external_finder_transport",
+            if (value == EFINDER_TRANSPORT_BLE) EFINDER_TRANSPORT_BLE else EFINDER_TRANSPORT_WIFI
+        )
+
     /* Native layer callbacks (JNI / FFI); ignores phone IMU calibration keys when an external USB camera is selected */
     @Keep
     fun getString(key: String): String? {
@@ -326,6 +341,8 @@ SettingsManager(
     companion object {
         const val DEFAULT_EFINDER_HOST = "192.168.4.1"
         const val DEFAULT_EFINDER_PORT = 4030
+        const val EFINDER_TRANSPORT_WIFI = "wifi"
+        const val EFINDER_TRANSPORT_BLE = "ble"
         const val FOV_MODE_OFF = "off"
         const val FOV_MODE_SOLVING = "solving"
         const val FOV_MODE_ALWAYS = "always"

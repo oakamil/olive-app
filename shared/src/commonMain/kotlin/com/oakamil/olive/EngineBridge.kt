@@ -49,6 +49,13 @@ interface EngineBridge {
     ) {
     }
 
+    fun startExternalFinderBleEngine(
+        displayName: String,
+        lat: Double,
+        lon: Double
+    ) {
+    }
+
     fun stopEngine()
     fun getEngineStats(): String
     fun setNativeCameraExposure(exposureUs: Int)

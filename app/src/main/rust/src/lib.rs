@@ -9,7 +9,9 @@
 
 use jni::errors::Error as JniError;
 use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JObjectArray, JString};
-use jni::sys::{jboolean, jdouble, jfloat, jfloatArray, jint, jintArray, jlong, jstring};
+use jni::sys::{
+    jboolean, jbyteArray, jdouble, jfloat, jfloatArray, jint, jintArray, jlong, jstring,
+};
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
 use olive_engine::mount::{
@@ -61,6 +63,13 @@ static UVC_CAMERA_RECEIVER: Mutex<Option<Arc<android_uvc_camera::AndroidUvcCamer
 static MAIN_ENGINE_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static LX200_FD_TX: Mutex<Option<MpscSender<OwnedFd>>> = Mutex::new(None);
 static ALPACA_FD_TX: Mutex<Option<MpscSender<OwnedFd>>> = Mutex::new(None);
+static LX200_CONTROLLER: Mutex<
+    Option<Arc<RwLock<olive_engine::telescope_server::Lx200Controller>>>,
+> = Mutex::new(None);
+static BLE_LX200_SESSION: Mutex<Option<olive_engine::telescope_server::Lx200ByteSession>> =
+    Mutex::new(None);
+static BLE_EFINDER_CHANNEL: Mutex<Option<Arc<olive_engine::efinder::BleByteChannel>>> =
+    Mutex::new(None);
 
 /// Bridges `olive_imu::PersistentStorage` to Kotlin `SettingsManager` via a JNI `GlobalRef`.
 /// Each call attaches the current native thread to the JVM and clears any Java exception.
@@ -216,6 +225,11 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
     *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
     *lock_or_recover(&LX200_FD_TX, "LX200_FD_TX") = None;
     *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = None;
+    *lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION") = None;
+    *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") = None;
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").take() {
+        ch.close();
+    }
 
     // Join engine thread so hardware release completes before USB teardown.
     if let Some(handle) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
@@ -910,6 +924,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
 
             let _ = engine.fused_solver.start_imu();
             attach_mount_handle(engine.mount_handle());
+            *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
+                Some(engine.lx200_controller());
             let is_running_clone = engine.is_running.clone();
             *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
                 Some(is_running_clone.clone());
@@ -947,6 +963,63 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
     finish_engine_startup(&mut env, &lifecycle, ready_rx, new_thread);
 }
 
+fn start_external_finder_jni(
+    env: &mut JNIEnv,
+    default_label: String,
+    latitude: f64,
+    longitude: f64,
+    ble_channel: Option<Arc<olive_engine::efinder::BleByteChannel>>,
+    connector: olive_engine::efinder::EfinderConnector,
+) {
+    let rt_handle = match get_or_init_runtime_handle(&RUNTIME, "engine") {
+        Ok(h) => h,
+        Err(e) => {
+            throw_runtime_exception(env, &e);
+            return;
+        }
+    };
+
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    let rx = prepare_engine_restart(&lifecycle);
+    if let Some(ch) = ble_channel {
+        *lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL") = Some(ch);
+    }
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+
+    let new_thread = thread::spawn(move || {
+        rt_handle.block_on(async move {
+            let engine_state = init_engine_state(latitude, longitude);
+            let telescope_rt_handle =
+                match get_or_init_runtime_handle(&TELESCOPE_RUNTIME, "telescope") {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+            let fd_receivers = init_server_fd_receivers();
+            let mut session = olive_engine::efinder::start_external_finder(
+                default_label,
+                connector,
+                engine_state,
+                Some(telescope_rt_handle),
+                Some(fd_receivers),
+            )
+            .await;
+
+            attach_mount_handle(session.mount_handle.clone());
+            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
+                Some(session.is_running.clone());
+
+            let _ = ready_tx.send(Ok(()));
+            let _ = rx.await;
+            session.shutdown_async().await;
+        });
+    });
+
+    finish_engine_startup(env, &lifecycle, ready_rx, new_thread);
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalFinderEngine(
     mut env: JNIEnv,
@@ -977,60 +1050,159 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalFinderEng
             return;
         }
     };
-    let rt_handle = match get_or_init_runtime_handle(&RUNTIME, "engine") {
-        Ok(h) => h,
+    let default_label = format!("{}:{}", host_str, port_u16);
+    let connector = olive_engine::efinder::tcp_efinder_connector(
+        host_str,
+        port_u16,
+        Some(build_android_wifi_connector_with_timeout(
+            olive_engine::efinder::EFINDER_TIMEOUT,
+        )),
+    );
+    start_external_finder_jni(
+        &mut env,
+        default_label,
+        latitude,
+        longitude,
+        None,
+        connector,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalFinderBleEngine(
+    mut env: JNIEnv,
+    _class: JClass,
+    display_name: JString,
+    latitude: jdouble,
+    longitude: jdouble,
+) {
+    let default_label = match jstring_to_string(&mut env, &display_name, "displayName") {
+        Ok(s) => {
+            let trimmed = s.trim().to_string();
+            if trimmed.is_empty() {
+                "Bluetooth".to_string()
+            } else {
+                trimmed
+            }
+        }
         Err(e) => {
             throw_runtime_exception(&mut env, &e);
             return;
         }
     };
+    let channel = Arc::new(olive_engine::efinder::BleByteChannel::new());
+    let connector = olive_engine::efinder::ble_efinder_connector(channel.clone());
+    start_external_finder_jni(
+        &mut env,
+        default_label,
+        latitude,
+        longitude,
+        Some(channel),
+        connector,
+    );
+}
 
-    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
-    let rx = prepare_engine_restart(&lifecycle);
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_openBleLx200Session(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    let ctrl = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
+    let Some(ctrl) = ctrl else {
+        return 0;
+    };
+    *lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION") =
+        Some(olive_engine::telescope_server::Lx200ByteSession::new(ctrl));
+    1
+}
 
-    let new_thread = thread::spawn(move || {
-        rt_handle.block_on(async move {
-            let engine_state = init_engine_state(latitude, longitude);
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_feedBleLx200Session(
+    env: JNIEnv,
+    _class: JClass,
+    data: JByteArray,
+) -> jbyteArray {
+    let bytes = match env.convert_byte_array(&data) {
+        Ok(b) => b,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let reply = {
+        let mut guard = lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION");
+        let Some(sess) = guard.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        match sess.feed(&bytes) {
+            Some(r) => r,
+            None => {
+                *guard = None;
+                return std::ptr::null_mut();
+            }
+        }
+    };
+    match env.byte_array_from_slice(&reply) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
 
-            let telescope_rt_handle =
-                match get_or_init_runtime_handle(&TELESCOPE_RUNTIME, "telescope") {
-                    Ok(h) => h,
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                        return;
-                    }
-                };
-            let fd_receivers = init_server_fd_receivers();
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_closeBleLx200Session(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    *lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION") = None;
+}
 
-            let default_label = format!("{}:{}", host_str, port_u16);
-            let connector = olive_engine::efinder::tcp_efinder_connector(
-                host_str,
-                port_u16,
-                Some(build_android_wifi_connector_with_timeout(
-                    olive_engine::efinder::EFINDER_TIMEOUT,
-                )),
-            );
-            let mut session = olive_engine::efinder::start_external_finder(
-                default_label,
-                connector,
-                engine_state,
-                Some(telescope_rt_handle),
-                Some(fd_receivers),
-            )
-            .await;
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_notifyBleEfinderConnected(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").as_ref() {
+        ch.mark_connected();
+    }
+}
 
-            attach_mount_handle(session.mount_handle.clone());
-            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
-                Some(session.is_running.clone());
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_pushBleEfinderRx(
+    env: JNIEnv,
+    _class: JClass,
+    data: JByteArray,
+) {
+    if let Ok(bytes) = env.convert_byte_array(&data) {
+        if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").as_ref() {
+            ch.push_rx(&bytes);
+        }
+    }
+}
 
-            let _ = ready_tx.send(Ok(()));
-            let _ = rx.await;
-            session.shutdown_async().await;
-        });
-    });
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_popBleEfinderTx(
+    env: JNIEnv,
+    _class: JClass,
+    max_bytes: jint,
+) -> jbyteArray {
+    let ch = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").clone();
+    let Some(ch) = ch else {
+        return std::ptr::null_mut();
+    };
+    let Some(chunk) = ch.pop_tx(max_bytes.max(1) as usize) else {
+        return std::ptr::null_mut();
+    };
+    match env.byte_array_from_slice(&chunk) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
 
-    finish_engine_startup(&mut env, &lifecycle, ready_rx, new_thread);
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_notifyBleEfinderDisconnected(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").as_ref() {
+        ch.close();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -2350,6 +2522,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
 
             let _ = engine.fused_solver.start_imu();
             attach_mount_handle(engine.mount_handle());
+            *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
+                Some(engine.lx200_controller());
             let is_running_clone = engine.is_running.clone();
             *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
                 Some(is_running_clone.clone());

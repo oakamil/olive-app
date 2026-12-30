@@ -40,6 +40,7 @@ import com.oakamil.olive.cinterop.olive_ios_set_hfr_enabled
 import com.oakamil.olive.cinterop.olive_ios_set_mount_zero_position
 import com.oakamil.olive.cinterop.olive_ios_start_engine
 import com.oakamil.olive.cinterop.olive_ios_start_external_finder
+import com.oakamil.olive.cinterop.olive_ios_start_external_finder_ble
 import com.oakamil.olive.cinterop.olive_ios_start_hardware_capture
 import com.oakamil.olive.cinterop.olive_ios_stop_engine
 import com.oakamil.olive.cinterop.olive_ios_stop_hardware_capture
@@ -219,6 +220,8 @@ class IosEngineBridge : EngineBridge {
         }
     }
 
+    var bleTransport: BleTransport? = null
+
     override fun startExternalFinderEngine(
         host: String,
         port: Int,
@@ -230,9 +233,22 @@ class IosEngineBridge : EngineBridge {
         check(started) { "Failed to start Olive iOS external e-finder engine" }
     }
 
+    override fun startExternalFinderBleEngine(
+        displayName: String,
+        lat: Double,
+        lon: Double
+    ) {
+        val started = olive_ios_start_external_finder_ble(displayName, lat, lon)
+        check(started) { "Failed to start Olive iOS BLE external e-finder engine" }
+    }
+
     override fun stopEngine() {
-        olive_ios_stop_engine()
-        olive_ios_stop_hardware_capture()
+        try {
+            olive_ios_stop_engine()
+            olive_ios_stop_hardware_capture()
+        } finally {
+            bleTransport?.stopAll()
+        }
     }
 
     override fun getEngineStats(): String {

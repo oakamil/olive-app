@@ -28,6 +28,8 @@
 	<array>
 		<string>_alpaca._tcp</string>
 	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Olive Finder uses Bluetooth to share telescope pointing with nearby Olive devices.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Olive Finder needs camera access to detect stars and align the telescope.</string>
 	<key>NSCameraUseContinuityCameraDeviceType</key>

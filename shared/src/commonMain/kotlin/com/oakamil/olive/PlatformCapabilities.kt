@@ -13,6 +13,7 @@ interface PlatformCapabilities {
     val hasInternalCamera: Boolean
     val supportsLocation: Boolean
     val supportsPip: Boolean
+    val supportsBluetoothLe: Boolean get() = false
     val supportsVolumeSlewSpeed: Boolean get() = false
     val defaultFocus: Float
     val focusRange: ClosedFloatingPointRange<Float>
@@ -25,6 +26,7 @@ open class AndroidPlatformCapabilities(
     override val supportsUsbCamera: Boolean = true,
     override val hasInternalCamera: Boolean = true,
     override val supportsLocation: Boolean = true,
+    override val supportsBluetoothLe: Boolean = true,
     override val appVersion: String = "",
     override val isTestingBuild: Boolean = appVersion.trim().endsWith('d')
 ) : PlatformCapabilities {
@@ -45,6 +47,7 @@ open class ApplePlatformCapabilities(
     override val supportsUsbCamera: Boolean = false,
     override val hasInternalCamera: Boolean = true,
     override val supportsLocation: Boolean = true,
+    override val supportsBluetoothLe: Boolean = true,
     override val appVersion: String = "",
     override val isTestingBuild: Boolean = false
 ) : PlatformCapabilities {

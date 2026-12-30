@@ -18,8 +18,8 @@ android {
         applicationId = "com.oakamil.olive"
         minSdk = 29
         targetSdk = 37
-        versionCode = 58
-        versionName = "1.3.1"
+        versionCode = 59
+        versionName = "1.3.2"
     }
 
     testBuildType = "release"

@@ -5,6 +5,7 @@ package com.oakamil.olive
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,11 +30,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -158,15 +161,45 @@ fun StartEngineDialog(
         mutableStateOf(textFieldValueAtEnd(settingsManager.externalFinderPort.toString()))
     }
     var activeEfinderField by remember { mutableStateOf<MountInputField?>(null) }
+    var efinderTransport by remember {
+        mutableStateOf(
+            if (capabilities.supportsBluetoothLe) settingsManager.externalFinderTransport
+            else SettingsManager.EFINDER_TRANSPORT_WIFI
+        )
+    }
+    var preferredBleId by remember { mutableStateOf(viewModel.selectedBleEfinderDevice?.id) }
 
     val hideEfinderKeyboard = {
         activeEfinderField = null
         focusManager.clearFocus()
     }
+    val isEfinderBle = cameraSelection == "efinder" &&
+            capabilities.supportsBluetoothLe &&
+            efinderTransport == SettingsManager.EFINDER_TRANSPORT_BLE
+    val bleScanResults = viewModel.bleTransport.scanResults
+    val selectedBleDevice = if (isEfinderBle) {
+        bleScanResults.firstOrNull { it.id == preferredBleId } ?: bleScanResults.firstOrNull()
+    } else null
     val validEfinderHost = validateMountHost(efinderHostValue.text)
     val validEfinderPort = validateMountPort(efinderPortValue.text)
-    val isEfinderValid = cameraSelection != "efinder" ||
-            (validEfinderHost != null && validEfinderPort != null)
+    val isEfinderValid = when {
+        cameraSelection != "efinder" -> true
+        isEfinderBle -> selectedBleDevice != null
+        else -> validEfinderHost != null && validEfinderPort != null
+    }
+
+    LaunchedEffect(isEfinderBle) {
+        if (isEfinderBle) {
+            hideEfinderKeyboard()
+            viewModel.bleTransport.startScan()
+        } else {
+            viewModel.bleTransport.stopScan()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.bleTransport.stopScan() }
+    }
 
     val currentOnCameraSelectionChanged by rememberUpdatedState(onCameraSelectionChanged)
     LaunchedEffect(cameraSelection) {
@@ -228,7 +261,7 @@ fun StartEngineDialog(
 
     MountKeyboardDialogShell(
         title = stringResource(Res.string.btn_start_engine),
-        showKeyboard = cameraSelection == "efinder" && activeEfinderField != null,
+        showKeyboard = cameraSelection == "efinder" && !isEfinderBle && activeEfinderField != null,
         landscapeKeyboardOnRight = viewModel.landscapeKeyboardOnRight,
         onDismiss = onDismiss,
         onDismissOrHideKeyboard = {
@@ -301,32 +334,126 @@ fun StartEngineDialog(
                     onSelect = { cameraSelection = "efinder" }
                 )
 
+                if (cameraSelection == "efinder") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 28.dp, top = 4.dp, bottom = 8.dp)
+                    ) {
+                        if (capabilities.supportsBluetoothLe) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                listOf(
+                                    SettingsManager.EFINDER_TRANSPORT_WIFI to stringResource(Res.string.mount_connection_wifi),
+                                    SettingsManager.EFINDER_TRANSPORT_BLE to stringResource(Res.string.label_bluetooth)
+                                ).forEach { [transportValue, transportLabel] ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.selectable(
+                                            selected = efinderTransport == transportValue,
+                                            role = Role.RadioButton,
+                                            onClick = { efinderTransport = transportValue }
+                                        )
+                                    ) {
+                                        RadioButton(
+                                            selected = efinderTransport == transportValue,
+                                            onClick = null,
+                                            colors = RadioButtonDefaults.colors(
+                                                selectedColor = MaterialTheme.colorScheme.primary,
+                                                unselectedColor = MaterialTheme.colorScheme.onBackground
+                                            )
+                                        )
+                                        Text(
+                                            text = transportLabel,
+                                            modifier = Modifier.padding(start = 4.dp),
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                        if (isEfinderBle) {
+                            val isBleScanning = viewModel.bleTransport.isScanning
+                            val scanNotice = viewModel.bleTransport.scanNotice
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.bleTransport.startScan() },
+                                    enabled = !isBleScanning,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        stringResource(
+                                            if (isBleScanning) Res.string.btn_ble_scanning else Res.string.btn_ble_scan
+                                        )
+                                    )
+                                }
+                                if (scanNotice != null) {
+                                    Text(
+                                        text = bleNoticeMessage(scanNotice),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else if (bleScanResults.isEmpty()) {
+                                    if (!isBleScanning) {
+                                        Text(
+                                            text = stringResource(Res.string.msg_ble_no_devices),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onBackground.copy(
+                                                alpha = 0.72f
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    bleScanResults.forEach { dev ->
+                                        CameraSelectionOption(
+                                            label = dev.name,
+                                            selected = selectedBleDevice?.id == dev.id,
+                                            enabled = true,
+                                            onSelect = { preferredBleId = dev.id }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            WifiEndpointFields(
+                                hostValue = efinderHostValue,
+                                onHostChange = { efinderHostValue = it },
+                                portValue = efinderPortValue,
+                                onPortChange = { efinderPortValue = sanitizePortFieldValue(it) },
+                                validHost = validEfinderHost != null,
+                                validPort = validEfinderPort != null,
+                                onActiveFieldChange = { activeEfinderField = it },
+                                onResetDefaults = {
+                                    efinderHostValue =
+                                        textFieldValueAtEnd(SettingsManager.DEFAULT_EFINDER_HOST)
+                                    efinderPortValue =
+                                        textFieldValueAtEnd(SettingsManager.DEFAULT_EFINDER_PORT.toString())
+                                },
+                                hintText = stringResource(Res.string.label_efinder_wifi_hint)
+                            )
+                        }
+                    }
+                }
+
                 CameraSelectionOption(
                     label = stringResource(id = Res.string.label_demo_camera),
                     selected = cameraSelection == "demo",
                     enabled = true,
                     onSelect = { cameraSelection = "demo" }
                 )
-
-                if (cameraSelection == "efinder") {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    WifiEndpointFields(
-                        hostValue = efinderHostValue,
-                        onHostChange = { efinderHostValue = it },
-                        portValue = efinderPortValue,
-                        onPortChange = { efinderPortValue = sanitizePortFieldValue(it) },
-                        validHost = validEfinderHost != null,
-                        validPort = validEfinderPort != null,
-                        onActiveFieldChange = { activeEfinderField = it },
-                        onResetDefaults = {
-                            efinderHostValue =
-                                textFieldValueAtEnd(SettingsManager.DEFAULT_EFINDER_HOST)
-                            efinderPortValue =
-                                textFieldValueAtEnd(SettingsManager.DEFAULT_EFINDER_PORT.toString())
-                        },
-                        hintText = stringResource(Res.string.label_efinder_wifi_hint)
-                    )
-                }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
@@ -1038,8 +1165,20 @@ fun StartEngineDialog(
                     onClick = {
                         hideEfinderKeyboard()
                         if (cameraSelection == "efinder") {
-                            settingsManager.externalFinderHost = validEfinderHost ?: return@Button
-                            settingsManager.externalFinderPort = validEfinderPort ?: return@Button
+                            settingsManager.externalFinderTransport = if (isEfinderBle) {
+                                SettingsManager.EFINDER_TRANSPORT_BLE
+                            } else {
+                                SettingsManager.EFINDER_TRANSPORT_WIFI
+                            }
+                            if (isEfinderBle) {
+                                viewModel.selectedBleEfinderDevice =
+                                    selectedBleDevice ?: return@Button
+                            } else {
+                                settingsManager.externalFinderHost =
+                                    validEfinderHost ?: return@Button
+                                settingsManager.externalFinderPort =
+                                    validEfinderPort ?: return@Button
+                            }
                         }
                         onDismiss()
                         onToggleEngine()

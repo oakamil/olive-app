@@ -150,12 +150,29 @@ object OliveEngine : EngineBridge {
         uvcWrapper: UvcCameraHandler?
     )
 
+    @Volatile
+    var bleTransport: BleTransport? = null
+
     external override fun startExternalFinderEngine(
         host: String,
         port: Int,
         lat: Double,
         lon: Double
     )
+
+    external override fun startExternalFinderBleEngine(
+        displayName: String,
+        lat: Double,
+        lon: Double
+    )
+
+    external fun openBleLx200Session(): Boolean
+    external fun feedBleLx200Session(data: ByteArray): ByteArray?
+    external fun closeBleLx200Session()
+    external fun notifyBleEfinderConnected()
+    external fun pushBleEfinderRx(data: ByteArray)
+    external fun popBleEfinderTx(maxBytes: Int): ByteArray?
+    external fun notifyBleEfinderDisconnected()
 
     external fun pushExternalUvcFrame(
         buffer: ByteBuffer,
@@ -175,6 +192,7 @@ object OliveEngine : EngineBridge {
             nativeStopEngine()
         } finally {
             UsbSerialMountBridge.closeAll()
+            bleTransport?.stopAll()
         }
     }
 

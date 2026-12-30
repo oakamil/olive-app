@@ -172,12 +172,14 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
             )
         )
     }
-    val engine = remember { IosEngineBridge() }
+    val bleTransport = remember { IosBleTransport() }
+    val engine = remember { IosEngineBridge().also { it.bleTransport = bleTransport } }
     val catalogDb = remember { IosCatalogDatabase(storage) }
     val hipsBackend = remember { IosHiPSLocalBackend() }
     val userDb = remember { IosUserDatabase() }
-    val viewModel =
-        remember { MainViewModel(storage, capabilities, engine, catalogDb, hipsBackend, userDb) }
+    val viewModel = remember {
+        MainViewModel(storage, capabilities, engine, catalogDb, hipsBackend, userDb, bleTransport)
+    }
     val settingsManager = viewModel.settingsManager
     val windowController = remember { AppleWindowController() }
     DisposableEffect(windowController, viewModel) {
@@ -425,9 +427,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                     }
 
                     "efinder" -> {
-                        viewModel.startExternalFinderEngine(
-                            host = settingsManager.externalFinderHost,
-                            port = settingsManager.externalFinderPort,
+                        viewModel.startConfiguredExternalFinder(
                             lat = lat,
                             lon = lon,
                             onFailed = { clearStartupState() }

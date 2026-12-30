@@ -97,7 +97,8 @@ open class MainViewModel(
     var engine: EngineBridge,
     val catalogDb: CatalogDatabase,
     private val hipsLocalBackend: HiPSLocalBackend? = null,
-    val userDb: UserDatabase = NoOpUserDatabase
+    val userDb: UserDatabase = NoOpUserDatabase,
+    val bleTransport: BleTransport = NoOpBleTransport
 ) : ViewModel() {
 
     // --- HiPS Sky Background & HQ Object Image State ---
@@ -277,6 +278,8 @@ open class MainViewModel(
         private set
 
     var usbSerialAdapter by mutableStateOf<Pair<String, String>?>(null)
+
+    var selectedBleEfinderDevice by mutableStateOf<BleDiscoveredDevice?>(null)
 
     var usbSerialPermissionRequester: ((String, (Boolean) -> Unit) -> Unit)? = null
     var onEngineLifecycleChanged: ((Boolean) -> Unit)? = null
@@ -2501,16 +2504,18 @@ open class MainViewModel(
         }
     }
 
-    fun startExternalFinderEngine(
-        host: String,
-        port: Int,
+    fun startConfiguredExternalFinder(
         lat: Double = INVALID_COORD,
         lon: Double = INVALID_COORD,
         onFailed: (() -> Unit)? = null
     ) {
-        val validHost = validateMountHost(host)
-        val validPort = if (port in MOUNT_PORT_RANGE) port else null
-        if (validHost == null || validPort == null) {
+        val isBle = capabilities.supportsBluetoothLe &&
+                settingsManager.externalFinderTransport == SettingsManager.EFINDER_TRANSPORT_BLE
+        val bleDevice = if (isBle) selectedBleEfinderDevice else null
+        val validHost = if (!isBle) validateMountHost(settingsManager.externalFinderHost) else null
+        val validPort =
+            if (!isBle) settingsManager.externalFinderPort.takeIf { it in MOUNT_PORT_RANGE } else null
+        if ((isBle && bleDevice == null) || (!isBle && (validHost == null || validPort == null))) {
             onFailed?.invoke()
             return
         }
@@ -2518,14 +2523,21 @@ open class MainViewModel(
             lat = lat,
             lon = lon,
             initialZoom = 1.0f,
-            errorLabel = "external e-finder engine",
+            errorLabel = if (isBle) "BLE external e-finder engine" else "external e-finder engine",
             onFailed = onFailed,
-            startNative = { engine.startExternalFinderEngine(validHost, validPort, lat, lon) },
+            startNative = {
+                if (bleDevice != null) {
+                    engine.startExternalFinderBleEngine(bleDevice.name, lat, lon)
+                } else {
+                    engine.startExternalFinderEngine(validHost!!, validPort!!, lat, lon)
+                }
+            },
             onStarted = {
                 isLowPowerMode = false
                 isAutoEngineSession = false
                 engineMode = EngineMode.EFINDER
                 skyMapCameraLocked = true
+                if (bleDevice != null) bleTransport.connectClient(bleDevice.id)
                 startPolling(EngineMode.EFINDER)
             }
         )

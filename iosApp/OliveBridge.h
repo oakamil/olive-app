@@ -146,6 +146,22 @@ bool olive_ios_start_external_finder(
     double lon
 );
 
+bool olive_ios_start_external_finder_ble(
+    const char *display_name,
+    double lat,
+    double lon
+);
+
+// --- BLE Nordic UART (1-Way Platform -> Rust FFI) ---
+bool olive_ios_ble_lx200_open(void);
+int32_t olive_ios_ble_lx200_feed(const uint8_t *in_ptr, size_t in_len, uint8_t *out_ptr, size_t out_cap);
+void olive_ios_ble_lx200_close(void);
+
+void olive_ios_ble_efinder_connected(void);
+void olive_ios_ble_efinder_push_rx(const uint8_t *data, size_t len);
+int32_t olive_ios_ble_efinder_pop_tx(uint8_t *out_ptr, size_t max_len);
+void olive_ios_ble_efinder_disconnected(void);
+
 void olive_ios_stop_engine(void);
 char *olive_ios_get_engine_stats(void);
 

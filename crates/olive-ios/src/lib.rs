@@ -147,6 +147,13 @@ static MOUNT_HANDLE: Mutex<Option<Arc<MountHandle>>> = Mutex::new(None);
 static CAMERA: Mutex<Option<Arc<dyn CameraTrait>>> = Mutex::new(None);
 static MAIN_ENGINE_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static LAST_BUFFER_WARN: Mutex<Option<Instant>> = Mutex::new(None);
+static LX200_CONTROLLER: Mutex<
+    Option<Arc<RwLock<olive_engine::telescope_server::Lx200Controller>>>,
+> = Mutex::new(None);
+static BLE_LX200_SESSION: Mutex<Option<olive_engine::telescope_server::Lx200ByteSession>> =
+    Mutex::new(None);
+static BLE_EFINDER_CHANNEL: Mutex<Option<Arc<olive_engine::efinder::BleByteChannel>>> =
+    Mutex::new(None);
 
 fn lock_or_recover<'a, T>(mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> {
     mutex.lock().unwrap_or_else(|e| {
@@ -394,6 +401,11 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
     }
     set_active_apple_camera(None);
     *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
+    *lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION") = None;
+    *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") = None;
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").take() {
+        ch.close();
+    }
 
     if let Some(thread) = lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD").take() {
         let _ = thread.join();
@@ -617,6 +629,8 @@ pub extern "C" fn olive_ios_start_engine(
 
             let _ = engine.fused_solver.start_imu();
             attach_mount_handle(engine.mount_handle());
+            *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
+                Some(engine.lx200_controller());
             let is_running_clone = engine.is_running.clone();
             *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
                 Some(is_running_clone.clone());
@@ -655,21 +669,14 @@ pub extern "C" fn olive_ios_start_engine(
     finish_engine_startup(&lifecycle, ready_rx, new_thread, "olive_ios_start_engine")
 }
 
-/// Starts External LX200 E-Finder mode on a background thread (no camera or plate solver).
-#[unsafe(no_mangle)]
-pub extern "C" fn olive_ios_start_external_finder(
-    host: *const c_char,
-    port: u16,
+fn start_external_finder_ios(
+    fn_name: &str,
+    default_label: String,
     lat: f64,
     lon: f64,
+    ble_channel: Option<Arc<olive_engine::efinder::BleByteChannel>>,
+    connector: olive_engine::efinder::EfinderConnector,
 ) -> bool {
-    init_ios_logger();
-    let host_str = unsafe { c_str_to_str(host) }.trim().to_string();
-    if host_str.is_empty() || port == 0 {
-        error!("olive_ios_start_external_finder: invalid host/port");
-        return false;
-    }
-
     let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
     let telescope_handle = match get_or_init_runtime_handle(&TELESCOPE_RUNTIME, "TELESCOPE_RUNTIME")
     {
@@ -689,20 +696,15 @@ pub extern "C" fn olive_ios_start_external_finder(
 
     stop_engine_locked(&lifecycle);
     let engine_state = init_engine_state(lat, lon);
+    if let Some(ch) = ble_channel {
+        *lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL") = Some(ch);
+    }
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     *lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX") = Some(tx);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
 
     let new_thread = std::thread::spawn(move || {
         rt_handle.block_on(async move {
-            let default_label = format!("{}:{}", host_str, port);
-            let connector = olive_engine::efinder::tcp_efinder_connector(
-                host_str,
-                port,
-                Some(build_ios_wifi_tcp_connector_with_timeout(
-                    olive_engine::efinder::EFINDER_TIMEOUT,
-                )),
-            );
             let mut session = olive_engine::efinder::start_external_finder(
                 default_label,
                 connector,
@@ -722,12 +724,165 @@ pub extern "C" fn olive_ios_start_external_finder(
         });
     });
 
-    finish_engine_startup(
-        &lifecycle,
-        ready_rx,
-        new_thread,
+    finish_engine_startup(&lifecycle, ready_rx, new_thread, fn_name)
+}
+
+/// Starts External LX200 E-Finder mode on a background thread (no camera or plate solver).
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_start_external_finder(
+    host: *const c_char,
+    port: u16,
+    lat: f64,
+    lon: f64,
+) -> bool {
+    init_ios_logger();
+    let host_str = unsafe { c_str_to_str(host) }.trim().to_string();
+    if host_str.is_empty() || port == 0 {
+        error!("olive_ios_start_external_finder: invalid host/port");
+        return false;
+    }
+    let default_label = format!("{}:{}", host_str, port);
+    let connector = olive_engine::efinder::tcp_efinder_connector(
+        host_str,
+        port,
+        Some(build_ios_wifi_tcp_connector_with_timeout(
+            olive_engine::efinder::EFINDER_TIMEOUT,
+        )),
+    );
+    start_external_finder_ios(
         "olive_ios_start_external_finder",
+        default_label,
+        lat,
+        lon,
+        None,
+        connector,
     )
+}
+
+/// Starts External LX200 E-Finder mode backed by a platform-driven BLE Nordic UART channel.
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_start_external_finder_ble(
+    display_name: *const c_char,
+    lat: f64,
+    lon: f64,
+) -> bool {
+    init_ios_logger();
+    let raw_label = unsafe { c_str_to_str(display_name) }.trim().to_string();
+    let default_label = if raw_label.is_empty() {
+        "Bluetooth".to_string()
+    } else {
+        raw_label
+    };
+    let channel = Arc::new(olive_engine::efinder::BleByteChannel::new());
+    let connector = olive_engine::efinder::ble_efinder_connector(channel.clone());
+    start_external_finder_ios(
+        "olive_ios_start_external_finder_ble",
+        default_label,
+        lat,
+        lon,
+        Some(channel),
+        connector,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_lx200_open() -> bool {
+    let ctrl = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
+    let Some(ctrl) = ctrl else {
+        return false;
+    };
+    *lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION") =
+        Some(olive_engine::telescope_server::Lx200ByteSession::new(ctrl));
+    true
+}
+
+/// Feeds incoming BLE NUS RX bytes into the active LX200 byte session.
+/// Returns `>= 0` response byte count written to `out_ptr`, or `-1` if closed/overflowed.
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_lx200_feed(
+    in_ptr: *const u8,
+    in_len: usize,
+    out_ptr: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    let input = if in_len == 0 || in_ptr.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(in_ptr, in_len) }
+    };
+    let reply = {
+        let mut guard = lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION");
+        let Some(sess) = guard.as_mut() else {
+            return -1;
+        };
+        match sess.feed(input) {
+            Some(r) => r,
+            None => {
+                *guard = None;
+                return -1;
+            }
+        }
+    };
+    if reply.is_empty() {
+        return 0;
+    }
+    if out_ptr.is_null() || reply.len() > out_cap {
+        return -1;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(reply.as_ptr(), out_ptr, reply.len());
+    }
+    reply.len() as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_lx200_close() {
+    *lock_or_recover(&BLE_LX200_SESSION, "BLE_LX200_SESSION") = None;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_efinder_connected() {
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").as_ref() {
+        ch.mark_connected();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_efinder_push_rx(data: *const u8, len: usize) {
+    if len == 0 || data.is_null() {
+        return;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(data, len) };
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").as_ref() {
+        ch.push_rx(slice);
+    }
+}
+
+/// Blocks until outgoing BLE TX bytes are available (at most `max_len`), writing into `out_ptr`.
+/// Returns byte count (`> 0`), or `-1` once closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_efinder_pop_tx(out_ptr: *mut u8, max_len: usize) -> i32 {
+    if out_ptr.is_null() || max_len == 0 {
+        return -1;
+    }
+    let ch = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").clone();
+    let Some(ch) = ch else {
+        return -1;
+    };
+    let Some(chunk) = ch.pop_tx(max_len) else {
+        return -1;
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(chunk.as_ptr(), out_ptr, chunk.len());
+    }
+    chunk.len() as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_ble_efinder_disconnected() {
+    if let Some(ch) = lock_or_recover(&BLE_EFINDER_CHANNEL, "BLE_EFINDER_CHANNEL").as_ref() {
+        ch.close();
+    }
 }
 
 /// Signals the engine and control/telescope servers to stop, detaches the active camera,

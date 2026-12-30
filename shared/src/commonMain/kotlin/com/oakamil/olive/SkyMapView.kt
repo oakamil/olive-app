@@ -3,6 +3,11 @@
 
 package com.oakamil.olive
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,7 +38,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Dangerous
 import androidx.compose.material.icons.filled.GpsFixed
@@ -73,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -449,6 +458,7 @@ fun SkyMapView(
     var selectedPoleIsNorth by remember { mutableStateOf<Boolean?>(null) }
     var showFullStats by remember { mutableStateOf(false) }
     var showTelescopeControlInfo by remember { mutableStateOf(false) }
+    var bleConfirmState by remember { mutableStateOf<BleServerState?>(null) }
     var targetPopup by remember {
         mutableStateOf<Triple<Pair<Double, Double>, CatalogObject?, String?>?>(null)
     }
@@ -535,6 +545,14 @@ fun SkyMapView(
             targetPopup = null
             showFullStats = false
             showTelescopeControlInfo = false
+            bleConfirmState = null
+            viewModel.bleTransport.dismissServerAlert()
+        }
+    }
+
+    LaunchedEffect(viewModel.bleTransport.serverState) {
+        if (bleConfirmState != null && bleConfirmState != viewModel.bleTransport.serverState) {
+            bleConfirmState = null
         }
     }
 
@@ -553,6 +571,7 @@ fun SkyMapView(
         if (!viewModel.isEngineRunning) {
             showFullStats = false
             showTelescopeControlInfo = false
+            bleConfirmState = null
         }
         if (hasActiveTarget && viewModel.pushOnlyTargetLabel == null) {
             val playbackSnapshot = playback?.currentObject
@@ -2734,6 +2753,70 @@ fun SkyMapView(
                     )
                 }
             }
+
+            val capabilities = LocalPlatformCapabilities.current
+            if (capabilities.supportsBluetoothLe &&
+                viewModel.isEngineRunning &&
+                viewModel.engineMode != MainViewModel.EngineMode.EFINDER
+            ) {
+                val bleState = viewModel.bleTransport.serverState
+                val canToggleBle = !isStarting && !isStopping
+                val isBleActive = bleState != BleServerState.IDLE
+                val pulseAlpha = if (bleState == BleServerState.ADVERTISING) {
+                    val transition = rememberInfiniteTransition(label = "ble_adv_pulse")
+                    transition.animateFloat(
+                        initialValue = 1f,
+                        targetValue = 0.35f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 700),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "ble_adv_alpha"
+                    ).value
+                } else {
+                    1f
+                }
+                val bleIcon = when (bleState) {
+                    BleServerState.IDLE -> Icons.Default.Bluetooth
+                    BleServerState.ADVERTISING -> Icons.AutoMirrored.Filled.BluetoothSearching
+                    BleServerState.CONNECTED -> Icons.Default.BluetoothConnected
+                }
+                val activeBleColor =
+                    if (isBleActive) MaterialTheme.colorScheme.primary else extColors.telemetryAccent
+                OutlinedIconButton(
+                    onClick = {
+                        when (bleState) {
+                            BleServerState.IDLE -> bleConfirmState = BleServerState.IDLE
+                            BleServerState.ADVERTISING -> viewModel.bleTransport.stopServer()
+                            BleServerState.CONNECTED -> bleConfirmState = BleServerState.CONNECTED
+                        }
+                    },
+                    enabled = canToggleBle,
+                    border = BorderStroke(
+                        1.dp,
+                        if (canToggleBle) activeBleColor else extColors.mapButtonDisabledBorder
+                    ),
+                    colors = IconButtonDefaults.outlinedIconButtonColors(
+                        containerColor = when {
+                            !canToggleBle -> extColors.mapButtonDisabledSurface
+                            isBleActive -> extColors.mapButtonActiveSurface
+                            else -> extColors.mapOverlaySurface
+                        },
+                        disabledContainerColor = extColors.mapButtonDisabledSurface
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = bleIcon,
+                        contentDescription = stringResource(Res.string.cd_bluetooth_share),
+                        tint = if (canToggleBle) activeBleColor else extColors.mapButtonDisabledIcon,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .alpha(pulseAlpha)
+                    )
+                }
+            }
         }
 
         // Overlay Bottom Zoom +/- Controls (+ Safety Stop when connected & Manual Mount Slew toggle)
@@ -3224,12 +3307,46 @@ fun SkyMapView(
                 StatsDisplay(
                     stats = viewModel.engineStats,
                     detectedIpAddress = detectedIpAddress,
+                    bleServerState = viewModel.bleTransport.serverState,
                     onInfoClick = {
                         showFullStats = false
                         showTelescopeControlInfo = true
                     }
                 )
             }
+        }
+
+        // BLE Server Share / Disconnect Confirmation Dialog
+        val confirmBle = bleConfirmState
+        if (confirmBle != null && viewModel.isEngineRunning && confirmBle == viewModel.bleTransport.serverState) {
+            val isDisconnect = confirmBle == BleServerState.CONNECTED
+            OliveAlertDialog(
+                title = stringResource(if (isDisconnect) Res.string.title_ble_disconnect else Res.string.title_ble_share),
+                text = stringResource(if (isDisconnect) Res.string.msg_ble_disconnect_confirm else Res.string.msg_ble_share_confirm),
+                confirmButtonText = stringResource(if (isDisconnect) Res.string.btn_disconnect else Res.string.btn_ble_share),
+                onConfirm = {
+                    bleConfirmState = null
+                    if (isDisconnect) {
+                        viewModel.bleTransport.stopServer()
+                    } else {
+                        viewModel.bleTransport.startServer()
+                    }
+                },
+                dismissButtonText = stringResource(Res.string.btn_cancel),
+                onDismiss = { bleConfirmState = null }
+            )
+        }
+
+        val bleServerAlert = viewModel.bleTransport.serverAlert
+        if (bleServerAlert != null) {
+            OliveAlertDialog(
+                title = stringResource(Res.string.title_ble_share),
+                text = bleNoticeMessage(bleServerAlert),
+                confirmButtonText = stringResource(Res.string.btn_dismiss),
+                onConfirm = { viewModel.bleTransport.dismissServerAlert() },
+                dismissButtonText = null,
+                onDismiss = { viewModel.bleTransport.dismissServerAlert() }
+            )
         }
 
         // Telescope Control Info Popup
