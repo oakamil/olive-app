@@ -9,25 +9,22 @@
 
 use jni::errors::Error as JniError;
 use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JClass, JObject, JObjectArray, JString};
-use jni::sys::{
-    jboolean, jbyteArray, jdouble, jfloat, jfloatArray, jint, jintArray, jlong, jstring,
-};
+use jni::sys::{jboolean, jdouble, jfloat, jfloatArray, jint, jintArray, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use log::{LevelFilter, error, info, warn};
 use olive_engine::mount::{
     ByteTransport, MANUAL_SLEW_MAX_SPEED, MAX_RESOLVE_ADDRS, MOUNT_CONNECT_TIMEOUT,
     MOUNT_SHUTDOWN_GRACE, MountCancel, MountConfig, MountHandle, MountProtocol, SerialConnector,
     TcpConnector, UdpConnector, bind_and_connect_udp, cancelled_err, connect_socket_cancellable,
-    connect_tcp_default, connect_udp_default,
+    connect_tcp_with_timeout, connect_udp_default,
 };
 use olive_imu::ImuDevice;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::fs::File;
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Result as IoResult};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::raw::{c_int, c_uint};
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, RwLock,
@@ -62,10 +59,8 @@ static CAMERA: Mutex<Option<Arc<dyn olive_engine::CameraTrait>>> = Mutex::new(No
 static UVC_CAMERA_RECEIVER: Mutex<Option<Arc<android_uvc_camera::AndroidUvcCamera>>> =
     Mutex::new(None);
 static MAIN_ENGINE_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
-static LX200_CONTROLLER: Mutex<
-    Option<Arc<RwLock<olive_engine::telescope_server::Lx200Controller>>>,
-> = Mutex::new(None);
-static ALPACA_FD_TX: Mutex<Option<MpscSender<i32>>> = Mutex::new(None);
+static LX200_FD_TX: Mutex<Option<MpscSender<OwnedFd>>> = Mutex::new(None);
+static ALPACA_FD_TX: Mutex<Option<MpscSender<OwnedFd>>> = Mutex::new(None);
 
 /// Bridges `olive_imu::PersistentStorage` to Kotlin `SettingsManager` via a JNI `GlobalRef`.
 /// Each call attaches the current native thread to the JVM and clears any Java exception.
@@ -219,7 +214,7 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
     }
     *lock_or_recover(&UVC_CAMERA_RECEIVER, "UVC_CAMERA_RECEIVER") = None;
     *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = None;
-    *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") = None;
+    *lock_or_recover(&LX200_FD_TX, "LX200_FD_TX") = None;
     *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = None;
 
     // Join engine thread so hardware release completes before USB teardown.
@@ -379,7 +374,9 @@ fn connect_android_wifi_socket<T>(
         let sock_addr = SocketAddr::new(ip, port);
         let attempt = (|| -> IoResult<T> {
             let sock = Socket::new(Domain::for_address(sock_addr), ty, Some(proto))?;
-            if !ip.is_loopback() && !bind_android_fd_to_wifi(bridge, net_handle, sock.as_raw_fd())?
+            if !ip.is_loopback()
+                && net_handle != 0
+                && !bind_android_fd_to_wifi(bridge, net_handle, sock.as_raw_fd())?
             {
                 return Err(IoError::new(
                     IoErrorKind::NetworkUnreachable,
@@ -403,23 +400,27 @@ fn connect_android_wifi_socket<T>(
     }))
 }
 
-fn build_android_wifi_connector() -> TcpConnector {
+fn build_android_wifi_connector_with_timeout(timeout: Duration) -> TcpConnector {
     Arc::new(
-        |host: &str, port: u16, cancel: &MountCancel| -> IoResult<TcpStream> {
+        move |host: &str, port: u16, cancel: &MountCancel| -> IoResult<TcpStream> {
             connect_android_wifi_socket(
                 host,
                 port,
                 Type::STREAM,
                 Protocol::TCP,
                 cancel,
-                |h, p| connect_tcp_default(h, p, cancel),
+                |h, p| connect_tcp_with_timeout(h, p, timeout, cancel),
                 |sock, sock_addr| {
-                    connect_socket_cancellable(&sock, sock_addr, MOUNT_CONNECT_TIMEOUT, cancel)?;
+                    connect_socket_cancellable(&sock, sock_addr, timeout, cancel)?;
                     Ok(TcpStream::from(sock))
                 },
             )
         },
     )
+}
+
+fn build_android_wifi_connector() -> TcpConnector {
+    build_android_wifi_connector_with_timeout(MOUNT_CONNECT_TIMEOUT)
 }
 
 fn build_android_wifi_udp_connector() -> UdpConnector {
@@ -609,6 +610,31 @@ fn build_android_usb_serial_connector() -> SerialConnector {
             Ok(Box::new(AndroidUsbTransport::open(vid_pid, baud, cancel)?))
         },
     )
+}
+
+fn init_engine_state(
+    latitude: f64,
+    longitude: f64,
+) -> Arc<RwLock<olive_engine::engine::EngineStateData>> {
+    let mut initial_state = olive_engine::engine::EngineStateData::default();
+    if (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude) {
+        initial_state.client_latitude = Some(latitude);
+        initial_state.client_longitude = Some(longitude);
+    }
+    let engine_state = Arc::new(RwLock::new(initial_state));
+    *lock_or_recover(&crate::ENGINE_STATE, "ENGINE_STATE") = Some(engine_state.clone());
+    engine_state
+}
+
+fn init_server_fd_receivers() -> olive_engine::engine::ServerFdReceivers {
+    let (lx200_tx, lx200_rx) = mpsc_channel::<OwnedFd>(16);
+    let (alpaca_tx, alpaca_rx) = mpsc_channel::<OwnedFd>(16);
+    *lock_or_recover(&LX200_FD_TX, "LX200_FD_TX") = Some(lx200_tx);
+    *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = Some(alpaca_tx);
+    olive_engine::engine::ServerFdReceivers {
+        lx200: lx200_rx,
+        alpaca: alpaca_rx,
+    }
 }
 
 fn attach_mount_handle(mount_handle: Arc<MountHandle>) {
@@ -824,19 +850,10 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
             };
             let client_connected = Arc::new(AtomicBool::new(false));
 
-            let mut initial_state = olive_engine::engine::EngineStateData::default();
-            if latitude >= -90.0 && latitude <= 90.0 && longitude >= -180.0 && longitude <= 180.0 {
-                initial_state.client_latitude = Some(latitude);
-                initial_state.client_longitude = Some(longitude);
-            }
-
-            let engine_state = Arc::new(RwLock::new(initial_state));
-
+            let engine_state = init_engine_state(latitude, longitude);
             let server_camera = camera.clone();
             let server_client_connected = client_connected.clone();
             let server_engine_state = engine_state.clone();
-
-            *lock_or_recover(&crate::ENGINE_STATE, "ENGINE_STATE") = Some(engine_state.clone());
 
             let server_handle = tokio::spawn(async move {
                 control_server::start_server(
@@ -871,8 +888,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
                     }
                 };
 
-            let (alpaca_fd_tx, alpaca_fd_rx) = mpsc_channel::<i32>(16);
-            *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = Some(alpaca_fd_tx);
+            let fd_receivers = init_server_fd_receivers();
 
             let mut engine = Engine::new(
                 camera,
@@ -882,7 +898,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
                 imu_type,
                 Some(telescope_rt_handle),
                 storage,
-                Some(alpaca_fd_rx),
+                Some(fd_receivers),
             )
             .await;
 
@@ -894,8 +910,6 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
 
             let _ = engine.fused_solver.start_imu();
             attach_mount_handle(engine.mount_handle());
-            *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
-                Some(engine.lx200_controller.clone());
             let is_running_clone = engine.is_running.clone();
             *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
                 Some(is_running_clone.clone());
@@ -927,6 +941,92 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startNativeCameraEngin
             }
 
             let _ = engine_thread.join();
+        });
+    });
+
+    finish_engine_startup(&mut env, &lifecycle, ready_rx, new_thread);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalFinderEngine(
+    mut env: JNIEnv,
+    _class: JClass,
+    host: JString,
+    port: jint,
+    latitude: jdouble,
+    longitude: jdouble,
+) {
+    let host_str = match jstring_to_string(&mut env, &host, "host") {
+        Ok(s) => {
+            let trimmed = s.trim().to_string();
+            if trimmed.is_empty() {
+                throw_runtime_exception(&mut env, "Invalid external e-finder host");
+                return;
+            }
+            trimmed
+        }
+        Err(e) => {
+            throw_runtime_exception(&mut env, &e);
+            return;
+        }
+    };
+    let port_u16 = match u16::try_from(port) {
+        Ok(p) if p > 0 => p,
+        _ => {
+            throw_runtime_exception(&mut env, "Invalid external e-finder port");
+            return;
+        }
+    };
+    let rt_handle = match get_or_init_runtime_handle(&RUNTIME, "engine") {
+        Ok(h) => h,
+        Err(e) => {
+            throw_runtime_exception(&mut env, &e);
+            return;
+        }
+    };
+
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    let rx = prepare_engine_restart(&lifecycle);
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+
+    let new_thread = thread::spawn(move || {
+        rt_handle.block_on(async move {
+            let engine_state = init_engine_state(latitude, longitude);
+
+            let telescope_rt_handle =
+                match get_or_init_runtime_handle(&TELESCOPE_RUNTIME, "telescope") {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+            let fd_receivers = init_server_fd_receivers();
+
+            let default_label = format!("{}:{}", host_str, port_u16);
+            let connector = olive_engine::efinder::tcp_efinder_connector(
+                host_str,
+                port_u16,
+                Some(build_android_wifi_connector_with_timeout(
+                    olive_engine::efinder::EFINDER_TIMEOUT,
+                )),
+            );
+            let mut session = olive_engine::efinder::start_external_finder(
+                default_label,
+                connector,
+                engine_state,
+                Some(telescope_rt_handle),
+                Some(fd_receivers),
+            )
+            .await;
+
+            attach_mount_handle(session.mount_handle.clone());
+            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
+                Some(session.is_running.clone());
+
+            let _ = ready_tx.send(Ok(()));
+            let _ = rx.await;
+            session.shutdown_async().await;
         });
     });
 
@@ -1246,33 +1346,35 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_setEngineStrictMatch(
     }
 }
 
-/// Takes sole ownership of a detached POSIX socket fd from `OliveService` (IPv4/IPv6 Alpaca)
-/// and forwards it to the engine, closing the fd immediately if the channel is unavailable.
+/// Takes sole ownership of a detached POSIX socket fd from `OliveService` and forwards it to
+/// `slot` (dropping/closing the fd immediately if negative, stopped, or channel-full).
+fn forward_detached_fd(slot: &Mutex<Option<MpscSender<OwnedFd>>>, name: &str, fd: jint) {
+    if fd < 0 {
+        return;
+    }
+    // SAFETY: `OliveService` detached `fd` via `ParcelFileDescriptor.detachFd()`.
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    if let Some(tx) = lock_or_recover(slot, name).as_ref() {
+        let _ = tx.try_send(owned);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_handleLx200Connection(
+    _env: JNIEnv,
+    _class: JClass,
+    fd: jint,
+) {
+    forward_detached_fd(&LX200_FD_TX, "LX200_FD_TX", fd);
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_handleAlpacaConnection(
     _env: JNIEnv,
     _class: JClass,
     fd: jint,
 ) {
-    let sent = lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX")
-        .as_ref()
-        .is_some_and(|tx| tx.try_send(fd).is_ok());
-    if !sent {
-        // SAFETY: Caller detached `fd`; close via `File` drop so it is not leaked.
-        unsafe {
-            drop(File::from_raw_fd(fd));
-        }
-    }
-}
-
-/// IPv6 counterpart to `handleAlpacaConnection`; forwards to the unified Alpaca FD channel.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_handleAlpacaConnectionV6(
-    env: JNIEnv,
-    class: JClass,
-    fd: jint,
-) {
-    Java_com_oakamil_olive_OliveEngine_handleAlpacaConnection(env, class, fd);
+    forward_detached_fd(&ALPACA_FD_TX, "ALPACA_FD_TX", fd);
 }
 
 #[unsafe(no_mangle)]
@@ -1355,38 +1457,6 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_getNativeCameraHotPixe
     _class: JClass,
 ) -> jint {
     crate::android_camera::CURRENT_HOT_PIXEL_MODE.load(Ordering::Relaxed) as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_processTelescopeData<'local>(
-    env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    data: JByteArray<'local>,
-) -> jbyteArray {
-    let controller_opt = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
-    if let Some(controller_lock) = controller_opt {
-        if let Ok(data_bytes) = env.convert_byte_array(&data) {
-            let mut controller = controller_lock.write().unwrap_or_else(|e| e.into_inner());
-            if let Some(response) = controller.process_client_data(&data_bytes) {
-                if let Ok(j_array) = env.byte_array_from_slice(&response) {
-                    return j_array.into_raw();
-                }
-            }
-        }
-    }
-    std::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_resetTelescopeServer<'local>(
-    _env: JNIEnv<'local>,
-    _class: JClass<'local>,
-) {
-    let controller_opt = lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER").clone();
-    if let Some(controller_lock) = controller_opt {
-        let mut controller = controller_lock.write().unwrap_or_else(|e| e.into_inner());
-        controller.on_new_connection();
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -1640,31 +1710,30 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
 
 /// Configures the Wi-Fi (`port > 0`) or USB-serial (`port == 0`, `host` = `"vid:pid"`) mount
 /// (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200"`).
-/// Returns `1` when accepted by an active `MOUNT_HANDLE`, or `0` if rejected/stopped.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
     mut env: JNIEnv,
     _class: JClass,
     protocol: JString,
     host: JString,
     port: jint,
-) -> jboolean {
+) {
     let protocol_str = match jstring_to_string(&mut env, &protocol, "mount_protocol") {
         Ok(s) => s,
         Err(e) => {
             warn!("{}", e);
-            return 0;
+            return;
         }
     };
     let Some(parsed_protocol) = MountProtocol::parse(&protocol_str) else {
         warn!("Ignoring unknown mount protocol {:?}", protocol_str);
-        return 0;
+        return;
     };
     let host_str = match jstring_to_string(&mut env, &host, "mount_host") {
         Ok(s) => s.trim().to_string(),
         Err(e) => {
             warn!("{}", e);
-            return 0;
+            return;
         }
     };
     let cfg = match (host_str.is_empty(), port) {
@@ -1677,15 +1746,14 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeConfigureMount(
                 "Ignoring invalid mount endpoint host={:?} port={}",
                 host_str, port
             );
-            return 0;
+            return;
         }
     };
     let Some(mount) = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").clone() else {
         warn!("configureMount called but MOUNT_HANDLE is not initialized");
-        return 0;
+        return;
     };
     mount.configure(Some(cfg));
-    1
 }
 
 fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
@@ -1696,7 +1764,7 @@ fn with_mount_handle(f: impl FnOnce(&MountHandle)) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_oakamil_olive_OliveEngine_nativeDisconnectMount(
+pub extern "system" fn Java_com_oakamil_olive_OliveEngine_disconnectMount(
     _env: JNIEnv,
     _class: JClass,
 ) {
@@ -2222,19 +2290,10 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
             };
             let client_connected = Arc::new(AtomicBool::new(false));
 
-            let mut initial_state = olive_engine::engine::EngineStateData::default();
-            if latitude >= -90.0 && latitude <= 90.0 && longitude >= -180.0 && longitude <= 180.0 {
-                initial_state.client_latitude = Some(latitude);
-                initial_state.client_longitude = Some(longitude);
-            }
-
-            let engine_state = Arc::new(RwLock::new(initial_state));
-
+            let engine_state = init_engine_state(latitude, longitude);
             let server_camera = camera.clone();
             let server_client_connected = client_connected.clone();
             let server_engine_state = engine_state.clone();
-
-            *lock_or_recover(&crate::ENGINE_STATE, "ENGINE_STATE") = Some(engine_state.clone());
 
             let server_handle = tokio::spawn(async move {
                 control_server::start_server(
@@ -2269,8 +2328,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
                     }
                 };
 
-            let (alpaca_fd_tx, alpaca_fd_rx) = mpsc_channel::<i32>(16);
-            *lock_or_recover(&ALPACA_FD_TX, "ALPACA_FD_TX") = Some(alpaca_fd_tx);
+            let fd_receivers = init_server_fd_receivers();
 
             let mut engine = Engine::new(
                 camera,
@@ -2280,7 +2338,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
                 imu_type,
                 Some(telescope_rt_handle),
                 storage,
-                Some(alpaca_fd_rx),
+                Some(fd_receivers),
             )
             .await;
 
@@ -2292,8 +2350,6 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_startExternalCameraEng
 
             let _ = engine.fused_solver.start_imu();
             attach_mount_handle(engine.mount_handle());
-            *lock_or_recover(&LX200_CONTROLLER, "LX200_CONTROLLER") =
-                Some(engine.lx200_controller.clone());
             let is_running_clone = engine.is_running.clone();
             *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
                 Some(is_running_clone.clone());

@@ -78,6 +78,7 @@ fun PlatformCapabilities.resolveCameraSelection(
         else -> "demo"
     }
 
+    "efinder" -> "efinder"
     "demo" -> "demo"
     else -> when {
         supportsUsbCamera && isExternalConnected -> "external"

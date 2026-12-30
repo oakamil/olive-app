@@ -12,7 +12,7 @@
     <string name="info_noise_reduction"><![CDATA[Enable software noise reduction in the camera\'s image processor.]]></string>
     <string name="info_hot_pixel_mode"><![CDATA[Enable hot pixel removal in the camera\'s image processor.]]></string>
     <string name="info_hfr"><![CDATA[Half-Flux Radius is used to measure the size, sharpness, and focus of detected stars. Lower values indicate a better focus of the camera when it\'s pointed at the sky.]]></string>
-    <string name="info_camera_selection"><![CDATA[<b>Internal Camera</b><br>Use the device\'s native camera for imaging the sky.<br><br><b>External Camera</b><br>Use a camera plugged into the device\'s USB port.<br><br><b>Demo Camera</b><br>Cycles through canned images for demo purposes.]]></string>
+    <string name="info_camera_selection"><![CDATA[<b>Internal Camera</b><br>Use the device\'s native camera for imaging the sky.<br><br><b>External Camera</b><br>Use a camera plugged into the device\'s USB port.<br><br><b>External E-Finder (LX200)</b><br>Connect over Wi-Fi to an external plate-solving e-finder (such as another Olive, Hopper, Cedar, or PiFinder).<br><br><b>Demo Camera</b><br>Cycles through canned images for demo purposes.]]></string>
     <string name="info_sensor_mode"><![CDATA[Processed mode (recommended) uses the camera\'s own algorithms to pre-process the image. Raw mode relies on the engine to do the processing. Raw is only available on select phone models.]]></string>
     <string name="info_downsampling"><![CDATA[Based on this setting the image will be reduced in size prior to running the plate-solving algorithms.]]></string>
     <string name="info_guidance_mode"><![CDATA[The engine\'s guidance display can show Alt-Az offsets (distance to target) or equatorial RA/Dec offsets.]]></string>
@@ -76,6 +76,11 @@
     <!-- Settings Labels -->
     <string name="label_external_camera">External (USB/UVC) Camera</string>
     <string name="label_internal_camera">Internal Camera</string>
+    <string name="label_external_efinder">External E-Finder (LX200)</string>
+    <string name="label_efinder_wifi_hint">Connect your device to the e-finder\'s Wi-Fi network (or Personal Hotspot) before starting.</string>
+    <string name="title_efinder_disconnected">E-Finder Disconnected</string>
+    <string name="msg_efinder_connect_failed">Unable to connect to %1$s.</string>
+    <string name="msg_efinder_connection_lost">Connection to %1$s was lost.</string>
     <string name="label_demo_camera">Demo Camera</string>
     <string name="label_no_external_camera">No External Camera Detected</string>
     <string name="label_no_internal_camera">No Internal Camera Detected</string>
@@ -95,6 +100,7 @@
 
     <!-- Stats Labels -->
     <string name="stat_status">Status</string>
+    <string name="stat_efinder">E-Finder</string>
     <string name="stat_star_count">Star Count</string>
     <string name="stat_fov">FOV</string>
     <string name="stat_exposure">Exposure</string>

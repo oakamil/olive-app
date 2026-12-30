@@ -220,6 +220,13 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         isStarting = false
     }
 
+    DisposableEffect(viewModel) {
+        viewModel.onEngineLifecycleChanged = { clearStartupState() }
+        onDispose {
+            viewModel.onEngineLifecycleChanged = null
+        }
+    }
+
     suspend fun stopEngineUi() {
         clearStartupState()
         activeStopCount++
@@ -259,7 +266,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                             !isStarting &&
                             !isStopping &&
                             !viewModel.isEngineRunning &&
-                            (fromHotplug || !userSelectedCamera)
+                            (fromHotplug || (!userSelectedCamera && activeCameraSelection != "efinder"))
                 if (canAutoSwitch) {
                     updateCameraSelection("external")
                 }
@@ -408,21 +415,35 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                 )
                 val lat = viewModel.currentLat ?: MainViewModel.INVALID_COORD
                 val lon = viewModel.currentLon ?: MainViewModel.INVALID_COORD
-                if (activeCameraSelection == "external") {
-                    viewModel.startUvcEngine(
-                        lat = lat,
-                        lon = lon,
-                        onFailed = { clearStartupState() }
-                    )
-                } else {
-                    val cameraId =
-                        if (activeCameraSelection == "demo") "demo" else settingsManager.internalCameraId
-                    viewModel.executeStartEngine(
-                        cameraId = cameraId,
-                        lat = lat,
-                        lon = lon,
-                        onFailed = { clearStartupState() }
-                    )
+                when (activeCameraSelection) {
+                    "external" -> {
+                        viewModel.startUvcEngine(
+                            lat = lat,
+                            lon = lon,
+                            onFailed = { clearStartupState() }
+                        )
+                    }
+
+                    "efinder" -> {
+                        viewModel.startExternalFinderEngine(
+                            host = settingsManager.externalFinderHost,
+                            port = settingsManager.externalFinderPort,
+                            lat = lat,
+                            lon = lon,
+                            onFailed = { clearStartupState() }
+                        )
+                    }
+
+                    else -> {
+                        val cameraId =
+                            if (activeCameraSelection == "demo") "demo" else settingsManager.internalCameraId
+                        viewModel.executeStartEngine(
+                            cameraId = cameraId,
+                            lat = lat,
+                            lon = lon,
+                            onFailed = { clearStartupState() }
+                        )
+                    }
                 }
             }
         }
@@ -492,7 +513,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                     detectedIpAddress = detectedIpAddress,
                     onCameraSelectionChanged = {
                         userSelectedCamera = true
-                        activeCameraSelection = it
+                        updateCameraSelection(it)
                     },
                     onEnterPipMode = { },
                     onToggleEngine = {
@@ -519,7 +540,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
                                         showLocationRequiredDialog = true
                                         return@launch
                                     }
-                                    if (activeCameraSelection != "demo") {
+                                    if (activeCameraSelection != "demo" && activeCameraSelection != "efinder") {
                                         val authStatus =
                                             AVCaptureDevice.authorizationStatusForMediaType(
                                                 AVMediaTypeVideo

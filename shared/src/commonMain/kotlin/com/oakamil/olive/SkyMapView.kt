@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -262,12 +263,13 @@ fun SkyMapView(
 
     fun getAlignmentPointRaDec(): Pair<Double, Double>? {
         val cameraFrame = viewModel.latestFrame
+        val rawFov = stats.fov
         val camCenterRa = stats.centerRa ?: stats.ra
         val camCenterDec = stats.centerDec ?: stats.dec
-        if (cameraFrame != null && stats.targetPixelX != null && stats.targetPixelY != null &&
+        if (rawFov != null && cameraFrame != null && stats.targetPixelX != null && stats.targetPixelY != null &&
             camCenterRa != null && camCenterDec != null
         ) {
-            val baseFovRad = Math.toRadians(stats.fov ?: 8.0)
+            val baseFovRad = Math.toRadians(rawFov)
             val aspect = cameraFrame.width.toDouble() / cameraFrame.height.toDouble()
             val effectiveFovRad =
                 if (aspect > 1.0) 2.0 * atan(tan(baseFovRad / 2.0) / aspect) else baseFovRad
@@ -1465,18 +1467,6 @@ fun SkyMapView(
             val isMirrored = stats.isMirrored == true
             val mirrorScaleX = if (isMirrored) -1f else 1f
 
-            val baseFovRad = Math.toRadians(stats.fov ?: 8.0)
-            val aspect =
-                cameraFrame?.let { it.width.toDouble() / it.height.toDouble() }
-                    ?: viewModel.latestFrameAspect
-            val effectiveFovRad = if (aspect > 1.0) {
-                2.0 * atan(tan(baseFovRad / 2.0) / aspect)
-            } else {
-                baseFovRad
-            }
-            val camFov = Math.toDegrees(effectiveFovRad)
-            val camRoll = stats.roll ?: 0.0
-
             val camCenterRa = stats.centerRa ?: camRa
             val camCenterDec = stats.centerDec ?: camDec
 
@@ -1487,8 +1477,21 @@ fun SkyMapView(
             var boxPath: Path? = null
             var matrix: Matrix? = null
             var camBoxRect: Rect? = null
+            var camFov = 0.0
+            var camRoll = 0.0
 
-            if (viewModel.isEngineRunning && camCenterRa != null && camCenterDec != null) {
+            if (viewModel.isEngineRunning && stats.fov != null && camCenterRa != null && camCenterDec != null) {
+                val baseFovRad = Math.toRadians(stats.fov)
+                val aspect =
+                    cameraFrame?.let { it.width.toDouble() / it.height.toDouble() }
+                        ?: viewModel.latestFrameAspect
+                val effectiveFovRad = if (aspect > 1.0) {
+                    2.0 * atan(tan(baseFovRad / 2.0) / aspect)
+                } else {
+                    baseFovRad
+                }
+                camFov = Math.toDegrees(effectiveFovRad)
+                camRoll = stats.roll ?: 0.0
                 val corners = SkyMapProjection.computeCameraFovCorners(
                     camCenterRa,
                     camCenterDec,
@@ -2069,7 +2072,9 @@ fun SkyMapView(
                 } else {
                     projectCameraBoresight()
                 }
-            } else if (!viewModel.isEngineRunning && viewModel.isExploreActive) {
+            } else if (viewModel.isEngineRunning) {
+                projectCameraBoresight()
+            } else if (viewModel.isExploreActive) {
                 Offset(size.width / 2f, size.height / 2f)
             } else null
             val fovAnchorPt = when {
@@ -2082,11 +2087,35 @@ fun SkyMapView(
 
                 else -> null
             }
-            if (alignPt != null && fovAnchorPt == null) {
+            val reticleColor = if (viewModel.isEngineRunning && stats.fov == null) {
+                if (stats.isEstimateOrFailedSolve) extColors.fovBoxEstimate else extColors.fovBoxSolved
+            } else {
+                extColors.alignReticle
+            }
+            val minFovRadiusPx = 6.dp.toPx()
+            val visibleFovCircles = if (fovAnchorPt != null && activeFovCircles.isNotEmpty()) {
+                activeFovCircles.mapNotNull { deg ->
+                    val projected =
+                        projection.projectAngularCircle(fovAnchorPt, deg) ?: return@mapNotNull null
+                    val r = projected.radiusPx
+                    val cx = projected.center.x
+                    val cy = projected.center.y
+                    val farX = maxOf(cx, size.width - cx)
+                    val farY = maxOf(cy, size.height - cy)
+                    projected.takeIf {
+                        r >= minFovRadiusPx &&
+                                cx + r >= 0f && cx - r <= size.width &&
+                                cy + r >= 0f && cy - r <= size.height &&
+                                hypot(farX.toDouble(), farY.toDouble()) >= r.toDouble()
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            if (alignPt != null && visibleFovCircles.isEmpty()) {
                 val s = iconSize / 2f
                 val arm = s * 0.6f
                 val stroke = 1.5.dp.toPx()
-                val reticleColor = extColors.alignReticle
 
                 // Top-Left corner
                 drawLine(
@@ -2288,25 +2317,13 @@ fun SkyMapView(
             }
 
             // 11. User FOV Circles (4-segment quadrant arcs drawn on top with zero collision logic)
-            if (fovAnchorPt != null) {
-                val minRadiusPx = 6.dp.toPx()
+            if (visibleFovCircles.isNotEmpty()) {
                 val gapPx = 8.dp.toPx()
-                val fovRingColor = extColors.alignReticle
-                for (i in activeFovCircles.indices) {
-                    val projected = projection.projectAngularCircle(
-                        fovAnchorPt,
-                        activeFovCircles[i]
-                    ) ?: continue
+                val fovRingColor = reticleColor
+                for (projected in visibleFovCircles) {
                     val r = projected.radiusPx
-                    if (r < minRadiusPx) continue
                     val cx = projected.center.x
                     val cy = projected.center.y
-                    if (cx + r < 0f || cx - r > size.width || cy + r < 0f || cy - r > size.height) {
-                        continue
-                    }
-                    val farX = maxOf(cx, size.width - cx)
-                    val farY = maxOf(cy, size.height - cy)
-                    if (hypot(farX.toDouble(), farY.toDouble()) < r.toDouble()) continue
 
                     val gapDeg = Math.toDegrees((gapPx / r).toDouble()).toFloat().coerceIn(6f, 22f)
                     val sweepDeg = 90f - gapDeg
@@ -2489,7 +2506,7 @@ fun SkyMapView(
                             val currentStats = viewModel.engineStats
                             val isGoodSolve = currentStats.hasValidSolve
                             val statusIcon = when {
-                                currentStats.isCalibrating -> Icons.Outlined.Loop
+                                currentStats.isCalibrating || currentStats.status == "Connecting" -> Icons.Outlined.Loop
                                 isGoodSolve -> Icons.Outlined.Check
                                 currentStats.isImuEstimate -> currentStats.estimateIcon
                                 else -> Icons.Outlined.ErrorOutline
@@ -2515,64 +2532,76 @@ fun SkyMapView(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.StarOutline,
-                                            contentDescription = stringResource(Res.string.cd_stars),
-                                            tint = extColors.hudSecondaryStat,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(Modifier.width(2.dp))
-                                        Text(
-                                            text = "${currentStats.centroidCount}",
-                                            style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
-                                            color = extColors.hudSecondaryStat
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PhotoCamera,
-                                            contentDescription = stringResource(Res.string.stat_exposure),
-                                            tint = extColors.hudSecondaryStat,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(Modifier.width(2.dp))
-                                        Text(
-                                            text = "${round(currentStats.exposureMs).toInt()}",
-                                            style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
-                                            color = extColors.hudSecondaryStat
-                                        )
-                                    }
-                                    val pipelineTotalMs =
-                                        currentStats.postProcessMs + currentStats.extractMs + currentStats.solveMs
-                                    val pipelineStr = if (pipelineTotalMs < 100.0) {
-                                        stringResource(
-                                            Res.string.format_pipeline_ms,
-                                            round(pipelineTotalMs).toInt()
-                                        )
-                                    } else {
-                                        stringResource(
-                                            Res.string.format_pipeline_s,
-                                            pipelineTotalMs / 1000f
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.HourglassEmpty,
-                                            contentDescription = stringResource(Res.string.cd_pipeline_time),
-                                            tint = extColors.hudSecondaryStat,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(Modifier.width(2.dp))
-                                        Text(
-                                            text = pipelineStr,
-                                            style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
-                                            color = extColors.hudSecondaryStat
-                                        )
+                                val efinderLabel = currentStats.externalFinderLabel
+                                if (efinderLabel != null) {
+                                    Text(
+                                        text = efinderLabel,
+                                        style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
+                                        color = extColors.hudSecondaryStat,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 180.dp)
+                                    )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.StarOutline,
+                                                contentDescription = stringResource(Res.string.cd_stars),
+                                                tint = extColors.hudSecondaryStat,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = "${currentStats.centroidCount}",
+                                                style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
+                                                color = extColors.hudSecondaryStat
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PhotoCamera,
+                                                contentDescription = stringResource(Res.string.stat_exposure),
+                                                tint = extColors.hudSecondaryStat,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = "${round(currentStats.exposureMs).toInt()}",
+                                                style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
+                                                color = extColors.hudSecondaryStat
+                                            )
+                                        }
+                                        val pipelineTotalMs =
+                                            currentStats.postProcessMs + currentStats.extractMs + currentStats.solveMs
+                                        val pipelineStr = if (pipelineTotalMs < 100.0) {
+                                            stringResource(
+                                                Res.string.format_pipeline_ms,
+                                                round(pipelineTotalMs).toInt()
+                                            )
+                                        } else {
+                                            stringResource(
+                                                Res.string.format_pipeline_s,
+                                                pipelineTotalMs / 1000f
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.HourglassEmpty,
+                                                contentDescription = stringResource(Res.string.cd_pipeline_time),
+                                                tint = extColors.hudSecondaryStat,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = pipelineStr,
+                                                style = TextStyle(fontSize = SkyMapTuning.BADGE_FONT_SIZE_SP.sp),
+                                                color = extColors.hudSecondaryStat
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2646,13 +2675,6 @@ fun SkyMapView(
                             val [cAz, cAlt] = horizontalFrame.raDecToAltAz(
                                 alignCoord.first,
                                 alignCoord.second
-                            )
-                            viewModel.skyMapCenterAz = cAz
-                            viewModel.skyMapCenterAlt = cAlt
-                        } else if (stats.ra != null && stats.dec != null) {
-                            val [cAz, cAlt] = horizontalFrame.raDecToAltAz(
-                                stats.ra,
-                                stats.dec
                             )
                             viewModel.skyMapCenterAz = cAz
                             viewModel.skyMapCenterAlt = cAlt
@@ -3045,7 +3067,7 @@ fun SkyMapView(
                                         stats = stats,
                                         isAltAz = viewModel.effectiveGuidanceIsAltAz,
                                         isLowPowerMode = false,
-                                        isImuEnabled = viewModel.isExploreActive || viewModel.settingsManager.motionSensorMode != 0,
+                                        isImuEnabled = viewModel.isImuEnabledForGuidance,
                                         isCompactLayout = false
                                     )
                                 }

@@ -73,5 +73,26 @@ class PlatformCapabilitiesTest {
             "demo",
             noUsbNoBack.resolveCameraSelection("internal", isExternalConnected = true)
         )
+        assertEquals(
+            "efinder",
+            noUsbNoBack.resolveCameraSelection("efinder", isExternalConnected = false)
+        )
+    }
+
+    @Test
+    fun externalFinderCanAlignWithinFifteenDegreesOnlyWhenSolved() {
+        val solved = EngineStats(
+            ra = 100.0,
+            dec = 20.0,
+            fov = null,
+            solvedCrop = "Full",
+            isImuEstimate = false
+        )
+        assertEquals(true, solved.canAlignToCoord(110.0, 20.0))
+        assertEquals(false, solved.canAlignToCoord(125.0, 20.0))
+        assertEquals(false, solved.copy(solvedCrop = EngineStats.CROP_FAILED).canAlignToCoord(100.5, 20.0))
+        assertEquals(false, solved.copy(isImuEstimate = true).canAlignToCoord(100.5, 20.0))
+        assertEquals(false, solved.copy(fov = 8.0).canAlignToCoord(110.0, 20.0))
+        assertEquals(true, solved.copy(fov = 8.0).canAlignToCoord(103.0, 20.0))
     }
 }

@@ -41,6 +41,14 @@ interface EngineBridge {
         uvcWrapper: UvcCameraHandler?
     )
 
+    fun startExternalFinderEngine(
+        host: String,
+        port: Int,
+        lat: Double,
+        lon: Double
+    ) {
+    }
+
     fun stopEngine()
     fun getEngineStats(): String
     fun setNativeCameraExposure(exposureUs: Int)

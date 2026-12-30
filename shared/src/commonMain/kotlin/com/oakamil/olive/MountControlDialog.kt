@@ -88,7 +88,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.time.Duration.Companion.milliseconds
 
-private enum class MountInputField { HOST, PORT }
+internal enum class MountInputField { HOST, PORT }
 
 private const val MANUAL_SLEW_HEARTBEAT_MS = 250L
 private const val MAX_PORT_DIGITS = 5
@@ -123,18 +123,18 @@ private fun supportedMountDescription(mount: SupportedMount, useUsb: Boolean): S
         }
     )
 
-private fun sanitizePortFieldValue(value: TextFieldValue): TextFieldValue {
+internal fun sanitizePortFieldValue(value: TextFieldValue): TextFieldValue {
     val filtered = value.text.filter { it.isDigit() }.take(MAX_PORT_DIGITS)
     if (filtered == value.text) return value
     val cursor = value.selection.end.coerceIn(0, filtered.length)
     return TextFieldValue(filtered, TextRange(cursor))
 }
 
-private fun textFieldValueAtEnd(text: String): TextFieldValue =
+internal fun textFieldValueAtEnd(text: String): TextFieldValue =
     TextFieldValue(text, TextRange(text.length))
 
 @Composable
-private fun MountKeyboardDialogShell(
+internal fun MountKeyboardDialogShell(
     title: String,
     showKeyboard: Boolean,
     landscapeKeyboardOnRight: Boolean,
@@ -503,76 +503,17 @@ fun MountControlDialog(
                         color = extColors.secondaryText
                     )
                 } else {
-                    DisableSystemKeyboard(disable = true) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = hostValue,
-                                onValueChange = { hostValue = it },
-                                label = { Text(stringResource(Res.string.label_mount_host)) },
-                                singleLine = true,
-                                isError = validHost == null,
-                                modifier = Modifier
-                                    .weight(1.7f)
-                                    .onFocusChanged { state ->
-                                        if (state.isFocused) {
-                                            activeField = MountInputField.HOST
-                                        }
-                                    }
-                            )
-                            OutlinedTextField(
-                                value = portValue,
-                                onValueChange = { portValue = sanitizePortFieldValue(it) },
-                                label = { Text(stringResource(Res.string.label_mount_port)) },
-                                singleLine = true,
-                                isError = validPort == null,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .onFocusChanged { state ->
-                                        if (state.isFocused) {
-                                            activeField = MountInputField.PORT
-                                        }
-                                    }
-                            )
-                            IconButton(
-                                onClick = { resetMountDefaults(selectedMount) }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SettingsBackupRestore,
-                                    contentDescription = stringResource(Res.string.btn_reset_defaults),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-
-                    if (validHost == null) {
-                        Text(
-                            text = stringResource(Res.string.error_invalid_mount_host),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = extColors.ctaStop
-                        )
-                    } else if (validPort == null) {
-                        Text(
-                            text = stringResource(Res.string.error_invalid_mount_port),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = extColors.ctaStop
-                        )
-                    }
-
-                    if (localNetworkPermissionDenied) {
-                        MountNoticeBanner(
-                            notice = stringResource(Res.string.msg_mount_local_network_permission_required)
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(Res.string.label_mount_wifi_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extColors.secondaryText
+                    WifiEndpointFields(
+                        hostValue = hostValue,
+                        onHostChange = { hostValue = it },
+                        portValue = portValue,
+                        onPortChange = { portValue = sanitizePortFieldValue(it) },
+                        validHost = validHost != null,
+                        validPort = validPort != null,
+                        onActiveFieldChange = { activeField = it },
+                        onResetDefaults = { resetMountDefaults(selectedMount) },
+                        localNetworkPermissionDenied = localNetworkPermissionDenied,
+                        hintText = stringResource(Res.string.label_mount_wifi_hint)
                     )
                 }
             } else {
@@ -1186,7 +1127,88 @@ private fun ZeroPositionSection(
 }
 
 @Composable
-private fun MountNoticeBanner(notice: String) {
+internal fun WifiEndpointFields(
+    hostValue: TextFieldValue,
+    onHostChange: (TextFieldValue) -> Unit,
+    portValue: TextFieldValue,
+    onPortChange: (TextFieldValue) -> Unit,
+    validHost: Boolean,
+    validPort: Boolean,
+    onActiveFieldChange: (MountInputField) -> Unit,
+    onResetDefaults: () -> Unit,
+    localNetworkPermissionDenied: Boolean = false,
+    hintText: String
+) {
+    val extColors = LocalOliveExtendedColors.current
+    DisableSystemKeyboard(disable = true) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = hostValue,
+                onValueChange = onHostChange,
+                label = { Text(stringResource(Res.string.label_mount_host)) },
+                singleLine = true,
+                isError = !validHost,
+                modifier = Modifier
+                    .weight(1.7f)
+                    .onFocusChanged { state ->
+                        if (state.isFocused) onActiveFieldChange(MountInputField.HOST)
+                    }
+            )
+            OutlinedTextField(
+                value = portValue,
+                onValueChange = onPortChange,
+                label = { Text(stringResource(Res.string.label_mount_port)) },
+                singleLine = true,
+                isError = !validPort,
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { state ->
+                        if (state.isFocused) onActiveFieldChange(MountInputField.PORT)
+                    }
+            )
+            IconButton(onClick = onResetDefaults) {
+                Icon(
+                    imageVector = Icons.Default.SettingsBackupRestore,
+                    contentDescription = stringResource(Res.string.btn_reset_defaults),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+
+    if (!validHost) {
+        Text(
+            text = stringResource(Res.string.error_invalid_mount_host),
+            style = MaterialTheme.typography.bodySmall,
+            color = extColors.ctaStop
+        )
+    } else if (!validPort) {
+        Text(
+            text = stringResource(Res.string.error_invalid_mount_port),
+            style = MaterialTheme.typography.bodySmall,
+            color = extColors.ctaStop
+        )
+    }
+
+    if (localNetworkPermissionDenied) {
+        MountNoticeBanner(
+            notice = stringResource(Res.string.msg_mount_local_network_permission_required)
+        )
+    }
+
+    Text(
+        text = hintText,
+        style = MaterialTheme.typography.bodySmall,
+        color = extColors.secondaryText
+    )
+}
+
+@Composable
+internal fun MountNoticeBanner(notice: String) {
     val extColors = LocalOliveExtendedColors.current
     val shape = RoundedCornerShape(DIALOG_BUTTON_CORNER_DP.dp)
     Text(

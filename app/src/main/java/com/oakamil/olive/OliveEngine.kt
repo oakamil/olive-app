@@ -4,13 +4,11 @@
 package com.oakamil.olive
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.InetAddresses
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.wifi.WifiManager
 import android.os.ParcelFileDescriptor
-import android.util.Log
 import androidx.annotation.Keep
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
@@ -29,65 +27,12 @@ object OliveEngine : EngineBridge {
     }
 
     private const val MAX_ADDRS_PER_NETWORK = 2
-    private const val MOUNT_WIFI_LOCK_TAG = "OliveMountLowLatencyWifiLock"
-
-    private val wifiLockMutex = Any()
-    private var mountWifiLock: WifiManager.WifiLock? = null
 
     @Volatile
     private var appContext: Context? = null
 
     fun initAppContext(context: Context) {
         appContext = context.applicationContext
-    }
-
-    private fun acquireMountWifiLock() {
-        val ctx = appContext ?: return
-        if (!ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) return
-        synchronized(wifiLockMutex) {
-            val existing = mountWifiLock
-            if (existing != null) {
-                if (!existing.isHeld) {
-                    runCatching { existing.acquire() }
-                        .onFailure {
-                            Log.w(
-                                "OliveEngine",
-                                "Unable to acquire low-latency Wi-Fi lock",
-                                it
-                            )
-                        }
-                }
-                return
-            }
-            val wifiManager = ctx.getSystemService(WifiManager::class.java) ?: return
-            try {
-                mountWifiLock = wifiManager.createWifiLock(
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
-                    MOUNT_WIFI_LOCK_TAG
-                ).apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-            } catch (e: Exception) {
-                Log.w("OliveEngine", "Unable to acquire low-latency Wi-Fi lock", e)
-                mountWifiLock = null
-            }
-        }
-    }
-
-    internal fun releaseMountWifiLock() {
-        synchronized(wifiLockMutex) {
-            mountWifiLock?.let { lock ->
-                try {
-                    if (lock.isHeld) {
-                        lock.release()
-                    }
-                } catch (e: Exception) {
-                    Log.w("OliveEngine", "Error releasing low-latency Wi-Fi lock", e)
-                }
-            }
-            mountWifiLock = null
-        }
     }
 
     @Suppress("DEPRECATION")
@@ -101,9 +46,8 @@ object OliveEngine : EngineBridge {
         }
 
     /**
-     * Resolves [host] on active physical (non-VPN) Wi-Fi / Ethernet networks.
-     * Returns `null` when no physical LAN network is active, or `"<networkHandle>|<ip>"` entries
-     * (empty if DNS failed on the active LAN network).
+     * Resolves [host] on active physical (non-VPN) Wi-Fi / Ethernet networks (or allows a site-local
+     * numeric LAN IP directly when hosting a hotspot with client Wi-Fi off).
      */
     @Keep
     @Suppress("unused")
@@ -111,7 +55,12 @@ object OliveEngine : EngineBridge {
     fun resolveWifiTargets(host: String): Array<String>? {
         val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return null
         val lanNetworks = activePhysicalLanNetworks(cm)
-        if (lanNetworks.isEmpty()) return null
+        if (lanNetworks.isEmpty()) {
+            val numeric = if (InetAddresses.isNumericAddress(host)) {
+                runCatching { InetAddresses.parseNumericAddress(host) }.getOrNull()
+            } else null
+            return if (numeric?.isSiteLocalAddress == true) arrayOf("0|$host") else null
+        }
 
         val results = mutableListOf<String>()
         for (network in lanNetworks) {
@@ -201,6 +150,13 @@ object OliveEngine : EngineBridge {
         uvcWrapper: UvcCameraHandler?
     )
 
+    external override fun startExternalFinderEngine(
+        host: String,
+        port: Int,
+        lat: Double,
+        lon: Double
+    )
+
     external fun pushExternalUvcFrame(
         buffer: ByteBuffer,
         width: Int,
@@ -218,7 +174,6 @@ object OliveEngine : EngineBridge {
         try {
             nativeStopEngine()
         } finally {
-            releaseMountWifiLock()
             UsbSerialMountBridge.closeAll()
         }
     }
@@ -278,12 +233,10 @@ object OliveEngine : EngineBridge {
     external override fun setEngineSigma(sigma: Float)
     external override fun setEngineStrictMatch(strict: Boolean)
     external override fun updateUvcStacking(frames: Int)
-    external fun processTelescopeData(data: ByteArray): ByteArray?
-    external fun resetTelescopeServer()
 
-    // Transfers ownership of a detached POSIX socket fd to the native Alpaca server (Rust closes it).
+    // Transfers ownership of a detached POSIX socket fd to the native LX200 / Alpaca server (Rust closes it).
+    external fun handleLx200Connection(fd: Int)
     external fun handleAlpacaConnection(fd: Int)
-    external fun handleAlpacaConnectionV6(fd: Int)
     external override fun getPlanets(
         bspPath: String,
         timeMs: Long,
@@ -313,37 +266,17 @@ object OliveEngine : EngineBridge {
     external override fun clearAlignTargetPixel()
     external override fun syncTelescope()
     external override fun syncTelescopeToTarget(ra: Double, dec: Double)
-    private external fun nativeConfigureMount(
+    external override fun configureMount(
         protocol: String,
         host: String,
         port: Int
-    ): Boolean
-
-    private external fun nativeDisconnectMount()
-
-    override fun configureMount(
-        protocol: String,
-        host: String,
-        port: Int
-    ) {
-        acquireMountWifiLock()
-        if (!nativeConfigureMount(protocol, host, port)) {
-            releaseMountWifiLock()
-        }
-    }
+    )
 
     override fun configureMountSerial(protocol: String, device: String) {
-        releaseMountWifiLock()
-        nativeConfigureMount(protocol, device, 0)
+        configureMount(protocol, device, 0)
     }
 
-    override fun disconnectMount() {
-        try {
-            nativeDisconnectMount()
-        } finally {
-            releaseMountWifiLock()
-        }
-    }
+    external override fun disconnectMount()
 
     external override fun abortMountSlew()
     external override fun manualMountSlew(axis1Dir: Int, axis2Dir: Int, speed: Int)

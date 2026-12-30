@@ -113,7 +113,8 @@ data class EngineStats(
     val mountCanSearchZero: Boolean = false,
     val mountCanSetZero: Boolean = false,
     val syncFailureSeq: Int = 0,
-    val syncFailureReason: SyncFailureReason? = null
+    val syncFailureReason: SyncFailureReason? = null,
+    val externalFinderLabel: String? = null
 ) {
     val parsedStatus: EngineStatus?
         get() = EngineStatus.fromRaw(status)
@@ -138,9 +139,26 @@ data class EngineStats(
         if (fov == null || isStale) return false
         val projRa = centerRa ?: ra
         val projDec = centerDec ?: dec
-        if (projRa == null || projDec == null) return false
+        return !(projRa == null || projDec == null) && AstrometryUtils.angularDistance(
+            projRa,
+            projDec,
+            objRa,
+            objDec
+        ) < fov * 0.75
         // 0.75 * FOV covers the half-diagonal of common sensor aspect ratios (4:3 to 16:9).
-        return AstrometryUtils.angularDistance(projRa, projDec, objRa, objDec) < fov * 0.75
+    }
+
+    fun canAlignToCoord(objRa: Double, objDec: Double): Boolean {
+        if (fov != null) return isCoordInCameraView(objRa, objDec)
+        if (!hasValidSolve) return false
+        val projRa = ra ?: centerRa ?: return false
+        val projDec = dec ?: centerDec ?: return false
+        return AstrometryUtils.angularDistance(
+            projRa,
+            projDec,
+            objRa,
+            objDec
+        ) < EXTERNAL_ALIGN_MAX_OFFSET_DEG
     }
 
     fun isTargetMatch(objRa: Double, objDec: Double): Boolean =
@@ -152,6 +170,9 @@ data class EngineStats(
 
     companion object {
         const val CROP_FAILED = "Failed"
+        const val STATUS_EFINDER_CONNECT_FAILED = "ConnectFailed"
+        const val STATUS_EFINDER_CONNECTION_LOST = "ConnectionLost"
+        const val EXTERNAL_ALIGN_MAX_OFFSET_DEG = 15.0
 
         fun fromJson(obj: JSONObject): EngineStats = EngineStats(
             status = obj.optString("status", EngineStatus.IDLE.rawValue),
@@ -195,7 +216,8 @@ data class EngineStats(
             syncFailureSeq = obj.optInt("sync_failure_seq", 0),
             syncFailureReason = SyncFailureReason.entries.find {
                 it.name == obj.optString("sync_failure_reason")
-            }
+            },
+            externalFinderLabel = obj.optString("external_finder_label").takeIf { it.isNotBlank() }
         )
     }
 }

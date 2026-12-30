@@ -19,6 +19,15 @@ SettingsManager(
         get() = storage.getString("camera_selection", "internal") ?: "internal"
         set(value) = storage.putString("camera_selection", value)
 
+    var externalFinderHost: String
+        get() = storage.getString("external_finder_host", DEFAULT_EFINDER_HOST)
+            ?: DEFAULT_EFINDER_HOST
+        set(value) = storage.putString("external_finder_host", value)
+
+    var externalFinderPort: Int
+        get() = storage.getInt("external_finder_port", DEFAULT_EFINDER_PORT)
+        set(value) = storage.putInt("external_finder_port", value)
+
     var cameraSettingsMode: String
         get() = storage.getString("camera_settings_mode", "Auto") ?: "Auto"
         set(value) = storage.putString("camera_settings_mode", value)
@@ -315,6 +324,8 @@ SettingsManager(
     fun removeString(key: String) = storage.remove(key)
 
     companion object {
+        const val DEFAULT_EFINDER_HOST = "192.168.4.1"
+        const val DEFAULT_EFINDER_PORT = 4030
         const val FOV_MODE_OFF = "off"
         const val FOV_MODE_SOLVING = "solving"
         const val FOV_MODE_ALWAYS = "always"

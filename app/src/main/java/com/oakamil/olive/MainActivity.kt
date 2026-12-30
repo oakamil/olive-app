@@ -317,7 +317,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun getRequiredEnginePermissions(): List<String> {
-        return if (activeCameraSelection == "demo") {
+        return if (activeCameraSelection == "demo" || activeCameraSelection == "efinder") {
             emptyList()
         } else {
             listOf(Manifest.permission.CAMERA)
@@ -538,6 +538,14 @@ class MainActivity : ComponentActivity() {
         viewModel.usbSerialPermissionRequester = { vidPid, onResult ->
             requestUsbSerialPermission(vidPid, onResult)
         }
+        viewModel.onEngineLifecycleChanged = { running ->
+            startupTimeoutJob?.cancel()
+            startupTimeoutJob = null
+            isStarting = false
+            if (!running && !isStopping) {
+                stopBackgroundService()
+            }
+        }
         checkForCameras(initialUsb)
         checkForSerialMounts(initialUsb)
 
@@ -550,10 +558,6 @@ class MainActivity : ComponentActivity() {
                     updateAutoPip(viewModel.isEngineRunning)
                     windowController.setKeepScreenOn(viewModel.isEngineRunning)
                     if (viewModel.isEngineRunning) {
-                        startupTimeoutJob?.cancel()
-                        startupTimeoutJob = null
-                        isStarting = false
-
                         while (viewModel.isEngineRunning) {
                             detectedIpAddress = getDeviceIpAddress()
                             delay(10000.milliseconds)
@@ -748,7 +752,7 @@ class MainActivity : ComponentActivity() {
                                     viewModel.engineStats,
                                     viewModel.effectiveGuidanceIsAltAz,
                                     false,
-                                    settingsManager.motionSensorMode != 0
+                                    viewModel.isImuEnabledForGuidance
                                 )
                             }
                         } else {
@@ -918,6 +922,12 @@ class MainActivity : ComponentActivity() {
                 "OliveUI",
                 "App resumed, engine running mode: ${viewModel.engineMode}"
             )
+            // Revive unpromoted OliveService (:4030/:11111 + WifiLock) if OS reaped it while screen-off.
+            if (viewModel.engineMode == MainViewModel.EngineMode.EFINDER) {
+                startBackgroundService("EFINDER")
+            } else if (activeCameraSelection == "demo") {
+                startBackgroundService("DEMO")
+            }
         }
     }
 
@@ -929,6 +939,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pendingUsbSerialPermissionCallback = null
         viewModel.usbSerialPermissionRequester = null
+        viewModel.onEngineLifecycleChanged = null
         try {
             unregisterReceiver(engineTimeoutReceiver)
         } catch (_: Exception) {
@@ -1021,7 +1032,7 @@ class MainActivity : ComponentActivity() {
                 updateCameraSelection(resolved)
             }
         } else if (!isStarting && !isStopping && !viewModel.isEngineRunning &&
-            (previousIds == null || newlyAttachedId != null)
+            ((previousIds == null && activeCameraSelection != "efinder") || newlyAttachedId != null)
         ) {
             updateCameraSelection("external")
         }
@@ -1202,15 +1213,13 @@ class MainActivity : ComponentActivity() {
     // --- Engine & OliveService lifecycle, permissions, and UVC startup ---
 
     private fun startBackgroundService(mode: String) {
-        val hasCameraPermission = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        val promoteForeground = hasCameraPermission && mode != "DEMO"
-        val serviceIntent = Intent(this, OliveService::class.java).apply {
-            putExtra(OliveService.EXTRA_ENGINE_MODE, mode)
-            putExtra(OliveService.EXTRA_PROMOTE_FOREGROUND, promoteForeground)
-        }
+        val promoteForeground = mode != "DEMO" && mode != "EFINDER" &&
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+        val serviceIntent = Intent(this, OliveService::class.java)
+            .putExtra(OliveService.EXTRA_ENGINE_MODE, mode)
         if (promoteForeground) {
             ContextCompat.startForegroundService(this, serviceIntent)
             maybeRequestNotificationPermission()
@@ -1399,6 +1408,7 @@ class MainActivity : ComponentActivity() {
                 updateCameraSelection(selection)
             }
             val isDemoMode = selection == "demo"
+            val isEfinderMode = selection == "efinder"
             val lat = viewModel.currentLat ?: MainViewModel.INVALID_COORD
             val lon = viewModel.currentLon ?: MainViewModel.INVALID_COORD
             if (!isDemoMode && !viewModel.hasValidLocation) {
@@ -1406,7 +1416,7 @@ class MainActivity : ComponentActivity() {
                 showLocationRequiredDialog = true
                 return@launch
             }
-            if (!isDemoMode && ContextCompat.checkSelfPermission(
+            if (!isDemoMode && !isEfinderMode && ContextCompat.checkSelfPermission(
                     this@MainActivity,
                     Manifest.permission.CAMERA
                 ) != PackageManager.PERMISSION_GRANTED
@@ -1425,6 +1435,17 @@ class MainActivity : ComponentActivity() {
                     Log.e("OliveUI", "UVC camera selected but none connected!")
                     viewModel.stopEngine()
                 }
+            } else if (isEfinderMode) {
+                armStartupTimeout()
+                viewModel.startExternalFinderEngine(
+                    host = settingsManager.externalFinderHost,
+                    port = settingsManager.externalFinderPort,
+                    lat = lat,
+                    lon = lon,
+                    onFailed = { handleStartupFailure() }
+                )
+                if (isStarting) startBackgroundService("EFINDER")
+                engineStarted = isStarting
             } else {
                 val camId = if (isDemoMode) "demo" else settingsManager.internalCameraId
                 val serviceMode = if (isDemoMode) "DEMO" else "NATIVE"

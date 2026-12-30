@@ -39,6 +39,7 @@ import com.oakamil.olive.cinterop.olive_ios_set_goto_target
 import com.oakamil.olive.cinterop.olive_ios_set_hfr_enabled
 import com.oakamil.olive.cinterop.olive_ios_set_mount_zero_position
 import com.oakamil.olive.cinterop.olive_ios_start_engine
+import com.oakamil.olive.cinterop.olive_ios_start_external_finder
 import com.oakamil.olive.cinterop.olive_ios_start_hardware_capture
 import com.oakamil.olive.cinterop.olive_ios_stop_engine
 import com.oakamil.olive.cinterop.olive_ios_stop_hardware_capture
@@ -216,6 +217,17 @@ class IosEngineBridge : EngineBridge {
             stopEngine()
             error("Failed to start iOS external camera capture")
         }
+    }
+
+    override fun startExternalFinderEngine(
+        host: String,
+        port: Int,
+        lat: Double,
+        lon: Double
+    ) {
+        if (port !in MOUNT_PORT_RANGE) error("Invalid external e-finder port: $port")
+        val started = olive_ios_start_external_finder(host, port.toUShort(), lat, lon)
+        check(started) { "Failed to start Olive iOS external e-finder engine" }
     }
 
     override fun stopEngine() {

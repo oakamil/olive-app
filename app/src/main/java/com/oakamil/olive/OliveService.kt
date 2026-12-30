@@ -19,10 +19,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
-import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import android.system.StructTimeval
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -32,26 +30,27 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 
 /**
- * Keeps the plate-solving engine and telescope protocol listeners alive while the app is running.
+ * Keeps the plate-solving engine and telescope protocol listeners alive while the engine is running.
  *
  * Lifecycle:
  * - Promotes to a `FOREGROUND_SERVICE_TYPE_CAMERA` foreground service for `NATIVE`/`UVC` modes
- *   (requires `CAMERA` permission); `DEMO` mode runs without foreground promotion.
- * - Holds a partial wake lock and (when Wi-Fi is available) a multicast lock for Alpaca UDP discovery
- *   (low-latency Wi-Fi lock for mount control is managed lazily by [OliveEngine] only while a mount is active).
+ *   (requires `CAMERA` permission); `DEMO` and `EFINDER` modes run without foreground promotion,
+ *   relying on foreground activity / Auto-PiP.
+ * - Holds a partial wake lock and (when Wi-Fi is available) a low-latency Wi-Fi lock and multicast lock
+ *   so incoming LX200/Alpaca clients and outgoing Wi-Fi mount/e-finder sessions stay responsive.
  * - Accepts TCP connections for LX200 (port 4030) and ASCOM Alpaca (port 11111, IPv4 & IPv6) via
- *   `android.system.Os` sockets so accepted Alpaca fds can be detached and handed off to Rust.
+ *   `android.system.Os` sockets, detaching and handing accepted client fds off to Rust.
  */
 class OliveService : Service() {
 
     companion object {
         const val EXTRA_ENGINE_MODE = "ENGINE_MODE"
-        const val EXTRA_PROMOTE_FOREGROUND = "PROMOTE_FOREGROUND"
         const val ACTION_ENGINE_TIMED_OUT = "com.oakamil.olive.ACTION_ENGINE_TIMED_OUT"
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private val channelId = "OliveServiceChannel"
     private val mainHandler = Handler(Looper.getMainLooper())
     private var latestStartId: Int = 0
@@ -59,40 +58,54 @@ class OliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-
-        if (packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) {
-            val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
-            if (wifiManager != null) {
-                try {
-                    multicastLock =
-                        wifiManager.createMulticastLock("OliveAlpacaMulticastLock").apply {
-                            setReferenceCounted(true)
-                            acquire()
-                        }
-                } catch (e: Exception) {
-                    Log.w("OliveService", "Unable to acquire Wi-Fi multicast lock", e)
-                    multicastLock = null
-                }
-            }
-        }
-
+        acquireWifiLocks()
         createNotificationChannel()
         startServers()
+    }
+
+    private fun acquireWifiLocks() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) return
+        val wifiManager =
+            applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager ?: return
+        if (multicastLock == null) {
+            try {
+                multicastLock =
+                    wifiManager.createMulticastLock("OliveAlpacaMulticastLock").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+            } catch (e: Exception) {
+                Log.w("OliveService", "Unable to acquire Wi-Fi multicast lock", e)
+                multicastLock = null
+            }
+        }
+        if (wifiLock == null) {
+            try {
+                wifiLock = wifiManager.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                    "OliveLowLatencyWifiLock"
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (e: Exception) {
+                Log.w("OliveService", "Unable to acquire low-latency Wi-Fi lock", e)
+                wifiLock = null
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         taskRemovalInProgress = false
         val mode = intent?.getStringExtra(EXTRA_ENGINE_MODE) ?: "NATIVE"
-        val promoteForeground =
-            intent?.getBooleanExtra(EXTRA_PROMOTE_FOREGROUND, mode != "DEMO") ?: (mode != "DEMO")
-        val hasCameraPermission = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-
+        val promoteForeground = mode != "DEMO" && mode != "EFINDER"
         if (promoteForeground) {
-            if (!hasCameraPermission) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
                 Log.w(
                     "OliveService",
                     "Missing CAMERA permission for foreground service promotion (mode=$mode); stopping service."
@@ -122,6 +135,7 @@ class OliveService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
 
+        acquireWifiLocks()
         acquireWakeLock()
 
         return START_NOT_STICKY
@@ -193,7 +207,16 @@ class OliveService : Service() {
             }
         }
         multicastLock = null
-        OliveEngine.releaseMountWifiLock()
+        wifiLock?.let { lock ->
+            try {
+                if (lock.isHeld) {
+                    lock.release()
+                }
+            } catch (e: Exception) {
+                Log.w("OliveService", "Error releasing low-latency Wi-Fi lock", e)
+            }
+        }
+        wifiLock = null
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -230,178 +253,43 @@ class OliveService : Service() {
         wakeLock = null
     }
 
-    private var lx200Thread: Thread? = null
-    private var lx200Fd: FileDescriptor? = null
+    private class ServerListener(val thread: Thread, @Volatile var fd: FileDescriptor? = null)
 
-    private var alpacaThread: Thread? = null
-    private var alpacaThreadV6: Thread? = null
-    private var alpacaFd: FileDescriptor? = null
-    private var alpacaFdV6: FileDescriptor? = null
+    private var serverListeners: List<ServerListener> = emptyList()
 
-    // Starts LX200 (TCP 4030, byte-forwarded via JNI) and Alpaca (TCP 11111, fd-handed off to Rust).
+    // Starts LX200 (TCP 4030) and Alpaca (TCP 11111, IPv4 & IPv6), detaching accepted fds to Rust.
     private fun startServers() {
-        lx200Thread = Thread {
-            try {
-                lx200Fd = Os.socket(OsConstants.AF_INET, OsConstants.SOCK_STREAM, 0)
-                val fd = lx200Fd!!
-                Os.setsockoptInt(fd, OsConstants.SOL_SOCKET, OsConstants.SO_REUSEADDR, 1)
-                Os.bind(fd, InetSocketAddress(InetAddress.getByName("0.0.0.0"), 4030))
-                Os.listen(fd, 50)
-
-                while (!Thread.currentThread().isInterrupted) {
-                    try {
-                        val clientFd = Os.accept(fd, null)
-
-                        OliveEngine.resetTelescopeServer()
-                        var inputStream: ParcelFileDescriptor.AutoCloseInputStream? = null
-                        var outputStream: ParcelFileDescriptor.AutoCloseOutputStream? = null
-                        var readPfd: ParcelFileDescriptor? = null
-                        var writePfd: ParcelFileDescriptor? = null
-                        var ownsClientFd = true
-                        try {
-                            try {
-                                Os.setsockoptTimeval(
-                                    clientFd,
-                                    OsConstants.SOL_SOCKET,
-                                    OsConstants.SO_RCVTIMEO,
-                                    StructTimeval.fromMillis(1000L)
-                                )
-                                Os.setsockoptInt(
-                                    clientFd,
-                                    OsConstants.IPPROTO_TCP,
-                                    OsConstants.TCP_NODELAY,
-                                    1
-                                )
-                            } catch (e: Exception) {
-                                Log.w("OliveService", "Failed to configure LX200 socket options", e)
-                            }
-                            try {
-                                Os.setsockoptInt(
-                                    clientFd,
-                                    OsConstants.SOL_SOCKET,
-                                    OsConstants.SO_KEEPALIVE,
-                                    1
-                                )
-                                // Linux UAPI IPPROTO_TCP keepalive options (not exposed in OsConstants).
-                                Os.setsockoptInt(
-                                    clientFd,
-                                    OsConstants.IPPROTO_TCP,
-                                    4,
-                                    15
-                                ) // TCP_KEEPIDLE
-                                Os.setsockoptInt(
-                                    clientFd,
-                                    OsConstants.IPPROTO_TCP,
-                                    5,
-                                    5
-                                )  // TCP_KEEPINTVL
-                                Os.setsockoptInt(
-                                    clientFd,
-                                    OsConstants.IPPROTO_TCP,
-                                    6,
-                                    3
-                                )  // TCP_KEEPCNT
-                            } catch (e: Exception) {
-                                Log.w("OliveService", "Failed to configure LX200 TCP keepalive", e)
-                            }
-                            readPfd = ParcelFileDescriptor.dup(clientFd)
-                            inputStream = ParcelFileDescriptor.AutoCloseInputStream(readPfd)
-                            readPfd = null
-
-                            writePfd = ParcelFileDescriptor.dup(clientFd)
-                            outputStream = ParcelFileDescriptor.AutoCloseOutputStream(writePfd)
-                            writePfd = null
-
-                            try {
-                                Os.close(clientFd)
-                            } finally {
-                                ownsClientFd = false
-                            }
-
-                            val buffer = ByteArray(1024)
-                            while (!Thread.currentThread().isInterrupted) {
-                                val bytesRead = try {
-                                    inputStream.read(buffer)
-                                } catch (e: Exception) {
-                                    val errno = (e.cause as? ErrnoException)?.errno
-                                        ?: (e as? ErrnoException)?.errno
-                                    if (errno == OsConstants.EAGAIN) 0 else throw e
-                                }
-                                if (bytesRead == -1) break
-                                // 1 s SO_RCVTIMEO tick (IoBridge returns 0 on EAGAIN): re-check interrupt, keep client open.
-                                if (bytesRead == 0) continue
-                                val data = buffer.copyOfRange(0, bytesRead)
-                                val response = OliveEngine.processTelescopeData(data) ?: break
-                                if (response.isNotEmpty()) {
-                                    outputStream.write(response)
-                                    outputStream.flush()
-                                }
-                            }
-                        } catch (e: Exception) {
-                            val errno =
-                                (e.cause as? ErrnoException)?.errno ?: (e as? ErrnoException)?.errno
-                            if (errno == OsConstants.ECONNRESET ||
-                                errno == OsConstants.EPIPE ||
-                                errno == OsConstants.ECONNABORTED ||
-                                errno == OsConstants.ETIMEDOUT
-                            ) {
-                                Log.d(
-                                    "OliveService",
-                                    "LX200 connection closed (errno=$errno)"
-                                )
-                            } else {
-                                Log.e("OliveService", "LX200 error during connection", e)
-                            }
-                        } finally {
-                            closeQuietly(inputStream)
-                            closeQuietly(outputStream)
-                            closeQuietly(readPfd)
-                            closeQuietly(writePfd)
-                            if (ownsClientFd) {
-                                try {
-                                    Os.close(clientFd)
-                                } catch (_: Exception) {
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e("OliveService", "LX200 error during accept", e)
-                    }
-                }
-            } catch (e: Exception) {
-                if (!Thread.currentThread().isInterrupted) {
-                    Log.e("OliveService", "LX200 server FATAL error", e)
-                }
-            }
-        }
-        lx200Thread?.start()
-
-        alpacaThread = startAlpacaServer(
-            label = "Alpaca V4",
-            isIpv6 = false,
-            assignFd = { alpacaFd = it },
-            onAcceptFd = OliveEngine::handleAlpacaConnection
+        serverListeners = listOf(
+            startFdHandoffServer("LX200", 4030, isIpv6 = false, OliveEngine::handleLx200Connection),
+            startFdHandoffServer(
+                "Alpaca V4",
+                11111,
+                isIpv6 = false,
+                OliveEngine::handleAlpacaConnection
+            ),
+            startFdHandoffServer(
+                "Alpaca V6",
+                11111,
+                isIpv6 = true,
+                OliveEngine::handleAlpacaConnection
+            )
         )
-        alpacaThreadV6 = startAlpacaServer(
-            label = "Alpaca V6",
-            isIpv6 = true,
-            assignFd = { alpacaFdV6 = it },
-            onAcceptFd = OliveEngine::handleAlpacaConnectionV6
-        )
-        // UDP Discovery runs in the native Rust engine.
     }
 
-    private fun startAlpacaServer(
+    private fun startFdHandoffServer(
         label: String,
+        port: Int,
         isIpv6: Boolean,
-        assignFd: (FileDescriptor) -> Unit,
         onAcceptFd: (Int) -> Unit
-    ): Thread {
+    ): ServerListener {
+        lateinit var listener: ServerListener
         val thread = Thread {
+            var localFd: FileDescriptor? = null
             try {
                 val domain = if (isIpv6) OsConstants.AF_INET6 else OsConstants.AF_INET
                 val fd = Os.socket(domain, OsConstants.SOCK_STREAM, 0)
-                assignFd(fd)
+                localFd = fd
+                listener.fd = fd
                 Os.setsockoptInt(fd, OsConstants.SOL_SOCKET, OsConstants.SO_REUSEADDR, 1)
                 if (isIpv6) {
                     try {
@@ -411,7 +299,7 @@ class OliveService : Service() {
                     }
                 }
                 val bindAddr = InetAddress.getByName(if (isIpv6) "::" else "0.0.0.0")
-                Os.bind(fd, InetSocketAddress(bindAddr, 11111))
+                Os.bind(fd, InetSocketAddress(bindAddr, port))
                 Os.listen(fd, 50)
 
                 while (!Thread.currentThread().isInterrupted) {
@@ -431,20 +319,27 @@ class OliveService : Service() {
                             closeQuietly(pfd)
                             try {
                                 Os.close(clientFd)
-                            } catch (e: Exception) {
-                                e.printStackTrace()
+                            } catch (_: Exception) {
                             }
                         }
                     } catch (e: Exception) {
-                        Log.e("OliveService", "$label error during accept", e)
+                        if (!Thread.currentThread().isInterrupted) {
+                            Log.e("OliveService", "$label error during accept", e)
+                        }
                     }
                 }
             } catch (e: Exception) {
-                Log.e("OliveService", "$label server FATAL error", e)
+                if (!Thread.currentThread().isInterrupted) {
+                    Log.e("OliveService", "$label server FATAL error", e)
+                }
+            } finally {
+                listener.fd = null
+                closeServerFd(localFd)
             }
         }
+        listener = ServerListener(thread)
         thread.start()
-        return thread
+        return listener
     }
 
     private fun closeQuietly(closeable: Closeable?) {
@@ -454,48 +349,27 @@ class OliveService : Service() {
         }
     }
 
+    private fun closeServerFd(fd: FileDescriptor?) {
+        fd ?: return
+        try {
+            try {
+                Os.shutdown(fd, OsConstants.SHUT_RDWR)
+            } catch (_: Exception) {
+            }
+            Os.close(fd)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun stopServers() {
-        lx200Thread?.interrupt()
-        alpacaThread?.interrupt()
-        alpacaThreadV6?.interrupt()
-        try {
-            lx200Fd?.let {
-                try {
-                    Os.shutdown(it, OsConstants.SHUT_RDWR)
-                } catch (_: Exception) {
-                }
-                Os.close(it)
+        for (s in serverListeners) {
+            s.thread.interrupt()
+            val fd = s.fd.also { s.fd = null }
+            try {
+                fd?.let { Os.shutdown(it, OsConstants.SHUT_RDWR) }
+            } catch (_: Exception) {
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
-        try {
-            alpacaFd?.let {
-                try {
-                    Os.shutdown(it, OsConstants.SHUT_RDWR)
-                } catch (_: Exception) {
-                }
-                Os.close(it)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        try {
-            alpacaFdV6?.let {
-                try {
-                    Os.shutdown(it, OsConstants.SHUT_RDWR)
-                } catch (_: Exception) {
-                }
-                Os.close(it)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        lx200Thread = null
-        alpacaThread = null
-        alpacaThreadV6 = null
-        lx200Fd = null
-        alpacaFd = null
-        alpacaFdV6 = null
+        serverListeners = emptyList()
     }
 }

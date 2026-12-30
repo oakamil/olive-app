@@ -713,7 +713,7 @@ fun ObjectInfoPopup(
             else !isSelectedTarget && stats.ra != null && stats.dec != null
     val isGoToEnabled = isPushOnly || viewModel.canTriggerGoToNow
     val canAlign =
-        !isPushOnly && isAbove && isRunning && stats.isCoordInCameraView(
+        !isPushOnly && isAbove && isRunning && stats.canAlignToCoord(
             coords.first,
             coords.second
         )
@@ -1524,10 +1524,11 @@ fun StatsDisplay(
                 null -> stats.status
             }
         )
+        val isExternalFinder = stats.externalFinderLabel != null
         Spacer(modifier = Modifier.height(4.dp))
         LabeledValueRow(
-            label = stringResource(id = Res.string.stat_star_count),
-            value = "${stats.centroidCount}"
+            label = stringResource(id = if (isExternalFinder) Res.string.stat_efinder else Res.string.stat_star_count),
+            value = stats.externalFinderLabel ?: "${stats.centroidCount}"
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -1541,68 +1542,71 @@ fun StatsDisplay(
             label = stringResource(id = Res.string.dec_j2000_label),
             value = stats.dec?.let { AstrometryUtils.formatDec(it) } ?: "-"
         )
-        Spacer(modifier = Modifier.height(4.dp))
 
-        stats.fov?.let { fovVal ->
+        if (!isExternalFinder) {
+            Spacer(modifier = Modifier.height(4.dp))
+
+            stats.fov?.let { fovVal ->
+                LabeledValueRow(
+                    label = stringResource(id = Res.string.stat_fov),
+                    value = stringResource(
+                        id = Res.string.format_degree,
+                        String.format("%.2f", fovVal)
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
             LabeledValueRow(
-                label = stringResource(id = Res.string.stat_fov),
+                label = stringResource(id = Res.string.stat_exposure),
                 value = stringResource(
-                    id = Res.string.format_degree,
-                    String.format("%.2f", fovVal)
+                    id = Res.string.format_ms,
+                    String.format("%.2f", stats.exposureMs)
                 )
             )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            LabeledValueRow(
+                label = stringResource(id = Res.string.stat_post_process),
+                value = stringResource(
+                    id = Res.string.format_ms,
+                    String.format("%.1f", stats.postProcessMs)
+                )
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            LabeledValueRow(
+                label = stringResource(id = Res.string.stat_extraction),
+                value = stringResource(
+                    id = Res.string.format_ms,
+                    String.format("%.1f", stats.extractMs)
+                )
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            LabeledValueRow(
+                label = stringResource(id = Res.string.stat_solve),
+                value = stringResource(
+                    id = Res.string.format_ms,
+                    String.format("%.1f", stats.solveMs)
+                )
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            LabeledValueRow(
+                label = stringResource(id = Res.string.stat_solve_rate),
+                value = stringResource(
+                    id = Res.string.format_hz,
+                    String.format("%.1f", stats.solveRateHz)
+                )
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+
+            LabeledValueRow(
+                label = stringResource(id = Res.string.stat_last_solve),
+                value = solvedCropLabel(stats.solvedCrop)
+            )
         }
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LabeledValueRow(
-            label = stringResource(id = Res.string.stat_exposure),
-            value = stringResource(
-                id = Res.string.format_ms,
-                String.format("%.2f", stats.exposureMs)
-            )
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        LabeledValueRow(
-            label = stringResource(id = Res.string.stat_post_process),
-            value = stringResource(
-                id = Res.string.format_ms,
-                String.format("%.1f", stats.postProcessMs)
-            )
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        LabeledValueRow(
-            label = stringResource(id = Res.string.stat_extraction),
-            value = stringResource(
-                id = Res.string.format_ms,
-                String.format("%.1f", stats.extractMs)
-            )
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        LabeledValueRow(
-            label = stringResource(id = Res.string.stat_solve),
-            value = stringResource(
-                id = Res.string.format_ms,
-                String.format("%.1f", stats.solveMs)
-            )
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        LabeledValueRow(
-            label = stringResource(id = Res.string.stat_solve_rate),
-            value = stringResource(
-                id = Res.string.format_hz,
-                String.format("%.1f", stats.solveRateHz)
-            )
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        LabeledValueRow(
-            label = stringResource(id = Res.string.stat_last_solve),
-            value = solvedCropLabel(stats.solvedCrop)
-        )
 
         if (stats.mountState.isEnabled) {
             Spacer(modifier = Modifier.height(8.dp))

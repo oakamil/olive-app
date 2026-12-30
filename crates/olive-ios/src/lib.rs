@@ -210,11 +210,10 @@ fn init_ios_logger() {
     });
 }
 
-/// Returns the `en0` Wi-Fi interface index when `en0` is up, running, and holds an address
-/// matching `is_v6` (ensuring Celestron `1.2.3.4` and SynScan `192.168.4.1` stay on Wi-Fi
-/// rather than routing over cellular when mobile data is enabled).
+/// Returns the `en0` Wi-Fi (or `bridge*` Personal Hotspot) interface index when up, running,
+/// and holding an address matching `is_v6`.
 #[cfg(target_vendor = "apple")]
-fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
+fn active_lan_if_index(is_v6: bool) -> Option<u32> {
     let target_family = if is_v6 {
         AF_INET6 as sa_family_t
     } else {
@@ -224,28 +223,35 @@ fn active_wifi_en0_index(is_v6: bool) -> Option<u32> {
     if unsafe { getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
         return None;
     }
-    let mut found = false;
+    let mut en0_idx = None;
+    let mut bridge_idx = None;
     let mut cur = ifap;
     while !cur.is_null() {
         let ifa = unsafe { &*cur };
         if !ifa.ifa_name.is_null() && !ifa.ifa_addr.is_null() {
-            let name = unsafe { CStr::from_ptr(ifa.ifa_name) };
+            let name = unsafe { CStr::from_ptr(ifa.ifa_name) }.to_bytes();
             let flags = ifa.ifa_flags as i32;
             let is_up_running = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0;
             let family = unsafe { (*ifa.ifa_addr).sa_family };
-            if name == c"en0" && is_up_running && family == target_family {
-                found = true;
-                break;
+            if is_up_running && family == target_family {
+                if name == b"en0" {
+                    let idx = unsafe { if_nametoindex(ifa.ifa_name) };
+                    if idx != 0 {
+                        en0_idx = Some(idx);
+                        break;
+                    }
+                } else if bridge_idx.is_none() && name.starts_with(b"bridge") {
+                    let idx = unsafe { if_nametoindex(ifa.ifa_name) };
+                    if idx != 0 {
+                        bridge_idx = Some(idx);
+                    }
+                }
             }
         }
         cur = ifa.ifa_next;
     }
     unsafe { freeifaddrs(ifap) };
-    if !found {
-        return None;
-    }
-    let idx = unsafe { if_nametoindex(c"en0".as_ptr()) };
-    (idx != 0).then_some(idx)
+    en0_idx.or(bridge_idx)
 }
 
 #[cfg(target_vendor = "apple")]
@@ -253,7 +259,7 @@ fn bind_socket_to_en0_if_active(sock: &Socket, addr: SocketAddr) -> IoResult<()>
     if addr.ip().is_loopback() {
         return Ok(());
     }
-    let Some(if_idx) = active_wifi_en0_index(addr.is_ipv6()) else {
+    let Some(if_idx) = active_lan_if_index(addr.is_ipv6()) else {
         #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
         return Err(IoError::new(
             IoErrorKind::NetworkUnreachable,
@@ -297,8 +303,8 @@ fn connect_ios_socket<T>(
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
     if !host.eq_ignore_ascii_case("localhost")
         && host.parse::<IpAddr>().is_err()
-        && active_wifi_en0_index(false).is_none()
-        && active_wifi_en0_index(true).is_none()
+        && active_lan_if_index(false).is_none()
+        && active_lan_if_index(true).is_none()
     {
         return Err(IoError::new(
             IoErrorKind::NetworkUnreachable,
@@ -331,9 +337,9 @@ fn connect_ios_socket<T>(
     }))
 }
 
-fn build_ios_wifi_tcp_connector() -> TcpConnector {
+fn build_ios_wifi_tcp_connector_with_timeout(timeout: Duration) -> TcpConnector {
     Arc::new(
-        |host: &str, port: u16, cancel: &MountCancel| -> IoResult<TcpStream> {
+        move |host: &str, port: u16, cancel: &MountCancel| -> IoResult<TcpStream> {
             connect_ios_socket(
                 host,
                 port,
@@ -341,12 +347,16 @@ fn build_ios_wifi_tcp_connector() -> TcpConnector {
                 Protocol::TCP,
                 cancel,
                 |sock, addr| {
-                    connect_socket_cancellable(&sock, addr, MOUNT_CONNECT_TIMEOUT, cancel)?;
+                    connect_socket_cancellable(&sock, addr, timeout, cancel)?;
                     Ok(TcpStream::from(sock))
                 },
             )
         },
     )
+}
+
+fn build_ios_wifi_tcp_connector() -> TcpConnector {
+    build_ios_wifi_tcp_connector_with_timeout(MOUNT_CONNECT_TIMEOUT)
 }
 
 fn build_ios_wifi_udp_connector() -> UdpConnector {
@@ -393,6 +403,47 @@ fn stop_engine_locked(_lifecycle: &MutexGuard<'_, ()>) {
         let rem = deadline.saturating_duration_since(Instant::now());
         if !handle.wait_until_exited(rem) {
             warn!("Mount controller did not finish exiting within shutdown grace");
+        }
+    }
+}
+
+fn init_engine_state(lat: f64, lon: f64) -> Arc<RwLock<EngineStateData>> {
+    let mut initial_state = EngineStateData::default();
+    if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
+        initial_state.client_latitude = Some(lat);
+        initial_state.client_longitude = Some(lon);
+    }
+    let engine_state = Arc::new(RwLock::new(initial_state));
+    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = Some(engine_state.clone());
+    engine_state
+}
+
+fn attach_mount_handle(mount_handle: Arc<MountHandle>) {
+    mount_handle.set_tcp_connector(Some(build_ios_wifi_tcp_connector()));
+    mount_handle.set_udp_connector(Some(build_ios_wifi_udp_connector()));
+    let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").replace(mount_handle);
+    if let Some(old) = old_mount {
+        old.shutdown();
+    }
+}
+
+fn finish_engine_startup(
+    lifecycle: &MutexGuard<'_, ()>,
+    ready_rx: std::sync::mpsc::Receiver<()>,
+    new_thread: JoinHandle<()>,
+    fn_name: &str,
+) -> bool {
+    match ready_rx.recv() {
+        Ok(_) => {
+            *lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD") = Some(new_thread);
+            info!("{fn_name}: started.");
+            true
+        }
+        Err(e) => {
+            error!("{fn_name}: failed to start (thread exited or panicked): {e:?}");
+            let _ = new_thread.join();
+            stop_engine_locked(lifecycle);
+            false
         }
     }
 }
@@ -511,15 +562,7 @@ pub extern "C" fn olive_ios_start_engine(
     };
 
     let client_connected = Arc::new(AtomicBool::new(false));
-
-    let mut initial_state = EngineStateData::default();
-    if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
-        initial_state.client_latitude = Some(lat);
-        initial_state.client_longitude = Some(lon);
-    }
-
-    let engine_state = Arc::new(RwLock::new(initial_state));
-    *lock_or_recover(&ENGINE_STATE, "ENGINE_STATE") = Some(engine_state.clone());
+    let engine_state = init_engine_state(lat, lon);
 
     let imu_type = if motion_sensor_mode != 0 {
         let mut imu_dev = AppleImu::new();
@@ -573,13 +616,7 @@ pub extern "C" fn olive_ios_start_engine(
             }
 
             let _ = engine.fused_solver.start_imu();
-            let mount_handle = engine.mount_handle();
-            mount_handle.set_tcp_connector(Some(build_ios_wifi_tcp_connector()));
-            mount_handle.set_udp_connector(Some(build_ios_wifi_udp_connector()));
-            let old_mount = lock_or_recover(&MOUNT_HANDLE, "MOUNT_HANDLE").replace(mount_handle);
-            if let Some(old) = old_mount {
-                old.shutdown();
-            }
+            attach_mount_handle(engine.mount_handle());
             let is_running_clone = engine.is_running.clone();
             *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
                 Some(is_running_clone.clone());
@@ -615,22 +652,82 @@ pub extern "C" fn olive_ios_start_engine(
         });
     });
 
-    match ready_rx.recv() {
-        Ok(_) => {
-            *lock_or_recover(&MAIN_ENGINE_THREAD, "MAIN_ENGINE_THREAD") = Some(new_thread);
-            info!("olive_ios_start_engine: Engine successfully started.");
-            true
-        }
-        Err(e) => {
-            error!(
-                "olive_ios_start_engine: Engine failed to start (thread exited or panicked): {:?}",
-                e
-            );
-            let _ = new_thread.join();
-            stop_engine_locked(&lifecycle);
-            false
-        }
+    finish_engine_startup(&lifecycle, ready_rx, new_thread, "olive_ios_start_engine")
+}
+
+/// Starts External LX200 E-Finder mode on a background thread (no camera or plate solver).
+#[unsafe(no_mangle)]
+pub extern "C" fn olive_ios_start_external_finder(
+    host: *const c_char,
+    port: u16,
+    lat: f64,
+    lon: f64,
+) -> bool {
+    init_ios_logger();
+    let host_str = unsafe { c_str_to_str(host) }.trim().to_string();
+    if host_str.is_empty() || port == 0 {
+        error!("olive_ios_start_external_finder: invalid host/port");
+        return false;
     }
+
+    let lifecycle = lock_or_recover(&ENGINE_LIFECYCLE_LOCK, "ENGINE_LIFECYCLE_LOCK");
+    let telescope_handle = match get_or_init_runtime_handle(&TELESCOPE_RUNTIME, "TELESCOPE_RUNTIME")
+    {
+        Ok(h) => h,
+        Err(e) => {
+            error!("{}", e);
+            return false;
+        }
+    };
+    let rt_handle = match get_or_init_runtime_handle(&RUNTIME, "RUNTIME") {
+        Ok(h) => h,
+        Err(e) => {
+            error!("{}", e);
+            return false;
+        }
+    };
+
+    stop_engine_locked(&lifecycle);
+    let engine_state = init_engine_state(lat, lon);
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    *lock_or_recover(&ENGINE_STOP_TX, "ENGINE_STOP_TX") = Some(tx);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+
+    let new_thread = std::thread::spawn(move || {
+        rt_handle.block_on(async move {
+            let default_label = format!("{}:{}", host_str, port);
+            let connector = olive_engine::efinder::tcp_efinder_connector(
+                host_str,
+                port,
+                Some(build_ios_wifi_tcp_connector_with_timeout(
+                    olive_engine::efinder::EFINDER_TIMEOUT,
+                )),
+            );
+            let mut session = olive_engine::efinder::start_external_finder(
+                default_label,
+                connector,
+                engine_state,
+                Some(telescope_handle),
+                None,
+            )
+            .await;
+
+            attach_mount_handle(session.mount_handle.clone());
+            *lock_or_recover(&ENGINE_IS_RUNNING, "ENGINE_IS_RUNNING") =
+                Some(session.is_running.clone());
+
+            let _ = ready_tx.send(());
+            let _ = rx.await;
+            session.shutdown_async().await;
+        });
+    });
+
+    finish_engine_startup(
+        &lifecycle,
+        ready_rx,
+        new_thread,
+        "olive_ios_start_external_finder",
+    )
 }
 
 /// Signals the engine and control/telescope servers to stop, detaches the active camera,

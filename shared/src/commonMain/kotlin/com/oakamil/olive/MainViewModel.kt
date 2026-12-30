@@ -186,7 +186,7 @@ open class MainViewModel(
 
     // --- Engine Mode, Sky Time & Telemetry State ---
 
-    enum class EngineMode { STOPPED, UVC, NATIVE }
+    enum class EngineMode { STOPPED, UVC, NATIVE, EFINDER }
 
     var engineMode by mutableStateOf(EngineMode.STOPPED)
         private set
@@ -197,6 +197,9 @@ open class MainViewModel(
 
     val isEngineRunning: Boolean
         get() = engineMode != EngineMode.STOPPED
+
+    val isImuEnabledForGuidance: Boolean
+        get() = isExploreActive || (engineMode != EngineMode.EFINDER && settingsManager.motionSensorMode != 0)
 
     var isExploreActive by mutableStateOf(false)
         private set
@@ -276,6 +279,7 @@ open class MainViewModel(
     var usbSerialAdapter by mutableStateOf<Pair<String, String>?>(null)
 
     var usbSerialPermissionRequester: ((String, (Boolean) -> Unit) -> Unit)? = null
+    var onEngineLifecycleChanged: ((Boolean) -> Unit)? = null
 
     var activeMountType by mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
         private set
@@ -1830,10 +1834,13 @@ open class MainViewModel(
         val uvcBrightness: Int? = null
     )
 
+    data class EfinderDisconnectAlert(val label: String, val wasConnected: Boolean)
+
     private var lastCalibratedFocus: Float? = null
     private var lastSeenSyncFailureSeq = 0
     var activeSyncFailure by mutableStateOf<SyncFailureReason?>(null)
     var activeGoToStoppedAlert by mutableStateOf<GoToStoppedAlert?>(null)
+    var activeEfinderDisconnectAlert by mutableStateOf<EfinderDisconnectAlert?>(null)
     internal var activeTargetName: String? = null
     private var lunarTargetCoords: Pair<Double, Double>? = null
     private var pushOnlyTarget by mutableStateOf<Triple<Double, Double, String?>?>(null)
@@ -2024,24 +2031,54 @@ open class MainViewModel(
         frameJob?.cancel()
 
         statsJob = viewModelScope.launch(Dispatchers.IO) {
+            val pollingSession = engineSessionGeneration
             var lastStatsErrorTime = 0L
             while (isActive) {
                 try {
                     val statsGen = pushOnlyStatsGeneration
                     val statsSnapshot = readStatsSnapshot()
-                    val settingsSnapshot = readRealtimeSettings(
-                        mode = activeMode,
-                        isAuto = isAutoEngineSession,
-                        wrapper = uvcWrapper
-                    )
+                    val settingsSnapshot = if (activeMode == EngineMode.EFINDER) {
+                        null
+                    } else {
+                        readRealtimeSettings(
+                            mode = activeMode,
+                            isAuto = isAutoEngineSession,
+                            wrapper = uvcWrapper
+                        )
+                    }
+                    var autoStopped = false
                     withContext(Dispatchers.Main) {
-                        if (isActive && isEngineRunning) {
-                            statsSnapshot?.let { applyStatsSnapshot(it, statsGen) }
-                            if (engineMode == activeMode) {
-                                applyRealtimeSettings(settingsSnapshot)
+                        if (isActive && isEngineRunning && engineMode == activeMode &&
+                            engineSessionGeneration == pollingSession
+                        ) {
+                            val rawStatus = statsSnapshot?.stats?.status
+                            if (activeMode == EngineMode.EFINDER &&
+                                (rawStatus == EngineStats.STATUS_EFINDER_CONNECT_FAILED ||
+                                        rawStatus == EngineStats.STATUS_EFINDER_CONNECTION_LOST)
+                            ) {
+                                val label = statsSnapshot.stats.externalFinderLabel
+                                    ?: "${settingsManager.externalFinderHost}:${settingsManager.externalFinderPort}"
+                                activeEfinderDisconnectAlert = EfinderDisconnectAlert(
+                                    label = label,
+                                    wasConnected = rawStatus == EngineStats.STATUS_EFINDER_CONNECTION_LOST
+                                )
+                                autoStopped = true
+                                viewModelScope.launch {
+                                    engineLifecycleMutex.withLock {
+                                        if (engineSessionGeneration == pollingSession && isEngineRunning) {
+                                            stopEngineInternalLocked()
+                                        }
+                                    }
+                                }
+                            } else {
+                                statsSnapshot?.let { applyStatsSnapshot(it, statsGen) }
+                                if (settingsSnapshot != null) {
+                                    applyRealtimeSettings(settingsSnapshot)
+                                }
                             }
                         }
                     }
+                    if (autoStopped) break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -2054,6 +2091,8 @@ open class MainViewModel(
                 delay(SCREEN_UPDATE_INTERVAL_MS.milliseconds)
             }
         }
+
+        if (activeMode == EngineMode.EFINDER) return
 
         frameJob = viewModelScope.launch(Dispatchers.IO) {
             var lastFrameErrorTime = 0L
@@ -2175,6 +2214,7 @@ open class MainViewModel(
         lastCalibratedFocus = null
         lastSeenSyncFailureSeq = 0
         activeSyncFailure = null
+        activeEfinderDisconnectAlert = null
         activeListPlayback = null
         currentLat = lat
         currentLon = lon
@@ -2182,6 +2222,55 @@ open class MainViewModel(
     }
 
     // --- Native & External UVC Engine Lifecycle ---
+
+    private fun launchEngineStart(
+        lat: Double,
+        lon: Double,
+        initialZoom: Float,
+        errorLabel: String,
+        onFailed: (() -> Unit)?,
+        startNative: () -> Unit,
+        onStarted: () -> Unit
+    ) {
+        val prevStart = engineStartJob
+        prevStart?.cancel()
+        engineStartJob = viewModelScope.launch(Dispatchers.Main) {
+            prevStart?.join()
+            engineLifecycleMutex.withLock {
+                if (!isActive) return@withLock
+                if (isEngineRunning || uvcWrapper != null) {
+                    stopEngineInternalLocked(restarting = true)
+                }
+                if (!isActive) return@withLock
+                prepareStartUiState(lat, lon, initialZoom)
+
+                try {
+                    withContext(Dispatchers.IO) { startNative() }
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        engine.stopEngine()
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("MainViewModel", "Failed to start $errorLabel", e)
+                    stopEngineInternalLocked(restarting = true)
+                    onFailed?.invoke()
+                    return@withLock
+                }
+
+                if (!isActive) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        engine.stopEngine()
+                    }
+                    resetEngineUiState()
+                    return@withLock
+                }
+
+                onStarted()
+                onEngineLifecycleChanged?.invoke(true)
+            }
+        }
+    }
 
     fun executeStartEngine(
         cameraId: String,
@@ -2211,52 +2300,26 @@ open class MainViewModel(
             if (capabilities.isApple) cameraId else "0"
         } else cameraId
 
-        val prevStart = engineStartJob
-        prevStart?.cancel()
-        engineStartJob = viewModelScope.launch(Dispatchers.Main) {
-            prevStart?.join()
-            engineLifecycleMutex.withLock {
-                if (!isActive) return@withLock
-                if (isEngineRunning || uvcWrapper != null) {
-                    stopEngineInternalLocked()
-                }
-                if (!isActive) return@withLock
-                prepareStartUiState(lat, lon, initialZoom)
-
-                try {
-                    withContext(Dispatchers.IO) {
-                        engine.startNativeCameraEngine(
-                            motionSensorMode,
-                            forcedSensorMode,
-                            forcedCameraId,
-                            forcedDownsampling,
-                            lat,
-                            lon,
-                            settingsManager,
-                            isAutoSettings,
-                            initialZoom
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        engine.stopEngine()
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    Log.e("MainViewModel", "Failed to start camera engine", e)
-                    stopEngineInternalLocked()
-                    onFailed?.invoke()
-                    return@withLock
-                }
-
-                if (!isActive) {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        engine.stopEngine()
-                    }
-                    resetEngineUiState()
-                    return@withLock
-                }
-
+        launchEngineStart(
+            lat = lat,
+            lon = lon,
+            initialZoom = initialZoom,
+            errorLabel = "camera engine",
+            onFailed = onFailed,
+            startNative = {
+                engine.startNativeCameraEngine(
+                    motionSensorMode,
+                    forcedSensorMode,
+                    forcedCameraId,
+                    forcedDownsampling,
+                    lat,
+                    lon,
+                    settingsManager,
+                    isAutoSettings,
+                    initialZoom
+                )
+            },
+            onStarted = {
                 isLowPowerMode = false
                 isAutoEngineSession = isAutoSettings
                 engineMode = EngineMode.NATIVE
@@ -2305,7 +2368,7 @@ open class MainViewModel(
                 engine.setEngineStrictMatch(false)
                 startPolling(EngineMode.NATIVE)
             }
-        }
+        )
     }
 
     fun startUvcEngine(
@@ -2335,7 +2398,7 @@ open class MainViewModel(
                 engineLifecycleMutex.withLock {
                     if (!isActive) return@withLock
                     if (isEngineRunning || (uvcWrapper != null && uvcWrapper !== wrapper)) {
-                        stopEngineInternalLocked()
+                        stopEngineInternalLocked(restarting = true)
                     }
                     if (!isActive) return@withLock
                     uvcWrapper = wrapper
@@ -2369,7 +2432,7 @@ open class MainViewModel(
                         throw e
                     } catch (e: Exception) {
                         Log.e("MainViewModel", "Failed to start UVC engine", e)
-                        stopEngineInternalLocked()
+                        stopEngineInternalLocked(restarting = true)
                         releaseWrapperOnExit = false
                         onFailed?.invoke()
                         return@withLock
@@ -2419,6 +2482,7 @@ open class MainViewModel(
                     engine.setEngineStrictMatch(true)
 
                     startPolling(EngineMode.UVC)
+                    onEngineLifecycleChanged?.invoke(true)
                     releaseWrapperOnExit = false
                 }
             } finally {
@@ -2435,6 +2499,36 @@ open class MainViewModel(
                 }
             }
         }
+    }
+
+    fun startExternalFinderEngine(
+        host: String,
+        port: Int,
+        lat: Double = INVALID_COORD,
+        lon: Double = INVALID_COORD,
+        onFailed: (() -> Unit)? = null
+    ) {
+        val validHost = validateMountHost(host)
+        val validPort = if (port in MOUNT_PORT_RANGE) port else null
+        if (validHost == null || validPort == null) {
+            onFailed?.invoke()
+            return
+        }
+        launchEngineStart(
+            lat = lat,
+            lon = lon,
+            initialZoom = 1.0f,
+            errorLabel = "external e-finder engine",
+            onFailed = onFailed,
+            startNative = { engine.startExternalFinderEngine(validHost, validPort, lat, lon) },
+            onStarted = {
+                isLowPowerMode = false
+                isAutoEngineSession = false
+                engineMode = EngineMode.EFINDER
+                skyMapCameraLocked = true
+                startPolling(EngineMode.EFINDER)
+            }
+        )
     }
 
     // --- Realtime Camera & Processing Controls ---
@@ -2514,7 +2608,7 @@ open class MainViewModel(
 
     suspend fun fetchRealtimeSettings() {
         val mode = engineMode
-        if (mode == EngineMode.STOPPED) return
+        if (mode == EngineMode.STOPPED || mode == EngineMode.EFINDER) return
         val isAuto = isAutoEngineSession
         val wrapper = uvcWrapper
         val [snapshot, gainAndExp] = withContext(Dispatchers.IO) {
@@ -3092,10 +3186,14 @@ open class MainViewModel(
 
     // --- Engine Shutdown & ViewModel Disposal ---
 
-    private suspend fun stopEngineInternalLocked() {
+    private suspend fun stopEngineInternalLocked(restarting: Boolean = false) {
         stopPollingAndJoin()
         withContext(Dispatchers.Main) {
+            val wasRunning = isEngineRunning
             resetEngineUiState()
+            if (!restarting && wasRunning) {
+                onEngineLifecycleChanged?.invoke(false)
+            }
         }
         withContext(NonCancellable + Dispatchers.IO) {
             stopEngineNativeSync()

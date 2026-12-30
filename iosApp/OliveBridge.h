@@ -37,23 +37,21 @@ static inline void olive_ios_get_local_ip(char *out_buf, size_t buf_len) {
     snprintf(out_buf, buf_len, "%s", "127.0.0.1");
     struct ifaddrs *interfaces = NULL;
     if (getifaddrs(&interfaces) == 0) {
-        struct ifaddrs *temp = interfaces;
-        while (temp != NULL) {
-            if (temp->ifa_addr && temp->ifa_addr->sa_family == AF_INET) {
-                if ((temp->ifa_flags & IFF_UP) && !(temp->ifa_flags & IFF_LOOPBACK)) {
-                    const char *name = temp->ifa_name;
-                    if (name && strncmp(name, "en", 2) == 0) {
-                        struct sockaddr_in *p = (struct sockaddr_in *)temp->ifa_addr;
-                        uint32_t addr = ntohl(p->sin_addr.s_addr);
-                        // Skip APIPA link-local (169.254.0.0/16)
-                        if ((addr >> 16) != 0xA9FE &&
-                            inet_ntop(AF_INET, &p->sin_addr, out_buf, (socklen_t)buf_len) != NULL) {
-                            break;
-                        }
+        for (struct ifaddrs *temp = interfaces; temp != NULL; temp = temp->ifa_next) {
+            if (temp->ifa_addr && temp->ifa_addr->sa_family == AF_INET &&
+                (temp->ifa_flags & IFF_UP) && !(temp->ifa_flags & IFF_LOOPBACK) &&
+                temp->ifa_name) {
+                bool is_en = strncmp(temp->ifa_name, "en", 2) == 0;
+                bool is_bridge = strncmp(temp->ifa_name, "bridge", 6) == 0;
+                if (is_en || (is_bridge && strcmp(out_buf, "127.0.0.1") == 0)) {
+                    struct sockaddr_in *p = (struct sockaddr_in *)temp->ifa_addr;
+                    if ((ntohl(p->sin_addr.s_addr) >> 16) != 0xA9FE &&
+                        inet_ntop(AF_INET, &p->sin_addr, out_buf, (socklen_t)buf_len) != NULL &&
+                        is_en) {
+                        break;
                     }
                 }
             }
-            temp = temp->ifa_next;
         }
         freeifaddrs(interfaces);
     }
@@ -139,6 +137,13 @@ bool olive_ios_start_engine(
     float initial_fov_deg,
     const char *camera_id,
     float initial_zoom
+);
+
+bool olive_ios_start_external_finder(
+    const char *host,
+    uint16_t port,
+    double lat,
+    double lon
 );
 
 void olive_ios_stop_engine(void);

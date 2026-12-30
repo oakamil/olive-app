@@ -219,7 +219,7 @@ fun MainScreen(
                 viewModel.engineStats,
                 viewModel.effectiveGuidanceIsAltAz,
                 isLowPowerMode = true,
-                isImuEnabled = settingsManager.motionSensorMode != 0,
+                isImuEnabled = viewModel.isImuEnabledForGuidance,
                 isCompactLayout = false
             )
         }
@@ -252,7 +252,9 @@ fun MainScreen(
                 modifier = itemModifier,
                 icon = Icons.Outlined.PhotoCamera,
                 label = stringResource(id = Res.string.btn_camera_align),
-                enabled = viewModel.isEngineRunning && !isStarting && !isStopping,
+                enabled = viewModel.isEngineRunning &&
+                        viewModel.engineMode != MainViewModel.EngineMode.EFINDER &&
+                        !isStarting && !isStopping,
                 onClick = { showCameraAlign = true }
             )
 
@@ -524,7 +526,9 @@ fun MainScreen(
                     }
                 }
             }
-            if (showCameraAlign && viewModel.isEngineRunning && !isStopping) {
+            if (showCameraAlign && viewModel.isEngineRunning &&
+                viewModel.engineMode != MainViewModel.EngineMode.EFINDER && !isStopping
+            ) {
                 TunerDialog(
                     viewModel = viewModel,
                     settingsManager = settingsManager,
@@ -673,6 +677,25 @@ fun MainScreen(
                 },
                 dismissButtonText = if (canRetryGoTo) stringResource(Res.string.btn_dismiss) else null,
                 onDismiss = dismissAlert
+            )
+        }
+
+        val efinderDisconnect = viewModel.activeEfinderDisconnectAlert
+        if (efinderDisconnect != null && !viewModel.isEngineRunning) {
+            OliveAlertDialog(
+                title = stringResource(Res.string.title_efinder_disconnected),
+                text = stringResource(
+                    if (efinderDisconnect.wasConnected) {
+                        Res.string.msg_efinder_connection_lost
+                    } else {
+                        Res.string.msg_efinder_connect_failed
+                    },
+                    efinderDisconnect.label
+                ),
+                confirmButtonText = stringResource(Res.string.btn_dismiss),
+                onConfirm = { viewModel.activeEfinderDisconnectAlert = null },
+                dismissButtonText = null,
+                onDismiss = { viewModel.activeEfinderDisconnectAlert = null }
             )
         }
     }
