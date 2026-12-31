@@ -573,6 +573,7 @@
     <string name="mount_celestron">Celestron NexStar</string>
     <string name="mount_skywatcher">Sky-Watcher SynScan</string>
     <string name="mount_lx200">LX200</string>
+    <string name="mount_alpaca">ASCOM Alpaca</string>
     <string name="mount_ioptron_wifi">iOptron (Wi-Fi)</string>
     <string name="mount_ioptron_wifi_desc">HAZ, AZ Mount Pro, CEM, GEM (TCP 8899)</string>
     <string name="mount_ioptron_usb_desc">Hand controller or mount USB port</string>
@@ -585,6 +586,8 @@
     <string name="mount_lx200_wifi">LX200 (Wi-Fi)</string>
     <string name="mount_lx200_wifi_desc">ZWO AM5/AM3, Meade (TCP 4030) · OnStep (TCP 9998)</string>
     <string name="mount_lx200_usb_desc">ZWO AM5/AM3, OnStep, or Meade USB/RS-232</string>
+    <string name="mount_alpaca_wifi">ASCOM Alpaca (Wi-Fi)</string>
+    <string name="mount_alpaca_wifi_desc">Alpaca mounts &amp; bridges (HTTP 11111 / 7843)</string>
     <string name="label_mount_usb_detected">USB: %1$s</string>
     <string name="label_mount_usb_none">No USB serial adapter detected</string>
     <string name="label_mount_usb_hint">Connect the mount via USB-serial or EQMOD cable (use a USB-C hub alongside an external camera).</string>

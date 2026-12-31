@@ -10,7 +10,8 @@ import kotlin.math.hypot
 enum class SupportedMount(
     val id: String,
     val defaultHost: String,
-    val defaultPort: Int
+    val defaultPort: Int,
+    val supportsUsb: Boolean = true
 ) {
     IOPTRON_WIFI(
         id = "ioptron",
@@ -31,6 +32,12 @@ enum class SupportedMount(
         id = "lx200",
         defaultHost = "192.168.4.1",
         defaultPort = 4030
+    ),
+    ASCOM_ALPACA(
+        id = "alpaca",
+        defaultHost = "192.168.4.1",
+        defaultPort = 11111,
+        supportsUsb = false
     );
 
     companion object {

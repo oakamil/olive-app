@@ -109,6 +109,7 @@ private fun supportedMountName(mount: SupportedMount, supportsUsb: Boolean): Str
             SupportedMount.CELESTRON_NEXSTAR_WIFI -> if (supportsUsb) Res.string.mount_celestron else Res.string.mount_celestron_wifi
             SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> if (supportsUsb) Res.string.mount_skywatcher else Res.string.mount_skywatcher_wifi
             SupportedMount.LX200_WIFI -> if (supportsUsb) Res.string.mount_lx200 else Res.string.mount_lx200_wifi
+            SupportedMount.ASCOM_ALPACA -> if (supportsUsb) Res.string.mount_alpaca else Res.string.mount_alpaca_wifi
         }
     )
 
@@ -120,6 +121,7 @@ private fun supportedMountDescription(mount: SupportedMount, useUsb: Boolean): S
             SupportedMount.CELESTRON_NEXSTAR_WIFI -> if (useUsb) Res.string.mount_celestron_usb_desc else Res.string.mount_celestron_wifi_desc
             SupportedMount.SKYWATCHER_SYNSCAN_WIFI -> if (useUsb) Res.string.mount_skywatcher_usb_desc else Res.string.mount_skywatcher_wifi_desc
             SupportedMount.LX200_WIFI -> if (useUsb) Res.string.mount_lx200_usb_desc else Res.string.mount_lx200_wifi_desc
+            SupportedMount.ASCOM_ALPACA -> Res.string.mount_alpaca_wifi_desc
         }
     )
 
@@ -311,7 +313,7 @@ fun MountControlDialog(
         mutableStateOf(SupportedMount.fromId(settingsManager.mountType))
     }
     var useUsb by remember(supportsUsb) {
-        mutableStateOf(supportsUsb && settingsManager.mountUsbMode)
+        mutableStateOf(supportsUsb && settingsManager.mountUsbMode && selectedMount.supportsUsb)
     }
     var hostValue by remember {
         mutableStateOf(textFieldValueAtEnd(settingsManager.getMountHost(selectedMount)))
@@ -408,7 +410,13 @@ fun MountControlDialog(
                                         useUsb = isUsbOption
                                         usbPermissionDenied = false
                                         localNetworkPermissionDenied = false
-                                        if (isUsbOption) hideKeyboard()
+                                        if (isUsbOption) {
+                                            hideKeyboard()
+                                            if (!selectedMount.supportsUsb) {
+                                                selectedMount = SupportedMount.IOPTRON_WIFI
+                                                loadSavedMountEndpoint(SupportedMount.IOPTRON_WIFI)
+                                            }
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -439,7 +447,7 @@ fun MountControlDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                SupportedMount.entries.forEach { mount ->
+                SupportedMount.entries.filter { !useUsb || it.supportsUsb }.forEach { mount ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

@@ -2940,7 +2940,7 @@ open class MainViewModel(
         vidPid: String,
         label: String
     ) {
-        if (!mountControlEnabled || !isEngineRunning) return
+        if (!mountControlEnabled || !isEngineRunning || !mount.supportsUsb) return
         val targetEndpoint = "USB · $label"
         if (!engineStats.mountState.isEnabled ||
             activeMountType != mount ||

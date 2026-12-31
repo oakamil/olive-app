@@ -102,6 +102,13 @@ class MountControlTest {
         assertEquals(SupportedMount.CELESTRON_NEXSTAR_WIFI, SupportedMount.fromId("celestron"))
         assertEquals(SupportedMount.SKYWATCHER_SYNSCAN_WIFI, SupportedMount.fromId("skywatcher"))
         assertEquals(SupportedMount.LX200_WIFI, SupportedMount.fromId("lx200"))
+        assertEquals(SupportedMount.ASCOM_ALPACA, SupportedMount.fromId("alpaca"))
+        assertEquals(11111, SupportedMount.ASCOM_ALPACA.defaultPort)
+        assertFalse(SupportedMount.ASCOM_ALPACA.supportsUsb)
+        assertTrue(SupportedMount.IOPTRON_WIFI.supportsUsb)
+        assertTrue(SupportedMount.CELESTRON_NEXSTAR_WIFI.supportsUsb)
+        assertTrue(SupportedMount.SKYWATCHER_SYNSCAN_WIFI.supportsUsb)
+        assertTrue(SupportedMount.LX200_WIFI.supportsUsb)
         assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId("unknown"))
         assertEquals(SupportedMount.IOPTRON_WIFI, SupportedMount.fromId(null))
 

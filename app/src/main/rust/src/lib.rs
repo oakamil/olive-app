@@ -1881,7 +1881,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_syncTelescopeToTarget(
 }
 
 /// Configures the Wi-Fi (`port > 0`) or USB-serial (`port == 0`, `host` = `"vid:pid"`) mount
-/// (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200"`).
+/// (`protocol`: `"ioptron" | "skywatcher" | "celestron" | "lx200" | "alpaca"`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_oakamil_olive_OliveEngine_configureMount(
     mut env: JNIEnv,
