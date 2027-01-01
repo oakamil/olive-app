@@ -103,6 +103,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -116,6 +119,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -170,6 +174,7 @@ object SkyMapTuning {
     // Visual Controls
     const val MAX_DSO_LABELS = 25
     val MIN_SOLAR_DISC_RADIUS_DP = 9.dp // 18.dp min diameter so Sun/Moon stay readable at wide FOVs
+    val HUD_TAP_DEAD_ZONE_MARGIN_DP = 10.dp
 
     // Star Preload & Bright-Star Alignment Fallback
     const val TIER1_STAR_MAG_LIMIT = 5.0
@@ -942,9 +947,13 @@ fun SkyMapView(
     // PathEffects pre-allocated
     val horizonDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f) }
     val fovDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
-    val targetDottedEffect = remember { PathEffect.dashPathEffect(floatArrayOf(3f, 9f), 0f) }
 
     val density = LocalDensity.current
+    val targetDashEffect = remember(density) {
+        with(density) {
+            PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 8.dp.toPx()), 0f)
+        }
+    }
     val strokeHorizon = remember(density, horizonDashEffect) {
         Stroke(
             width = with(density) { 1.5.dp.toPx() },
@@ -1000,6 +1009,11 @@ fun SkyMapView(
         val heightPx = constraints.maxHeight.toFloat()
         val currentWidthPx by rememberUpdatedState(widthPx)
         val currentHeightPx by rememberUpdatedState(heightPx)
+        val currentBottomInsetPx by rememberUpdatedState(with(density) { bottomOverlayInset.toPx() })
+        val currentEndInsetPx by rememberUpdatedState(with(density) { endOverlayInset.toPx() })
+        val currentIsRtl by rememberUpdatedState(LocalLayoutDirection.current == LayoutDirection.Rtl)
+        val hudDeadZones = remember { mutableMapOf<String, Rect>() }
+        val mapRootOrigin = remember { arrayOf(Offset.Zero) }
 
         LaunchedEffect(
             currentTypeFilters,
@@ -1105,6 +1119,9 @@ fun SkyMapView(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) mapRootOrigin[0] = coords.positionInRoot()
+                }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -1153,6 +1170,20 @@ fun SkyMapView(
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { tapOffset ->
+                        val marginPx = SkyMapTuning.HUD_TAP_DEAD_ZONE_MARGIN_DP.toPx()
+                        val inBottomBand = currentBottomInsetPx > 0f &&
+                                tapOffset.y >= currentHeightPx - currentBottomInsetPx - marginPx
+                        val inEndBand = currentEndInsetPx > 0f && if (currentIsRtl) {
+                            tapOffset.x <= currentEndInsetPx + marginPx
+                        } else {
+                            tapOffset.x >= currentWidthPx - currentEndInsetPx - marginPx
+                        }
+                        val tapInRoot = tapOffset + mapRootOrigin[0]
+                        if (inBottomBand || inEndBand ||
+                            hudDeadZones.values.any { it.inflate(marginPx).contains(tapInRoot) }
+                        ) {
+                            return@detectTapGestures
+                        }
                         val maxHitPx = 36.dp.toPx()
                         val tapDsoScale =
                             SkyMapTuning.dsoScaleForFov(viewModel.skyMapFov) * viewModel.textSize.scale
@@ -2284,8 +2315,9 @@ fun SkyMapView(
                                 color = extColors.targetGuideLine,
                                 start = guideStart,
                                 end = tPt,
-                                strokeWidth = 1.5.dp.toPx(),
-                                pathEffect = targetDottedEffect
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = targetDashEffect
                             )
                         }
                     }
@@ -2338,7 +2370,6 @@ fun SkyMapView(
             // 11. User FOV Circles (4-segment quadrant arcs drawn on top with zero collision logic)
             if (visibleFovCircles.isNotEmpty()) {
                 val gapPx = 8.dp.toPx()
-                val fovRingColor = reticleColor
                 for (projected in visibleFovCircles) {
                     val r = projected.radiusPx
                     val cx = projected.center.x
@@ -2351,7 +2382,7 @@ fun SkyMapView(
                     val arcSize = Size(r * 2f, r * 2f)
                     for (q in 0 until 4) {
                         drawArc(
-                            color = fovRingColor,
+                            color = reticleColor,
                             startAngle = q * 90f + halfGap,
                             sweepAngle = sweepDeg,
                             useCenter = false,
@@ -2428,7 +2459,9 @@ fun SkyMapView(
                         fontWeight = FontWeight.Bold
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 3.dp)
+                    modifier = Modifier
+                        .padding(bottom = 3.dp)
+                        .tapDeadZone("clock", hudDeadZones)
                 )
             }
         }
@@ -2443,7 +2476,8 @@ fun SkyMapView(
                         end = if (isReversed) hudEnd else 0.dp,
                         top = topControlsY
                     )
-                    .width(IntrinsicSize.Max),
+                    .width(IntrinsicSize.Max)
+                    .tapDeadZone("top_info", hudDeadZones),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Map Position Bubble (Untappable, outline border)
@@ -2647,6 +2681,7 @@ fun SkyMapView(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
+                modifier = Modifier.tapDeadZone("top_actions_row", hudDeadZones),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (viewModel.isEngineRunning && stats.targetRa != null && stats.targetDec != null) {
@@ -2743,7 +2778,9 @@ fun SkyMapView(
                         disabledContainerColor = extColors.mapButtonDisabledSurface
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tapDeadZone("btn_pip", hudDeadZones)
                 ) {
                     Icon(
                         imageVector = Icons.Default.PictureInPicture,
@@ -2805,7 +2842,9 @@ fun SkyMapView(
                         disabledContainerColor = extColors.mapButtonDisabledSurface
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tapDeadZone("btn_ble", hudDeadZones)
                 ) {
                     Icon(
                         imageVector = bleIcon,
@@ -2828,7 +2867,8 @@ fun SkyMapView(
                     start = if (isReversed) safeStart else 0.dp,
                     end = if (isReversed) 0.dp else hudEnd,
                     bottom = hudBottom
-                ),
+                )
+                .tapDeadZone("zoom_controls", hudDeadZones),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (showMountSafetyStop) {
@@ -2949,7 +2989,9 @@ fun SkyMapView(
                     }
 
                     Column(
-                        modifier = Modifier.width(guidanceWidth),
+                        modifier = Modifier
+                            .width(guidanceWidth)
+                            .tapDeadZone("target_stack", hudDeadZones),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (playback != null) {
@@ -3184,7 +3226,9 @@ fun SkyMapView(
                                 containerColor = if (exploreActive) extColors.mapButtonActiveSurface else extColors.mapOverlaySurface
                             ),
                             shape = CircleShape,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .tapDeadZone("btn_explore", hudDeadZones)
                         ) {
                             Icon(
                                 imageVector = if (exploreActive) Icons.Outlined.ExploreOff else Icons.Outlined.Explore,
@@ -3196,6 +3240,7 @@ fun SkyMapView(
                         }
                     }
                     SkyTimeControlOverlay(
+                        modifier = Modifier.tapDeadZone("time_control", hudDeadZones),
                         isExpanded = showTimeBar,
                         isSimulatedActive = viewModel.isSimulatedTimeActive,
                         effectiveTimeMs = effectiveTimeMs,
@@ -3393,5 +3438,20 @@ private fun calculateOptionalAltAz(
     frame.calculateAltAz(raDeg, decDeg)
 } else {
     null
+}
+
+@Composable
+private fun Modifier.tapDeadZone(
+    key: String,
+    zones: MutableMap<String, Rect>
+): Modifier {
+    DisposableEffect(key, zones) {
+        onDispose { zones.remove(key) }
+    }
+    return onGloballyPositioned { coords ->
+        if (coords.isAttached) {
+            zones[key] = coords.boundsInRoot()
+        }
+    }
 }
 
