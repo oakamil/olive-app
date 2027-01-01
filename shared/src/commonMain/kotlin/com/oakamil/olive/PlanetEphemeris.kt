@@ -44,66 +44,20 @@ private fun normalizeDegSigned(deg: Double): Double =
 /** Major planets and Pluto supported by [PlanetEphemeris] and `PlanetPreviewCard`. */
 enum class PlanetBody(
     val equatorialRadiusKm: Double,
-    val flattening: Double,
-    val texturePrimeU: Float,
-    val showIllumination: Boolean,
+    val flattening: Double = 0.0,
+    val texturePrimeU: Float = 0.5f,
+    val showIllumination: Boolean = false,
     val primaryMoonOrbitRp: Float = 0f,
     val maxMoonOrbitRp: Float = primaryMoonOrbitRp
 ) {
-    MERCURY(
-        equatorialRadiusKm = 2439.7,
-        flattening = 0.0,
-        texturePrimeU = 0.5f,
-        showIllumination = true
-    ),
-    VENUS(
-        equatorialRadiusKm = 6051.8,
-        flattening = 0.0,
-        texturePrimeU = 0.5f,
-        showIllumination = true
-    ),
-    MARS(
-        equatorialRadiusKm = 3396.19,
-        flattening = 0.00589,
-        texturePrimeU = 0.5f,
-        showIllumination = true,
-        primaryMoonOrbitRp = 7.2f
-    ),
-    JUPITER(
-        equatorialRadiusKm = 71492.0,
-        flattening = 0.06487,
-        texturePrimeU = 0.5f,
-        showIllumination = false,
-        primaryMoonOrbitRp = 27.0f
-    ),
-    SATURN(
-        equatorialRadiusKm = 60268.0,
-        flattening = 0.09796,
-        texturePrimeU = 0.5f,
-        showIllumination = false,
-        primaryMoonOrbitRp = 21.0f,
-        maxMoonOrbitRp = 60.0f
-    ),
-    URANUS(
-        equatorialRadiusKm = 25559.0,
-        flattening = 0.0229,
-        texturePrimeU = 0.5f,
-        showIllumination = false,
-        primaryMoonOrbitRp = 23.5f
-    ),
-    NEPTUNE(
-        equatorialRadiusKm = 24764.0,
-        flattening = 0.0171,
-        texturePrimeU = 0.5f,
-        showIllumination = false,
-        primaryMoonOrbitRp = 15.0f
-    ),
-    PLUTO(
-        equatorialRadiusKm = 1188.3,
-        flattening = 0.0,
-        texturePrimeU = 0.0f,
-        showIllumination = false
-    );
+    MERCURY(2439.7, showIllumination = true),
+    VENUS(6051.8, showIllumination = true),
+    MARS(3396.19, flattening = 0.00589, showIllumination = true, primaryMoonOrbitRp = 7.2f),
+    JUPITER(71492.0, flattening = 0.06487, primaryMoonOrbitRp = 27.0f),
+    SATURN(60268.0, flattening = 0.09796, primaryMoonOrbitRp = 21.0f, maxMoonOrbitRp = 60.0f),
+    URANUS(25559.0, flattening = 0.0229, primaryMoonOrbitRp = 23.5f),
+    NEPTUNE(24764.0, flattening = 0.0171, primaryMoonOrbitRp = 15.0f),
+    PLUTO(1188.3, texturePrimeU = 0.0f);
 
     companion object {
         fun fromCatalogObject(obj: CatalogObject): PlanetBody? =
@@ -153,6 +107,7 @@ data class PlanetAppearance(
     /** Planetocentric East longitude of the Sun relative to the sub-Earth meridian (`λ_S - λ_E`). */
     val subSolarLonDeltaDeg: Double,
     val northPoleStepRaDec: Pair<Double, Double>?,
+    val projectedPolarRatio: Float,
     /** Nearest (when [isGrsVisible]) or next System II GRS transit UTC ms; `null` if non-Jupiter or outside ±2 yr. */
     val grsTransitMs: Long? = null,
     val isGrsVisible: Boolean = false,
@@ -299,6 +254,11 @@ object PlanetEphemeris {
             }
         }
 
+        val b = 1.0 - body.flattening
+        val cosPhiE = cos(subEarthLatDeg * DEG_TO_RAD)
+        val sinPhiE = sin(subEarthLatDeg * DEG_TO_RAD)
+        val bProj = sqrt(b * b * cosPhiE * cosPhiE + sinPhiE * sinPhiE)
+
         val moons = if (body.maxMoonOrbitRp > 0f) {
             val psiE = atan2(ex * rpx + ey * rpy + ez * cosD0, ex * qx + ey * cosA0)
             computeMoons(
@@ -311,8 +271,8 @@ object PlanetEphemeris {
                 rpx = rpx, rpy = rpy, rpz = cosD0,
                 zpx = zpx, zpy = zpy, zpz = sinD0,
                 cosPsiE = cos(psiE), sinPsiE = sin(psiE),
-                cosPhiE = cos(subEarthLatDeg * DEG_TO_RAD),
-                sinPhiE = sin(subEarthLatDeg * DEG_TO_RAD),
+                cosPhiE = cosPhiE, sinPhiE = sinPhiE,
+                bProj = bProj,
                 subSolarLatRad = subSolarLatDeg * DEG_TO_RAD,
                 subSolarLonDeltaRad = subSolarLonDeltaDeg * DEG_TO_RAD
             )
@@ -331,6 +291,7 @@ object PlanetEphemeris {
             subSolarLatDeg = subSolarLatDeg,
             subSolarLonDeltaDeg = subSolarLonDeltaDeg,
             northPoleStepRaDec = northPoleStepRaDec,
+            projectedPolarRatio = bProj.toFloat(),
             grsTransitMs = grsTransitMs,
             isGrsVisible = isGrsVisible,
             moons = moons
@@ -339,7 +300,7 @@ object PlanetEphemeris {
 
     /**
      * J2000 (2000-01-01.5 TDB) mean Keplerian elements in the moon's Laplace/equatorial plane
-     * (`refPoleRaDeg/DecDeg` overrides the parent planet's IAU pole when tilted or retrograde).
+     * (`refPole` overrides the parent planet's IAU pole when tilted or retrograde).
      */
     private class MoonElements(
         val name: String,
@@ -355,8 +316,7 @@ object PlanetEphemeris {
         val m0Deg: Double,
         nSidDegPerDay: Double,
         val castShadow: Boolean = false,
-        val refPoleRaDeg: Double? = null,
-        val refPoleDecDeg: Double? = null
+        val refPole: Pair<Double, Double>? = null
     ) {
         val omDotDegPerDay: Double = if (pNodeYr != 0.0) -360.0 / (pNodeYr * 365.25) else 0.0
         val wDotDegPerDay: Double = when {
@@ -367,6 +327,9 @@ object PlanetEphemeris {
         val nAnomDegPerDay: Double =
             nSidDegPerDay - if (iDeg < 90.0) wDotDegPerDay + omDotDegPerDay else 0.0
     }
+
+    // Uranus moons orbit prograde around Uranus's positive spin pole (antipodal to IAU north).
+    private val URANUS_SPIN_POLE = 77.311 to 15.175
 
     // J2000 elements & H magnitudes calibrated against JPL Horizons (MAR099, JUP365, SAT441, URA182, NEP098).
     private val MOONS_BY_BODY: Map<PlanetBody, List<MoonElements>> = mapOf(
@@ -398,8 +361,7 @@ object PlanetEphemeris {
                 56.2,
                 205.0,
                 285.161887,
-                refPoleRaDeg = 316.6,
-                refPoleDecDeg = 53.5
+                refPole = 316.6 to 53.5
             )
         ),
         PlanetBody.JUPITER to listOf(
@@ -417,8 +379,7 @@ object PlanetEphemeris {
                 324.8,
                 50.31760922,
                 castShadow = true,
-                refPoleRaDeg = 268.2,
-                refPoleDecDeg = 64.6
+                refPole = 268.2 to 64.6
             ),
             MoonElements(
                 "Io",
@@ -464,8 +425,7 @@ object PlanetEphemeris {
                 87.4,
                 21.57107095,
                 castShadow = true,
-                refPoleRaDeg = 268.7,
-                refPoleDecDeg = 64.8
+                refPole = 268.7 to 64.8
             ),
             MoonElements(
                 "Amalthea",
@@ -497,8 +457,7 @@ object PlanetEphemeris {
                 163.31,
                 22.5769768,
                 castShadow = true,
-                refPoleRaDeg = 36.4,
-                refPoleDecDeg = 84.0
+                refPole = 36.4 to 84.0
             ),
             MoonElements(
                 "Rhea",
@@ -558,8 +517,7 @@ object PlanetEphemeris {
                 3130.3,
                 208.02,
                 4.53795125,
-                refPoleRaDeg = 288.7,
-                refPoleDecDeg = 78.9
+                refPole = 288.7 to 78.9
             ),
             MoonElements(
                 "Enceladus",
@@ -592,7 +550,6 @@ object PlanetEphemeris {
                 castShadow = true
             )
         ),
-        // Uranus moons orbit prograde around Uranus's positive spin pole (77.311°, +15.175°), antipodal to IAU north.
         PlanetBody.URANUS to listOf(
             MoonElements(
                 "Titania",
@@ -607,8 +564,7 @@ object PlanetEphemeris {
                 1644.65,
                 68.1,
                 41.3514316,
-                refPoleRaDeg = 77.311,
-                refPoleDecDeg = 15.175
+                refPole = URANUS_SPIN_POLE
             ),
             MoonElements(
                 "Oberon",
@@ -623,8 +579,7 @@ object PlanetEphemeris {
                 192.798,
                 143.6,
                 26.7394932,
-                refPoleRaDeg = 77.311,
-                refPoleDecDeg = 15.175
+                refPole = URANUS_SPIN_POLE
             ),
             MoonElements(
                 "Ariel",
@@ -639,8 +594,7 @@ object PlanetEphemeris {
                 0.0,
                 193.5,
                 142.8356681,
-                refPoleRaDeg = 77.311,
-                refPoleDecDeg = 15.175
+                refPole = URANUS_SPIN_POLE
             ),
             MoonElements(
                 "Umbriel",
@@ -655,8 +609,7 @@ object PlanetEphemeris {
                 129.945,
                 253.0,
                 86.8688923,
-                refPoleRaDeg = 77.311,
-                refPoleDecDeg = 15.175
+                refPole = URANUS_SPIN_POLE
             )
         ),
         PlanetBody.NEPTUNE to listOf(
@@ -673,14 +626,10 @@ object PlanetEphemeris {
                 -687.3,
                 58.60,
                 61.258695,
-                refPoleRaDeg = 299.36,
-                refPoleDecDeg = 43.46
+                refPole = 299.36 to 43.46
             )
         )
     )
-
-    internal fun moonNamesFor(body: PlanetBody): List<String> =
-        MOONS_BY_BODY[body]?.map { it.name }.orEmpty()
 
     private fun computeMoons(
         body: PlanetBody,
@@ -693,15 +642,14 @@ object PlanetEphemeris {
         zpx: Double, zpy: Double, zpz: Double,
         cosPsiE: Double, sinPsiE: Double,
         cosPhiE: Double, sinPhiE: Double,
+        bProj: Double,
         subSolarLatRad: Double,
         subSolarLonDeltaRad: Double
     ): List<PlanetaryMoonPosition> {
         val specs = MOONS_BY_BODY[body] ?: return emptyList()
         val rpKm = body.equatorialRadiusKm
-        val b = 1.0 - body.flattening
-        val invB = 1.0 / b
+        val invB = 1.0 / (1.0 - body.flattening)
         val invBSq = invB * invB
-        val bProj = sqrt(b * b * cosPhiE * cosPhiE + sinPhiE * sinPhiE)
         val distPhaseMag =
             5.0 * log10((sunDistAu * earthDistAu).coerceAtLeast(1e-6)) + 0.03 * phaseDeg
 
@@ -777,9 +725,10 @@ object PlanetEphemeris {
             val qp: Double
             val rp: Double
             val zp: Double
-            if (spec.refPoleRaDeg != null && spec.refPoleDecDeg != null) {
-                val raR = spec.refPoleRaDeg * DEG_TO_RAD
-                val decR = spec.refPoleDecDeg * DEG_TO_RAD
+            val refPole = spec.refPole
+            if (refPole != null) {
+                val raR = refPole.first * DEG_TO_RAD
+                val decR = refPole.second * DEG_TO_RAD
                 val caR = cos(raR)
                 val saR = sin(raR)
                 val cdR = cos(decR)

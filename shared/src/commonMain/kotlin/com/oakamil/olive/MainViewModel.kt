@@ -3106,9 +3106,8 @@ open class MainViewModel(
                         copyright = if (obj.has("copyright") && !obj.isNull("copyright")) obj.optString(
                             "copyright"
                         ) else null,
-                        distanceAu = if (obj.has("distanceAu") && !obj.isNull("distanceAu")) {
-                            obj.optDouble("distanceAu").takeIf { it.isFinite() && it > 0.0 }
-                        } else null
+                        distanceAu = obj.optDouble("distanceAu", Double.NaN)
+                            .takeIf { it.isFinite() && it > 0.0 }
                     )
                 )
             }

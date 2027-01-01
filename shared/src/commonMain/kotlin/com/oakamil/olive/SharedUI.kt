@@ -621,6 +621,33 @@ fun NightVisionNumpad(
     }
 }
 
+@Composable
+private fun CollapsiblePopupHeader(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    titleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconContentDescription: String? = null,
+) {
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = title, fontWeight = FontWeight.Bold, color = titleColor)
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = iconContentDescription,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
 /**
  * Celestial object detail sheet showing catalog metadata, coordinates, observation history,
  * HiPS sky preview, and quick actions (Center, GoTo, Align, Observing Lists, Log Observation).
@@ -845,9 +872,10 @@ fun ObjectInfoPopup(
             }
         },
     ) {
+        val ephemerisBucket = timeMs / 15_000L
         val isMoon = catalogObject?.isMoonObject() == true
         val moonAppearance =
-            remember(isMoon, catalogObject?.ra, catalogObject?.dec, timeMs / 15_000L) {
+            remember(isMoon, catalogObject?.ra, catalogObject?.dec, ephemerisBucket) {
                 if (!isMoon) return@remember null
                 AstrometryUtils.getMoonAppearance(timeMs, catalogObject.ra, catalogObject.dec)
             }
@@ -857,7 +885,7 @@ fun ObjectInfoPopup(
             catalogObject?.ra,
             catalogObject?.dec,
             catalogObject?.distanceAu,
-            timeMs / 15_000L
+            ephemerisBucket
         ) {
             val body = planetBody ?: return@remember null
             val distAu = catalogObject.distanceAu ?: return@remember null
@@ -998,33 +1026,14 @@ fun ObjectInfoPopup(
                 MountStatusRows(stats = stats)
             }
             metadata?.notes?.let { notes ->
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { notesExpanded = !notesExpanded }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = infoLabel(Res.string.label_notes),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (notesExpanded) {
-                            Icons.Default.KeyboardArrowUp
-                        } else {
-                            Icons.Default.KeyboardArrowDown
-                        },
-                        contentDescription = stringResource(
-                            if (notesExpanded) Res.string.cd_collapse_notes else Res.string.cd_expand_notes
-                        ),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CollapsiblePopupHeader(
+                    title = infoLabel(Res.string.label_notes),
+                    expanded = notesExpanded,
+                    onToggle = { notesExpanded = !notesExpanded },
+                    iconContentDescription = stringResource(
+                        if (notesExpanded) Res.string.cd_collapse_notes else Res.string.cd_expand_notes
+                    ),
+                )
                 if (notesExpanded) {
                     Text(
                         text = notes,
@@ -1034,34 +1043,14 @@ fun ObjectInfoPopup(
                 }
             }
             if (planetAppearance != null && planetAppearance.moons.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { moonsExpanded = !moonsExpanded }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(
-                            Res.string.format_moons_header,
-                            planetAppearance.moons.size
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (moonsExpanded) {
-                            Icons.Default.KeyboardArrowUp
-                        } else {
-                            Icons.Default.KeyboardArrowDown
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CollapsiblePopupHeader(
+                    title = stringResource(
+                        Res.string.format_moons_header,
+                        planetAppearance.moons.size
+                    ),
+                    expanded = moonsExpanded,
+                    onToggle = { moonsExpanded = !moonsExpanded },
+                )
                 if (moonsExpanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         planetAppearance.moons.forEach { moon ->
@@ -1104,34 +1093,11 @@ fun ObjectInfoPopup(
             }
             val totalListCount = containingManualLists.size + containingNightSessions.size
             if (totalListCount > 0) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { listsExpanded = !listsExpanded }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(
-                            Res.string.format_in_lists_header,
-                            totalListCount
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (listsExpanded) {
-                            Icons.Default.KeyboardArrowUp
-                        } else {
-                            Icons.Default.KeyboardArrowDown
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CollapsiblePopupHeader(
+                    title = stringResource(Res.string.format_in_lists_header, totalListCount),
+                    expanded = listsExpanded,
+                    onToggle = { listsExpanded = !listsExpanded },
+                )
                 if (listsExpanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         containingManualLists.forEach { list ->
@@ -1160,34 +1126,15 @@ fun ObjectInfoPopup(
                 }
             }
             if (targetObservations.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { observationsExpanded = !observationsExpanded }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(
-                            Res.string.format_observations_header,
-                            targetObservations.size
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (observationsExpanded) {
-                            Icons.Default.KeyboardArrowUp
-                        } else {
-                            Icons.Default.KeyboardArrowDown
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                CollapsiblePopupHeader(
+                    title = stringResource(
+                        Res.string.format_observations_header,
+                        targetObservations.size
+                    ),
+                    expanded = observationsExpanded,
+                    onToggle = { observationsExpanded = !observationsExpanded },
+                    titleColor = MaterialTheme.colorScheme.primary,
+                )
                 if (observationsExpanded) {
                     val is24Hour = is24HourFormat()
                     val amLabel = stringResource(Res.string.label_am)
@@ -1278,32 +1225,23 @@ fun ObjectInfoPopup(
                     }
                 }
             }
-            if (moonAppearance != null && catalogObject != null) {
-                MoonPreviewCard(
-                    appearance = moonAppearance,
-                    raDeg = catalogObject.ra,
-                    decDeg = catalogObject.dec,
-                    viewModel = viewModel,
-                    timeMs = timeMs,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            } else if (planetAppearance != null && catalogObject != null) {
-                PlanetPreviewCard(
-                    appearance = planetAppearance,
-                    raDeg = catalogObject.ra,
-                    decDeg = catalogObject.dec,
-                    viewModel = viewModel,
-                    timeMs = timeMs,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            } else if (catalogObject != null && coLocatedReady) {
-                ObjectHiPSPreview(
-                    catalogObject = catalogObject,
-                    coLocated = coLocated,
-                    viewModel = viewModel,
-                    timeMs = timeMs,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+            if (catalogObject != null) {
+                val previewMod = Modifier.padding(top = 8.dp)
+                when {
+                    moonAppearance != null -> MoonPreviewCard(
+                        moonAppearance, catalogObject.ra, catalogObject.dec,
+                        viewModel, timeMs, previewMod
+                    )
+
+                    planetAppearance != null -> PlanetPreviewCard(
+                        planetAppearance, catalogObject.ra, catalogObject.dec,
+                        viewModel, timeMs, previewMod
+                    )
+
+                    coLocatedReady -> ObjectHiPSPreview(
+                        catalogObject, coLocated, viewModel, timeMs, previewMod
+                    )
+                }
             }
         }
     }

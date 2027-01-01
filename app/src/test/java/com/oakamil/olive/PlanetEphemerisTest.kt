@@ -31,132 +31,115 @@ class PlanetEphemerisTest {
         return atan(tan(graphicLatDeg * PI / 180.0) * b * b) * 180.0 / PI
     }
 
+    private fun assertPlanet(
+        body: PlanetBody,
+        epochMs: Long,
+        raDeg: Double,
+        decDeg: Double,
+        distanceAu: Double,
+        diamArcsec: Double,
+        diamTol: Double = 0.05,
+        illumPct: Double? = null,
+        illumTol: Double = 0.15,
+        phaseDeg: Double? = null,
+        phaseTol: Double = 0.1,
+        subEarthGraphicLatDeg: Double,
+        latTol: Double = 0.1,
+        subSolarGraphicLatDeg: Double? = null,
+        subEarthLonWestDeg: Double? = null,
+        subEarthLonEastDeg: Double? = null,
+        lonTol: Double = 0.2
+    ) {
+        val p = PlanetEphemeris.compute(body, epochMs, raDeg, decDeg, distanceAu)
+        assertEquals(diamArcsec, p.angularDiameterArcsec, diamTol)
+        illumPct?.let { assertEquals(it, p.illuminationPercent, illumTol) }
+        phaseDeg?.let { assertEquals(it, p.phaseAngleRad * 180.0 / PI, phaseTol) }
+        assertEquals(graphicToCentricDeg(subEarthGraphicLatDeg, body), p.subEarthLatDeg, latTol)
+        subSolarGraphicLatDeg?.let {
+            assertEquals(graphicToCentricDeg(it, body), p.subSolarLatDeg, latTol)
+        }
+        subEarthLonWestDeg?.let {
+            assertEquals(0.0, angularDiffDeg(-p.subEarthLonEastDeg, it), lonTol)
+        }
+        subEarthLonEastDeg?.let {
+            assertEquals(0.0, angularDiffDeg(p.subEarthLonEastDeg, it), lonTol)
+        }
+    }
+
     @Test
     fun outerPlanetsMatchJplHorizons2026Jan1() {
         // JPL Horizons 2026-Jan-01 00:00 UTC geocentric ICRF reference values
-        val jupiter = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, epoch2026Jan1Ms,
-            raDeg = 112.72933, decDeg = 22.03458, distanceAu = 4.2426657
+        // Jupiter CM_II = (CM_III 336.67°W - (W_III - W_II) 247.71°) mod 360 = 88.96°W
+        assertPlanet(
+            PlanetBody.JUPITER, epoch2026Jan1Ms, 112.72933, 22.03458, 4.2426657,
+            diamArcsec = 46.47, illumPct = 99.97, illumTol = 0.05, phaseDeg = 2.03,
+            subEarthGraphicLatDeg = 1.5772, latTol = 0.05, subSolarGraphicLatDeg = 1.6883,
+            subEarthLonWestDeg = 88.96, lonTol = 0.15
         )
-        assertEquals(46.47, jupiter.angularDiameterArcsec, 0.05)
-        assertEquals(99.97, jupiter.illuminationPercent, 0.05)
-        assertEquals(2.03, jupiter.phaseAngleRad * 180.0 / PI, 0.1)
-        assertEquals(graphicToCentricDeg(1.5772, PlanetBody.JUPITER), jupiter.subEarthLatDeg, 0.05)
-        assertEquals(graphicToCentricDeg(1.6883, PlanetBody.JUPITER), jupiter.subSolarLatDeg, 0.05)
-        // Jupiter System III on 2026-01-01 00:00 UTC is 336.67°W;
-        // System II differs from System III by (W_III - W_II) at d_emit = 9496.4763d:
-        // (284.95 - 43.30) + (870.536 - 870.270) * 9496.4763 = 2767.71° -> 247.71°
-        // => CM_II = (336.67 - 247.71) mod 360 = 88.96°W
-        assertEquals(0.0, angularDiffDeg(-jupiter.subEarthLonEastDeg, 88.96), 0.15)
-
-        val saturn = PlanetEphemeris.compute(
-            PlanetBody.SATURN, epoch2026Jan1Ms,
-            raDeg = 357.04711, decDeg = -3.74068, distanceAu = 9.7152321
+        assertPlanet(
+            PlanetBody.SATURN, epoch2026Jan1Ms, 357.04711, -3.74068, 9.7152321,
+            diamArcsec = 17.11, phaseDeg = 5.74,
+            subEarthGraphicLatDeg = -1.1702, latTol = 0.05, subSolarGraphicLatDeg = -4.3934
         )
-        assertEquals(17.11, saturn.angularDiameterArcsec, 0.05)
-        assertEquals(5.74, saturn.phaseAngleRad * 180.0 / PI, 0.1)
-        assertEquals(graphicToCentricDeg(-1.1702, PlanetBody.SATURN), saturn.subEarthLatDeg, 0.05)
-        assertEquals(graphicToCentricDeg(-4.3934, PlanetBody.SATURN), saturn.subSolarLatDeg, 0.05)
-
-        val uranus = PlanetEphemeris.compute(
-            PlanetBody.URANUS, epoch2026Jan1Ms,
-            raDeg = 55.35629, decDeg = 19.42464, distanceAu = 18.7552917
+        assertPlanet(
+            PlanetBody.URANUS, epoch2026Jan1Ms, 55.35629, 19.42464, 18.7552917,
+            diamArcsec = 3.76, phaseDeg = 1.95, subEarthGraphicLatDeg = 69.5160
         )
-        assertEquals(3.76, uranus.angularDiameterArcsec, 0.05)
-        assertEquals(1.95, uranus.phaseAngleRad * 180.0 / PI, 0.1)
-        assertEquals(graphicToCentricDeg(69.5160, PlanetBody.URANUS), uranus.subEarthLatDeg, 0.1)
-
-        val neptune = PlanetEphemeris.compute(
-            PlanetBody.NEPTUNE, epoch2026Jan1Ms,
-            raDeg = 359.74402, decDeg = -1.56338, distanceAu = 30.0579193
+        assertPlanet(
+            PlanetBody.NEPTUNE, epoch2026Jan1Ms, 359.74402, -1.56338, 30.0579193,
+            diamArcsec = 2.27, subEarthGraphicLatDeg = -20.7964, latTol = 0.15
         )
-        assertEquals(2.27, neptune.angularDiameterArcsec, 0.05)
-        assertEquals(
-            graphicToCentricDeg(-20.7964, PlanetBody.NEPTUNE),
-            neptune.subEarthLatDeg,
-            0.15
+        assertPlanet(
+            PlanetBody.PLUTO, epoch2026Jan1Ms, 305.55591, -23.30163, 36.3280661,
+            diamArcsec = 0.090, diamTol = 0.005, subEarthGraphicLatDeg = 59.65, latTol = 0.15,
+            subEarthLonEastDeg = 246.00
         )
-
-        val pluto = PlanetEphemeris.compute(
-            PlanetBody.PLUTO, epoch2026Jan1Ms,
-            raDeg = 305.55591, decDeg = -23.30163, distanceAu = 36.3280661
-        )
-        assertEquals(0.090, pluto.angularDiameterArcsec, 0.005)
-        assertEquals(59.65, pluto.subEarthLatDeg, 0.15)
-        // Horizons Pluto ObsSub-LON is positive-East: 246.00°E (= -114.00°E)
-        assertEquals(0.0, angularDiffDeg(pluto.subEarthLonEastDeg, 246.00), 0.2)
     }
 
     @Test
     fun innerPlanetsMatchJplHorizons2025Mar10() {
-        val venus = PlanetEphemeris.compute(
-            PlanetBody.VENUS, epoch2025Mar10Ms,
-            raDeg = 5.20981, decDeg = 11.00869, distanceAu = 0.3033351
+        assertPlanet(
+            PlanetBody.VENUS, epoch2025Mar10Ms, 5.20981, 11.00869, 0.3033351,
+            diamArcsec = 55.02, diamTol = 0.1, illumPct = 6.78, phaseDeg = 149.81, phaseTol = 0.15,
+            subEarthGraphicLatDeg = -9.19, latTol = 0.15
         )
-        assertEquals(55.02, venus.angularDiameterArcsec, 0.1)
-        assertEquals(6.78, venus.illuminationPercent, 0.15)
-        assertEquals(149.81, venus.phaseAngleRad * 180.0 / PI, 0.15)
-        assertEquals(-9.19, venus.subEarthLatDeg, 0.15)
-
-        val mars = PlanetEphemeris.compute(
-            PlanetBody.MARS, epoch2025Mar10Ms,
-            raDeg = 109.75083, decDeg = 25.49780, distanceAu = 0.9377673
+        assertPlanet(
+            PlanetBody.MARS, epoch2025Mar10Ms, 109.75083, 25.49780, 0.9377673,
+            diamArcsec = 9.99, illumPct = 92.51, illumTol = 0.1, phaseDeg = 31.76,
+            subEarthGraphicLatDeg = 8.0410, subEarthLonWestDeg = 201.05
         )
-        assertEquals(9.99, mars.angularDiameterArcsec, 0.05)
-        assertEquals(92.51, mars.illuminationPercent, 0.1)
-        assertEquals(31.76, mars.phaseAngleRad * 180.0 / PI, 0.1)
-        assertEquals(graphicToCentricDeg(8.0410, PlanetBody.MARS), mars.subEarthLatDeg, 0.1)
-        // Horizons Mars ObsSub-LON is planetographic West (201.05°W -> 158.95°E)
-        assertEquals(0.0, angularDiffDeg(-mars.subEarthLonEastDeg, 201.05), 0.2)
-
-        val mercury = PlanetEphemeris.compute(
-            PlanetBody.MERCURY, epoch2025Mar10Ms,
-            raDeg = 5.74913, decDeg = 4.95333, distanceAu = 0.8702139
+        assertPlanet(
+            PlanetBody.MERCURY, epoch2025Mar10Ms, 5.74913, 4.95333, 0.8702139,
+            diamArcsec = 7.73, illumPct = 38.33, phaseDeg = 103.50, phaseTol = 0.15,
+            subEarthGraphicLatDeg = -6.87, latTol = 0.15
         )
-        assertEquals(7.73, mercury.angularDiameterArcsec, 0.05)
-        assertEquals(38.33, mercury.illuminationPercent, 0.15)
-        assertEquals(103.50, mercury.phaseAngleRad * 180.0 / PI, 0.15)
-        assertEquals(-6.87, mercury.subEarthLatDeg, 0.15)
     }
 
     @Test
     fun jupiterGrsTransitStabilityAndCutoff() {
+        fun jupAt(ms: Long) =
+            PlanetEphemeris.compute(PlanetBody.JUPITER, ms, 112.72933, 22.03458, 4.2426657)
+
         // On 2026-01-01 00:00 UTC, CM_II ≈ 88.96°W and GRS ≈ 82.3°W -> GRS passed CM ~11 min ago (still visible now!)
-        val jupJustPast = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, epoch2026Jan1Ms,
-            raDeg = 112.72933, decDeg = 22.03458, distanceAu = 4.2426657
-        )
+        val jupJustPast = jupAt(epoch2026Jan1Ms)
         assertTrue("GRS should be visible right after CM transit", jupJustPast.isGrsVisible)
         val transitMs = jupJustPast.grsTransitMs
         assertNotNull(transitMs)
-        // Nearest transit was ~11 minutes ago (not +9h 45m in the future!)
         val deltaMin = (transitMs!! - epoch2026Jan1Ms) / 60_000.0
         assertTrue("Expected recent transit around -11 min, got $deltaMin", deltaMin in -20.0..-2.0)
 
         // At transitMs, Jupiter's texture-shifted meridian must align the painted GRS (-46.55°E) at center
-        val jupAtTransit = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, transitMs,
-            raDeg = 112.72933, decDeg = 22.03458, distanceAu = 4.2426657
-        )
-        assertEquals(0.0, angularDiffDeg(jupAtTransit.renderSubEarthLonEastDeg, -46.55), 0.15)
+        assertEquals(0.0, angularDiffDeg(jupAt(transitMs).renderSubEarthLonEastDeg, -46.55), 0.15)
 
         // 4 hours later (~145° rotation), GRS is on the far side and next transit is ~5h 45m ahead
         val fourHoursLater = epoch2026Jan1Ms + 4L * 3_600_000L
-        val jupFarSide = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, fourHoursLater,
-            raDeg = 112.72933, decDeg = 22.03458, distanceAu = 4.2426657
-        )
+        val jupFarSide = jupAt(fourHoursLater)
         assertFalse(jupFarSide.isGrsVisible)
         val nextDeltaHr = (jupFarSide.grsTransitMs!! - fourHoursLater) / 3_600_000.0
         assertTrue("Expected next transit ~5.7h ahead, got $nextDeltaHr", nextDeltaHr in 5.0..6.5)
 
         // Outside ±2 years from 2026-06-01 anchor, GRS transit readout is hidden
-        val farPastMs = epoch2026Jan1Ms - 4L * 365L * 86_400_000L
-        val jupOld = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, farPastMs,
-            raDeg = 112.72933, decDeg = 22.03458, distanceAu = 4.2426657
-        )
-        assertNull(jupOld.grsTransitMs)
+        assertNull(jupAt(epoch2026Jan1Ms - 4L * 365L * 86_400_000L).grsTransitMs)
     }
 
     @Test
@@ -171,12 +154,17 @@ class PlanetEphemerisTest {
     @Test
     fun all19MoonsMatchJplHorizonsMultiEpoch() {
         fun assertMoons(
-            appearance: PlanetAppearance,
-            expected: Map<String, Triple<Double, Double, Double>>,
+            body: PlanetBody,
+            epochMs: Long,
+            raDeg: Double,
+            decDeg: Double,
+            distanceAu: Double,
+            vararg expected: Pair<String, Triple<Double, Double, Double>>,
             tolRp: Double = 0.15
         ) {
-            val byName = appearance.moons.associateBy { it.name }
-            assertEquals(expected.keys, byName.keys)
+            val byName = PlanetEphemeris.compute(body, epochMs, raDeg, decDeg, distanceAu)
+                .moons.associateBy { it.name }
+            assertEquals(expected.map { it.first }.toSet(), byName.keys)
             for ([name, ref] in expected) {
                 val m = byName.getValue(name)
                 assertEquals("$name xRp", ref.first, m.xRp.toDouble(), tolRp)
@@ -186,75 +174,42 @@ class PlanetEphemerisTest {
         }
 
         // Mars opposition 2025-01-16 00:00 UTC
-        val mars2025Ms = 1_736_985_600_000L
         assertMoons(
-            PlanetEphemeris.compute(PlanetBody.MARS, mars2025Ms, 118.76772, 25.17325, 0.6435869),
-            mapOf(
-                "Phobos" to Triple(1.81, -0.32, -2.00),
-                "Deimos" to Triple(4.28, 0.72, 5.37)
-            )
+            PlanetBody.MARS, 1_736_985_600_000L, 118.76772, 25.17325, 0.6435869,
+            "Phobos" to Triple(1.81, -0.32, -2.00),
+            "Deimos" to Triple(4.28, 0.72, 5.37)
         )
 
         // 2026-01-01 00:00 UTC: Jupiter (5), Saturn (7), Uranus (4), Neptune (1)
         assertMoons(
-            PlanetEphemeris.compute(
-                PlanetBody.JUPITER,
-                epoch2026Jan1Ms,
-                112.72933,
-                22.03458,
-                4.2426657
-            ),
-            mapOf(
-                "Ganymede" to Triple(11.29, 0.25, 9.80),
-                "Io" to Triple(3.45, 0.12, 4.79),
-                "Europa" to Triple(-2.66, 0.17, 9.06),
-                "Callisto" to Triple(9.79, -0.47, -24.40),
-                "Amalthea" to Triple(-2.45, 0.00, -0.63)
-            ),
+            PlanetBody.JUPITER, epoch2026Jan1Ms, 112.72933, 22.03458, 4.2426657,
+            "Ganymede" to Triple(11.29, 0.25, 9.80),
+            "Io" to Triple(3.45, 0.12, 4.79),
+            "Europa" to Triple(-2.66, 0.17, 9.06),
+            "Callisto" to Triple(9.79, -0.47, -24.40),
+            "Amalthea" to Triple(-2.45, 0.00, -0.63),
             tolRp = 0.10
         )
         assertMoons(
-            PlanetEphemeris.compute(
-                PlanetBody.SATURN,
-                epoch2026Jan1Ms,
-                357.04711,
-                -3.74068,
-                9.7152321
-            ),
-            mapOf(
-                "Titan" to Triple(6.26, 0.40, -18.67),
-                "Rhea" to Triple(7.39, -0.09, 4.68),
-                "Tethys" to Triple(-4.39, -0.07, 2.15),
-                "Dione" to Triple(4.41, -0.07, 4.46),
-                "Iapetus" to Triple(-48.98, -16.62, 29.32),
-                "Enceladus" to Triple(-0.42, -0.07, 3.93),
-                "Mimas" to Triple(-2.57, 0.04, 1.64)
-            )
+            PlanetBody.SATURN, epoch2026Jan1Ms, 357.04711, -3.74068, 9.7152321,
+            "Titan" to Triple(6.26, 0.40, -18.67),
+            "Rhea" to Triple(7.39, -0.09, 4.68),
+            "Tethys" to Triple(-4.39, -0.07, 2.15),
+            "Dione" to Triple(4.41, -0.07, 4.46),
+            "Iapetus" to Triple(-48.98, -16.62, 29.32),
+            "Enceladus" to Triple(-0.42, -0.07, 3.93),
+            "Mimas" to Triple(-2.57, 0.04, 1.64)
         )
         assertMoons(
-            PlanetEphemeris.compute(
-                PlanetBody.URANUS,
-                epoch2026Jan1Ms,
-                55.35629,
-                19.42464,
-                18.7552917
-            ),
-            mapOf(
-                "Titania" to Triple(12.10, -11.18, -4.37),
-                "Oberon" to Triple(-15.94, -15.15, -6.01),
-                "Ariel" to Triple(-2.42, -6.58, -2.58),
-                "Umbriel" to Triple(-10.35, 0.53, 0.21)
-            )
+            PlanetBody.URANUS, epoch2026Jan1Ms, 55.35629, 19.42464, 18.7552917,
+            "Titania" to Triple(12.10, -11.18, -4.37),
+            "Oberon" to Triple(-15.94, -15.15, -6.01),
+            "Ariel" to Triple(-2.42, -6.58, -2.58),
+            "Umbriel" to Triple(-10.35, 0.53, 0.21)
         )
         assertMoons(
-            PlanetEphemeris.compute(
-                PlanetBody.NEPTUNE,
-                epoch2026Jan1Ms,
-                359.74402,
-                -1.56338,
-                30.0579193
-            ),
-            mapOf("Triton" to Triple(1.12, -7.49, 12.15)),
+            PlanetBody.NEPTUNE, epoch2026Jan1Ms, 359.74402, -1.56338, 30.0579193,
+            "Triton" to Triple(1.12, -7.49, 12.15),
             tolRp = 0.05
         )
 
@@ -277,22 +232,22 @@ class PlanetEphemerisTest {
 
     @Test
     fun jupiterAndSaturnShadowTransitsAndEclipseDetected() {
+        fun assertShadowOnOblateDisc(body: PlanetBody, shadow: Pair<Float, Float>?) {
+            assertNotNull("Expected shadow projected onto ${body.name}'s globe", shadow)
+            val b = (1.0 - body.flattening).toFloat()
+            assertTrue(shadow!!.first * shadow.first + (shadow.second / b) * (shadow.second / b) <= 1.01f)
+        }
+
         // Real Io transit & shadow transit on Jupiter: 2026-01-02 14:00 UTC
-        val ioTransitMs = 1_767_362_400_000L
-        val jup = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, ioTransitMs, 112.50821, 22.07020, 4.2389011
-        )
-        val io = jup.moons.first { it.name == "Io" }
+        val io = PlanetEphemeris.compute(
+            PlanetBody.JUPITER, 1_767_362_400_000L, 112.50821, 22.07020, 4.2389011
+        ).moons.first { it.name == "Io" }
         assertTrue("Io should be transiting Jupiter", io.isTransiting)
-        val ioSh = io.shadowOnGlobe
-        assertNotNull("Io shadow should be projected onto Jupiter's globe", ioSh)
-        val bJup = (1.0 - PlanetBody.JUPITER.flattening).toFloat()
-        assertTrue(ioSh!!.first * ioSh.first + (ioSh.second / bJup) * (ioSh.second / bJup) <= 1.01f)
+        assertShadowOnOblateDisc(PlanetBody.JUPITER, io.shadowOnGlobe)
 
         // Real Io eclipse behind Jupiter: 2026-01-01 17:00 UTC
-        val ioEclipseMs = 1_767_286_800_000L
         val ioEcl = PlanetEphemeris.compute(
-            PlanetBody.JUPITER, ioEclipseMs, 112.63070, 22.05052, 4.2408848
+            PlanetBody.JUPITER, 1_767_286_800_000L, 112.63070, 22.05052, 4.2408848
         ).moons.first { it.name == "Io" }
         assertTrue(
             "Io should be behind Jupiter and eclipsed",
@@ -300,16 +255,11 @@ class PlanetEphemerisTest {
         )
 
         // Real Titan shadow transit on Saturn at opposition: 2025-09-20 07:00 UTC
-        val titanShadowMs = 1_758_351_600_000L
-        val sat = PlanetEphemeris.compute(
-            PlanetBody.SATURN, titanShadowMs, 359.36292, -3.01119, 8.5469386
-        )
-        val titan = sat.moons.first { it.name == "Titan" }
+        val titan = PlanetEphemeris.compute(
+            PlanetBody.SATURN, 1_758_351_600_000L, 359.36292, -3.01119, 8.5469386
+        ).moons.first { it.name == "Titan" }
         assertTrue("Titan should be in front of Saturn", titan.depthRp > 0f)
-        val titSh = titan.shadowOnGlobe
-        assertNotNull("Titan shadow should be projected onto Saturn's globe", titSh)
-        val bSat = (1.0 - PlanetBody.SATURN.flattening).toFloat()
-        assertTrue(titSh!!.first * titSh.first + (titSh.second / bSat) * (titSh.second / bSat) <= 1.01f)
+        assertShadowOnOblateDisc(PlanetBody.SATURN, titan.shadowOnGlobe)
 
         // Verify apparent moon magnitudes track distance & phase (Phobos 11.9 at 2025 opp vs 14.5 at 2026 conj)
         val phobosOpp = PlanetEphemeris.compute(
