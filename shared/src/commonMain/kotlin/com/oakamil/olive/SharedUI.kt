@@ -844,6 +844,24 @@ fun ObjectInfoPopup(
             }
         },
     ) {
+        val isMoon = catalogObject?.isMoonObject() == true
+        val moonAppearance =
+            remember(isMoon, catalogObject?.ra, catalogObject?.dec, timeMs / 15_000L) {
+                if (!isMoon) return@remember null
+                AstrometryUtils.getMoonAppearance(timeMs, catalogObject.ra, catalogObject.dec)
+            }
+        val planetBody = catalogObject?.let { PlanetBody.fromCatalogObject(it) }
+        val planetAppearance = remember(
+            planetBody,
+            catalogObject?.ra,
+            catalogObject?.dec,
+            catalogObject?.distanceAu,
+            timeMs / 15_000L
+        ) {
+            val body = planetBody ?: return@remember null
+            val distAu = catalogObject.distanceAu ?: return@remember null
+            PlanetEphemeris.compute(body, timeMs, catalogObject.ra, catalogObject.dec, distAu)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val metadata = remember(catalogObject, coLocated) {
                 catalogObject?.let {
@@ -864,7 +882,7 @@ fun ObjectInfoPopup(
                 val magValue = catalogObject.magnitude?.let { String.format("%.2f", it) }
                     ?: stringResource(Res.string.value_not_available)
                 LabeledValueRow(infoLabel(Res.string.label_magnitude), magValue)
-                catalogObject.moonAppearance?.let { moon ->
+                moonAppearance?.let { moon ->
                     LabeledValueRow(
                         infoLabel(Res.string.label_phase),
                         localizedMoonPhase(moon.phase),
@@ -876,6 +894,69 @@ fun ObjectInfoPopup(
                             String.format("%.1f", moon.illuminationPercent),
                         ),
                     )
+                }
+                planetAppearance?.let { planet ->
+                    if (planet.body.showIllumination) {
+                        LabeledValueRow(
+                            infoLabel(Res.string.label_illumination),
+                            stringResource(
+                                Res.string.format_illumination_percent,
+                                String.format("%.1f", planet.illuminationPercent),
+                            ),
+                        )
+                    }
+                    val sizeNum = if (planet.angularDiameterArcsec < 1.0) {
+                        String.format("%.2f", planet.angularDiameterArcsec)
+                    } else {
+                        String.format("%.1f", planet.angularDiameterArcsec)
+                    }
+                    LabeledValueRow(
+                        infoLabel(Res.string.label_angular_size),
+                        stringResource(Res.string.format_arcsec, sizeNum),
+                    )
+                    LabeledValueRow(
+                        infoLabel(Res.string.label_distance),
+                        stringResource(
+                            Res.string.format_distance_au,
+                            String.format("%.2f", planet.distanceAu),
+                        ),
+                    )
+                    if (planet.body == PlanetBody.SATURN) {
+                        LabeledValueRow(
+                            infoLabel(Res.string.label_ring_tilt),
+                            stringResource(
+                                Res.string.format_degree,
+                                String.format("%+.1f", planet.subEarthLatDeg),
+                            ),
+                        )
+                    }
+                    planet.grsTransitMs?.let { transitMs ->
+                        val is24Hour = is24HourFormat()
+                        val amLabel = stringResource(Res.string.label_am)
+                        val pmLabel = stringResource(Res.string.label_pm)
+                        val transitStr = formatLocalTimeOnly(
+                            epochMs = transitMs,
+                            is24Hour = is24Hour,
+                            amLabel = amLabel,
+                            pmLabel = pmLabel,
+                        )
+                        val grsValue = if (planet.isGrsVisible) {
+                            stringResource(Res.string.format_grs_visible_now, transitStr)
+                        } else {
+                            val totalMin =
+                                ((transitMs - timeMs).coerceAtLeast(0L) + 30_000L) / 60_000L
+                            val h = totalMin / 60L
+                            val m = totalMin % 60L
+                            val rel = if (h > 0L) "${h}h ${m}m" else "${m}m"
+                            stringResource(
+                                if (viewModel.isSimulatedTimeActive) Res.string.format_grs_next_sim
+                                else Res.string.format_grs_next_live,
+                                transitStr,
+                                rel,
+                            )
+                        }
+                        LabeledValueRow(infoLabel(Res.string.label_grs_transit), grsValue)
+                    }
                 }
                 metadata.surfaceBrightness?.let { sb ->
                     LabeledValueRow(
@@ -1131,7 +1212,25 @@ fun ObjectInfoPopup(
                     }
                 }
             }
-            if (catalogObject != null && coLocatedReady) {
+            if (moonAppearance != null && catalogObject != null) {
+                MoonPreviewCard(
+                    appearance = moonAppearance,
+                    raDeg = catalogObject.ra,
+                    decDeg = catalogObject.dec,
+                    viewModel = viewModel,
+                    timeMs = timeMs,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            } else if (planetAppearance != null && catalogObject != null) {
+                PlanetPreviewCard(
+                    appearance = planetAppearance,
+                    raDeg = catalogObject.ra,
+                    decDeg = catalogObject.dec,
+                    viewModel = viewModel,
+                    timeMs = timeMs,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            } else if (catalogObject != null && coLocatedReady) {
                 ObjectHiPSPreview(
                     catalogObject = catalogObject,
                     coLocated = coLocated,

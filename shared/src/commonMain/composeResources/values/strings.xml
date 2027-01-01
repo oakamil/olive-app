@@ -282,6 +282,8 @@
     <string name="label_angular_size">Angular Size</string>
     <string name="label_constellation">Constellation</string>
     <string name="label_distance">Distance</string>
+    <string name="label_ring_tilt">Ring Tilt</string>
+    <string name="label_grs_transit">GRS Transit</string>
     <string name="label_alt_az">Alt / Az</string>
     <string name="label_notes">Notes</string>
     <string name="value_not_available">N/A</string>
@@ -290,6 +292,13 @@
     <string name="format_mag">Mag: %1$s</string>
     <string name="format_info_label">%1$s:</string>
     <string name="format_arcmin">%1$s\'</string>
+    <string name="format_arcsec">%1$s″</string>
+    <string name="format_distance_au">%1$s AU</string>
+    <string name="format_grs_visible_now">%1$s (visible now)</string>
+    <string name="format_grs_next_live">%1$s (in %2$s)</string>
+    <string name="format_grs_next_sim">%1$s (+%2$s)</string>
+    <string name="planet_orientation_zenith_up">Zenith ↑</string>
+    <string name="planet_orientation_north_up">North ↑</string>
     <string name="format_dimensions">%1$s × %2$s</string>
     <string name="format_surface_brightness">%1$s mag/arcmin²</string>
     <string name="format_illumination_percent">%1$s%%</string>
@@ -371,7 +380,7 @@
     <string name="value_text_size_extra_large">Extra Large</string>
     <string name="title_settings">Settings</string>
     <string name="title_about_olive">About Olive Finder</string>
-    <string name="info_about_olive"><![CDATA[<b>Olive Finder</b> %1$s<br>Real-time plate-solving telescope finder and push-to sky map.<br><br>Copyright © 2026 Omair Kamil.<br>Licensed under the <b>PolyForm Noncommercial License 1.0.0</b> for personal, educational, and non-commercial use. Provided “as is” without warranty of any kind.<br><br><b>Credits &amp; Attributions</b><br>• <b>Olive Engine:</b> Powered by <i>olive-engine</i> (Copyright © 2026 Omair Kamil), available under the PolyForm Noncommercial License 1.0.0.<br>• <b>Plate Solving:</b> <i>olive-solve</i> (Copyright © 2026 Omair Kamil) contains code derived from <i>smroid/cedar-solve</i>, <i>esa/tetra3</i> (European Space Agency), and the original <i>Tetra</i> algorithm developed by <i>brownj4</i> (Apache License 2.0).<br>• <b>Star &amp; Deep-Sky Catalogs:</b> Catalog database (<i>catalog.db</i>, CC-BY-SA-4.0) derived from <i>PiFinder</i> (MIT), <i>OpenNGC</i> by Mattia Verga (CC-BY-SA-4.0), and historical tables via the <i>CDS VizieR</i> catalogue service (Centre de Données astronomiques de Strasbourg; Ochsenbein et al. 2000). Individual catalog credits are available via the info icons in the Sky Catalog menu.<br>• <b>Solar System Data:</b> Planetary ephemeris from NASA/JPL DE421; asteroid and comet orbital elements from the IAU Minor Planet Center.<br>• <b>Sky Background Imagery:</b> Digitized Sky Survey 2 (STScI / Caltech / AAO), distributed in HiPS format by CDS Aladin for non-commercial educational use.]]></string>
+    <string name="info_about_olive"><![CDATA[<b>Olive Finder</b> %1$s<br>Real-time plate-solving telescope finder and push-to sky map.<br><br>Copyright © 2026 Omair Kamil.<br>Licensed under the <b>PolyForm Noncommercial License 1.0.0</b> for personal, educational, and non-commercial use. Provided “as is” without warranty of any kind.<br><br><b>Credits &amp; Attributions</b><br>• <b>Olive Engine:</b> Powered by <i>olive-engine</i> (Copyright © 2026 Omair Kamil), available under the PolyForm Noncommercial License 1.0.0.<br>• <b>Plate Solving:</b> <i>olive-solve</i> (Copyright © 2026 Omair Kamil) contains code derived from <i>smroid/cedar-solve</i>, <i>esa/tetra3</i> (European Space Agency), and the original <i>Tetra</i> algorithm developed by <i>brownj4</i> (Apache License 2.0).<br>• <b>Star &amp; Deep-Sky Catalogs:</b> Catalog database (<i>catalog.db</i>, CC-BY-SA-4.0) derived from <i>PiFinder</i> (MIT), <i>OpenNGC</i> by Mattia Verga (CC-BY-SA-4.0), and historical tables via the <i>CDS VizieR</i> catalogue service (Centre de Données astronomiques de Strasbourg; Ochsenbein et al. 2000). Individual catalog credits are available via the info icons in the Sky Catalog menu.<br>• <b>Solar System Data:</b> Planetary ephemeris from NASA/JPL DE421; asteroid and comet orbital elements from the IAU Minor Planet Center. Planetary textures from Solar System Scope (CC BY 4.0, NASA-derived) and NASA/JPL New Horizons (Pluto).<br>• <b>Sky Background Imagery:</b> Digitized Sky Survey 2 (STScI / Caltech / AAO), distributed in HiPS format by CDS Aladin for non-commercial educational use.]]></string>
     <string name="label_show_live_camera">Show Live Camera Feed</string>
     <string name="label_show_fov_circles">Show FOV Circles</string>
     <string name="label_fov_circles">FOV Circles</string>

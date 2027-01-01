@@ -1668,6 +1668,8 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_getPlanets(
         common_name: Option<String>,
         description: Option<String>,
         copyright: Option<String>,
+        #[serde(rename = "distanceAu", skip_serializing_if = "Option::is_none")]
+        distance_au: Option<f64>,
     }
 
     let bsp_path_str: String = env
@@ -1712,7 +1714,7 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_getPlanets(
 
         for (name, common_name, id) in targets {
             if let Ok(astrometric) = earth.observe(name, &mut kernel, &time) {
-                let (ra_hours, dec_deg, _dist) = astrometric.radec(None);
+                let (ra_hours, dec_deg, dist_au) = astrometric.radec(None);
 
                 planets.push(PlanetObj {
                     id,
@@ -1724,12 +1726,14 @@ pub extern "system" fn Java_com_oakamil_olive_OliveEngine_getPlanets(
                     object_type: "Planet".to_string(),
                     broad_category: "planet".to_string(),
                     magnitude: starfield::magnitudelib::planetary_magnitude(&astrometric, &time)
-                        .ok(),
+                        .ok()
+                        .filter(|m| m.is_finite()),
                     surface_brightness: None,
                     angular_size: None,
                     common_name: Some(common_name.to_string()),
                     description: Some(format!("The planet {}", common_name)),
                     copyright: None,
+                    distance_au: dist_au.is_finite().then_some(dist_au),
                 });
             }
         }

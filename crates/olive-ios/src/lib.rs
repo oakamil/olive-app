@@ -1348,6 +1348,8 @@ struct EphemerisObj {
     common_name: Option<String>,
     description: Option<String>,
     copyright: Option<String>,
+    #[serde(rename = "distanceAu", skip_serializing_if = "Option::is_none")]
+    distance_au: Option<f64>,
 }
 
 fn resolve_bsp_path(bsp_path: *const c_char) -> String {
@@ -1418,7 +1420,7 @@ pub extern "C" fn olive_ios_get_planets(
 
         for (name, common_name, id) in targets {
             if let Ok(astrometric) = earth.observe(name, &mut kernel, &time) {
-                let (ra_hours, dec_deg, _) = astrometric.radec(None);
+                let (ra_hours, dec_deg, dist_au) = astrometric.radec(None);
                 planets.push(EphemerisObj {
                     id,
                     catalog_label: "Planet".to_string(),
@@ -1429,12 +1431,14 @@ pub extern "C" fn olive_ios_get_planets(
                     object_type: "Planet".to_string(),
                     broad_category: "planet".to_string(),
                     magnitude: starfield::magnitudelib::planetary_magnitude(&astrometric, &time)
-                        .ok(),
+                        .ok()
+                        .filter(|m| m.is_finite()),
                     surface_brightness: None,
                     angular_size: None,
                     common_name: Some(common_name.to_string()),
                     description: Some(format!("The planet {}", common_name)),
                     copyright: None,
+                    distance_au: dist_au.is_finite().then_some(dist_au),
                 });
             }
         }
@@ -1579,6 +1583,7 @@ pub extern "C" fn olive_ios_get_asteroids(
                 common_name: rec.common_name.clone(),
                 description: rec.common_name.map(|n| format!("The asteroid {}", n)),
                 copyright: None,
+                distance_au: None,
             });
         }
 
@@ -1723,6 +1728,7 @@ pub extern "C" fn olive_ios_get_comets(
                 common_name: rec.common_name.clone(),
                 description: rec.common_name.map(|n| format!("The comet {}", n)),
                 copyright: None,
+                distance_au: None,
             });
         }
 
