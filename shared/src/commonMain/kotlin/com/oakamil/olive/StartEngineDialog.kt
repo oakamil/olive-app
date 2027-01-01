@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -163,11 +164,13 @@ fun StartEngineDialog(
     var activeEfinderField by remember { mutableStateOf<MountInputField?>(null) }
     var efinderTransport by remember {
         mutableStateOf(
-            if (capabilities.supportsBluetoothLe) settingsManager.externalFinderTransport
-            else SettingsManager.EFINDER_TRANSPORT_WIFI
+            capabilities.resolveEfinderTransport(settingsManager.externalFinderTransport)
         )
     }
-    var preferredBleId by remember { mutableStateOf(viewModel.selectedBleEfinderDevice?.id) }
+    var preferredBleId by remember { mutableStateOf(viewModel.selectedBtEfinderDevice?.id) }
+    var preferredSppId by remember {
+        mutableStateOf(settingsManager.externalFinderSppDeviceId.takeIf { it.isNotEmpty() })
+    }
 
     val hideEfinderKeyboard = {
         activeEfinderField = null
@@ -176,29 +179,41 @@ fun StartEngineDialog(
     val isEfinderBle = cameraSelection == "efinder" &&
             capabilities.supportsBluetoothLe &&
             efinderTransport == SettingsManager.EFINDER_TRANSPORT_BLE
-    val bleScanResults = viewModel.bleTransport.scanResults
-    val selectedBleDevice = if (isEfinderBle) {
-        bleScanResults.firstOrNull { it.id == preferredBleId } ?: bleScanResults.firstOrNull()
+    val isEfinderSpp = cameraSelection == "efinder" &&
+            capabilities.supportsBluetoothSpp &&
+            efinderTransport == SettingsManager.EFINDER_TRANSPORT_SPP
+    val isEfinderBt = isEfinderBle || isEfinderSpp
+    val btDevices = if (isEfinderSpp) {
+        viewModel.btTransport.pairedDevices
+    } else {
+        viewModel.btTransport.scanResults
+    }
+    val preferredBtId = if (isEfinderSpp) preferredSppId else preferredBleId
+    val selectedBtDevice = if (isEfinderBt) {
+        btDevices.firstOrNull { it.id == preferredBtId } ?: btDevices.firstOrNull()
     } else null
     val validEfinderHost = validateMountHost(efinderHostValue.text)
     val validEfinderPort = validateMountPort(efinderPortValue.text)
     val isEfinderValid = when {
         cameraSelection != "efinder" -> true
-        isEfinderBle -> selectedBleDevice != null
+        isEfinderBt -> selectedBtDevice != null && viewModel.btTransport.scanNotice == null
         else -> validEfinderHost != null && validEfinderPort != null
     }
 
-    LaunchedEffect(isEfinderBle) {
+    LaunchedEffect(isEfinderBle, isEfinderSpp) {
         if (isEfinderBle) {
             hideEfinderKeyboard()
-            viewModel.bleTransport.startScan()
+            viewModel.btTransport.startScan()
+        } else if (isEfinderSpp) {
+            hideEfinderKeyboard()
+            viewModel.btTransport.refreshPairedDevices()
         } else {
-            viewModel.bleTransport.stopScan()
+            viewModel.btTransport.stopScan()
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { viewModel.bleTransport.stopScan() }
+        onDispose { viewModel.btTransport.stopScan() }
     }
 
     val currentOnCameraSelectionChanged by rememberUpdatedState(onCameraSelectionChanged)
@@ -261,7 +276,7 @@ fun StartEngineDialog(
 
     MountKeyboardDialogShell(
         title = stringResource(Res.string.btn_start_engine),
-        showKeyboard = cameraSelection == "efinder" && !isEfinderBle && activeEfinderField != null,
+        showKeyboard = cameraSelection == "efinder" && !isEfinderBt && activeEfinderField != null,
         landscapeKeyboardOnRight = viewModel.landscapeKeyboardOnRight,
         onDismiss = onDismiss,
         onDismissOrHideKeyboard = {
@@ -340,51 +355,95 @@ fun StartEngineDialog(
                             .fillMaxWidth()
                             .padding(start = 28.dp, top = 4.dp, bottom = 8.dp)
                     ) {
-                        if (capabilities.supportsBluetoothLe) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                modifier = Modifier.fillMaxWidth()
+                        if (capabilities.supportsBluetoothLe || capabilities.supportsBluetoothSpp) {
+                            var expandedTransport by remember { mutableStateOf(false) }
+                            val transportOptions = buildList {
+                                add(
+                                    SettingsManager.EFINDER_TRANSPORT_WIFI to
+                                            stringResource(Res.string.mount_connection_wifi)
+                                )
+                                if (capabilities.supportsBluetoothLe) {
+                                    add(
+                                        SettingsManager.EFINDER_TRANSPORT_BLE to
+                                                stringResource(Res.string.label_bluetooth_olive)
+                                    )
+                                }
+                                if (capabilities.supportsBluetoothSpp) {
+                                    add(
+                                        SettingsManager.EFINDER_TRANSPORT_SPP to
+                                                stringResource(Res.string.label_bluetooth_paired)
+                                    )
+                                }
+                            }
+                            val selectedTransportLabel = transportOptions
+                                .firstOrNull { it.first == efinderTransport }?.second
+                                ?: transportOptions.first().second
+                            Box(
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline,
+                                    shape = RoundedCornerShape(4.dp)
+                                )
                             ) {
-                                listOf(
-                                    SettingsManager.EFINDER_TRANSPORT_WIFI to stringResource(Res.string.mount_connection_wifi),
-                                    SettingsManager.EFINDER_TRANSPORT_BLE to stringResource(Res.string.label_bluetooth)
-                                ).forEach { [transportValue, transportLabel] ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.selectable(
-                                            selected = efinderTransport == transportValue,
-                                            role = Role.RadioButton,
-                                            onClick = { efinderTransport = transportValue }
-                                        )
-                                    ) {
-                                        RadioButton(
-                                            selected = efinderTransport == transportValue,
-                                            onClick = null,
-                                            colors = RadioButtonDefaults.colors(
-                                                selectedColor = MaterialTheme.colorScheme.primary,
-                                                unselectedColor = MaterialTheme.colorScheme.onBackground
-                                            )
-                                        )
-                                        Text(
-                                            text = transportLabel,
-                                            modifier = Modifier.padding(start = 4.dp),
-                                            color = MaterialTheme.colorScheme.onBackground
+                                TextButton(onClick = { expandedTransport = true }) {
+                                    Text(
+                                        selectedTransportLabel,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                OliveDropdownMenu(
+                                    expanded = expandedTransport,
+                                    onDismissRequest = { expandedTransport = false },
+                                    modifier = Modifier.border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline,
+                                        shape = RoundedCornerShape(4.dp)
+                                    )
+                                ) {
+                                    transportOptions.forEach { [transportValue, transportLabel] ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    transportLabel,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            },
+                                            onClick = {
+                                                efinderTransport = transportValue
+                                                expandedTransport = false
+                                            }
                                         )
                                     }
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                         }
-                        if (isEfinderBle) {
-                            val isBleScanning = viewModel.bleTransport.isScanning
-                            val scanNotice = viewModel.bleTransport.scanNotice
+                        if (isEfinderBt) {
+                            val isBleScanning = isEfinderBle && viewModel.btTransport.isScanning
+                            val scanNotice = viewModel.btTransport.scanNotice
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                if (isEfinderSpp) {
+                                    Text(
+                                        text = stringResource(Res.string.label_efinder_paired_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onBackground.copy(
+                                            alpha = 0.72f
+                                        )
+                                    )
+                                }
                                 OutlinedButton(
-                                    onClick = { viewModel.bleTransport.startScan() },
+                                    onClick = {
+                                        if (isEfinderSpp) viewModel.btTransport.refreshPairedDevices()
+                                        else viewModel.btTransport.startScan()
+                                    },
                                     enabled = !isBleScanning,
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
@@ -396,20 +455,27 @@ fun StartEngineDialog(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         stringResource(
-                                            if (isBleScanning) Res.string.btn_ble_scanning else Res.string.btn_ble_scan
+                                            when {
+                                                isEfinderSpp -> Res.string.btn_refresh
+                                                isBleScanning -> Res.string.btn_ble_scanning
+                                                else -> Res.string.btn_ble_scan
+                                            }
                                         )
                                     )
                                 }
                                 if (scanNotice != null) {
                                     Text(
-                                        text = bleNoticeMessage(scanNotice),
+                                        text = btNoticeMessage(scanNotice),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                } else if (bleScanResults.isEmpty()) {
+                                } else if (btDevices.isEmpty()) {
                                     if (!isBleScanning) {
                                         Text(
-                                            text = stringResource(Res.string.msg_ble_no_devices),
+                                            text = stringResource(
+                                                if (isEfinderSpp) Res.string.msg_bt_no_paired_devices
+                                                else Res.string.msg_ble_no_devices
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onBackground.copy(
                                                 alpha = 0.72f
@@ -417,12 +483,15 @@ fun StartEngineDialog(
                                         )
                                     }
                                 } else {
-                                    bleScanResults.forEach { dev ->
+                                    btDevices.forEach { dev ->
                                         CameraSelectionOption(
                                             label = dev.name,
-                                            selected = selectedBleDevice?.id == dev.id,
+                                            selected = selectedBtDevice?.id == dev.id,
                                             enabled = true,
-                                            onSelect = { preferredBleId = dev.id }
+                                            onSelect = {
+                                                if (isEfinderSpp) preferredSppId = dev.id
+                                                else preferredBleId = dev.id
+                                            }
                                         )
                                     }
                                 }
@@ -1165,14 +1234,13 @@ fun StartEngineDialog(
                     onClick = {
                         hideEfinderKeyboard()
                         if (cameraSelection == "efinder") {
-                            settingsManager.externalFinderTransport = if (isEfinderBle) {
-                                SettingsManager.EFINDER_TRANSPORT_BLE
-                            } else {
-                                SettingsManager.EFINDER_TRANSPORT_WIFI
-                            }
-                            if (isEfinderBle) {
-                                viewModel.selectedBleEfinderDevice =
-                                    selectedBleDevice ?: return@Button
+                            settingsManager.externalFinderTransport = efinderTransport
+                            if (isEfinderBt) {
+                                val dev = selectedBtDevice ?: return@Button
+                                viewModel.selectedBtEfinderDevice = dev
+                                if (isEfinderSpp) {
+                                    settingsManager.externalFinderSppDeviceId = dev.id
+                                }
                             } else {
                                 settingsManager.externalFinderHost =
                                     validEfinderHost ?: return@Button
@@ -1210,7 +1278,12 @@ fun StartEngineDialog(
                 activeInfoDialog = null
             }
         ) {
-            Text(AnnotatedString.fromHtml(stringResource(id = Res.string.info_camera_selection)))
+            val cameraInfoRes = if (capabilities.isApple) {
+                Res.string.info_camera_selection_ios
+            } else {
+                Res.string.info_camera_selection
+            }
+            Text(AnnotatedString.fromHtml(stringResource(id = cameraInfoRes)))
         }
 
         "camera_settings" -> InfoPopup(

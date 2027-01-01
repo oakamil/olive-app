@@ -1506,11 +1506,11 @@ fun solvedCropLabel(solvedCrop: String?): String = when (solvedCrop) {
 }
 
 @Composable
-fun bleNoticeMessage(kind: BleNoticeKind): String = when (kind) {
-    BleNoticeKind.BLUETOOTH_OFF -> stringResource(Res.string.msg_ble_off)
-    BleNoticeKind.PERMISSION_DENIED -> stringResource(Res.string.msg_ble_permission_denied)
-    BleNoticeKind.LOCATION_OFF -> stringResource(Res.string.msg_ble_location_off)
-    BleNoticeKind.UNSUPPORTED -> stringResource(Res.string.msg_ble_unsupported)
+fun btNoticeMessage(kind: BtNoticeKind): String = when (kind) {
+    BtNoticeKind.BLUETOOTH_OFF -> stringResource(Res.string.msg_ble_off)
+    BtNoticeKind.PERMISSION_DENIED -> stringResource(Res.string.msg_ble_permission_denied)
+    BtNoticeKind.LOCATION_OFF -> stringResource(Res.string.msg_ble_location_off)
+    BtNoticeKind.UNSUPPORTED -> stringResource(Res.string.msg_ble_unsupported)
 }
 
 @Composable

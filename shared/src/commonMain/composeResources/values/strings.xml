@@ -12,7 +12,8 @@
     <string name="info_noise_reduction"><![CDATA[Enable software noise reduction in the camera\'s image processor.]]></string>
     <string name="info_hot_pixel_mode"><![CDATA[Enable hot pixel removal in the camera\'s image processor.]]></string>
     <string name="info_hfr"><![CDATA[Half-Flux Radius is used to measure the size, sharpness, and focus of detected stars. Lower values indicate a better focus of the camera when it\'s pointed at the sky.]]></string>
-    <string name="info_camera_selection"><![CDATA[<b>Internal Camera</b><br>Use the device\'s native camera for imaging the sky.<br><br><b>External Camera</b><br>Use a camera plugged into the device\'s USB port.<br><br><b>External E-Finder</b><br>Connect over Wi-Fi or Bluetooth to an external plate-solving e-finder (such as another Olive, Hopper, Cedar, or PiFinder).<br><br><b>Demo Camera</b><br>Cycles through canned images for demo purposes.]]></string>
+    <string name="info_camera_selection"><![CDATA[<b>Internal Camera</b><br>Use the device\'s native camera for imaging the sky.<br><br><b>External Camera</b><br>Use a camera plugged into the device\'s USB port.<br><br><b>External E-Finder</b><br>Connect over Wi-Fi (Olive, PiFinder, Hopper/Cedar) or Bluetooth (nearby Olive or paired Hopper/Cedar) to an external plate-solving e-finder.<br><br><b>Demo Camera</b><br>Cycles through canned images for demo purposes.]]></string>
+    <string name="info_camera_selection_ios"><![CDATA[<b>Internal Camera</b><br>Use the device\'s native camera for imaging the sky.<br><br><b>External E-Finder</b><br>Connect over Wi-Fi (Olive, PiFinder, Hopper/Cedar) or Bluetooth (nearby Olive) to an external plate-solving e-finder.<br><br><b>Demo Camera</b><br>Cycles through canned images for demo purposes.]]></string>
     <string name="info_sensor_mode"><![CDATA[Processed mode (recommended) uses the camera\'s own algorithms to pre-process the image. Raw mode relies on the engine to do the processing. Raw is only available on select phone models.]]></string>
     <string name="info_downsampling"><![CDATA[Based on this setting the image will be reduced in size prior to running the plate-solving algorithms.]]></string>
     <string name="info_guidance_mode"><![CDATA[The engine\'s guidance display can show Alt-Az offsets (distance to target) or equatorial RA/Dec offsets.]]></string>
@@ -647,8 +648,11 @@
     <string name="cd_speed_increase">Increase Slew Speed</string>
     <string name="format_slew_speed">Speed %1$d</string>
 
-    <!-- BLE Nordic UART E-Finder -->
-    <string name="label_bluetooth">Bluetooth</string>
+    <!-- BLE Nordic UART & Paired SPP E-Finder -->
+    <string name="label_bluetooth_olive">Bluetooth (Olive)</string>
+    <string name="label_bluetooth_paired">Bluetooth (Paired)</string>
+    <string name="label_efinder_paired_hint">Pair your e-finder (e.g., Hopper or Cedar) in Android Bluetooth settings first.</string>
+    <string name="msg_bt_no_paired_devices">No paired Bluetooth devices found. Pair your e-finder in Android Bluetooth settings, then tap Refresh.</string>
     <string name="cd_bluetooth_share">Bluetooth E-Finder</string>
     <string name="title_ble_share">Bluetooth E-Finder</string>
     <string name="msg_ble_share_confirm">Make this device discoverable over Bluetooth for 60 seconds so another Olive device in External E-Finder mode can connect?</string>

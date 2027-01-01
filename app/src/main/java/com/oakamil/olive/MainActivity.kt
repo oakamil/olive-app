@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
             hasInternalCamera = hasBackFacingCamera(),
             supportsLocation = hasLocationHardware,
             supportsBluetoothLe = packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE),
+            supportsBluetoothSpp = packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH),
             appVersion = version
         )
     }
@@ -168,8 +169,8 @@ class MainActivity : ComponentActivity() {
                 val catalogDb = CatalogDatabaseHelper(applicationContext, storage)
                 val hipsBackend = AndroidHiPSLocalBackend(applicationContext)
                 val userDb = AndroidUserDatabase(applicationContext)
-                val bleTransport = AndroidBleTransport(applicationContext).also {
-                    OliveEngine.bleTransport = it
+                val btTransport = AndroidBtTransport(applicationContext).also {
+                    OliveEngine.btTransport = it
                 }
                 return MainViewModel(
                     storage,
@@ -178,7 +179,7 @@ class MainActivity : ComponentActivity() {
                     catalogDb,
                     hipsBackend,
                     userDb,
-                    bleTransport
+                    btTransport
                 ) as T
             }
         }
@@ -552,7 +553,7 @@ class MainActivity : ComponentActivity() {
         viewModel.usbSerialPermissionRequester = { vidPid, onResult ->
             requestUsbSerialPermission(vidPid, onResult)
         }
-        (viewModel.bleTransport as? AndroidBleTransport)?.permissionRequester = { perms, onResult ->
+        (viewModel.btTransport as? AndroidBtTransport)?.permissionRequester = { perms, onResult ->
             pendingBlePermissionCallback = onResult
             requestBlePermissionsLauncher.launch(perms)
         }
@@ -958,7 +959,7 @@ class MainActivity : ComponentActivity() {
         pendingUsbSerialPermissionCallback = null
         pendingBlePermissionCallback = null
         viewModel.usbSerialPermissionRequester = null
-        (viewModel.bleTransport as? AndroidBleTransport)?.permissionRequester = null
+        (viewModel.btTransport as? AndroidBtTransport)?.permissionRequester = null
         viewModel.onEngineLifecycleChanged = null
         try {
             unregisterReceiver(engineTimeoutReceiver)
@@ -1409,10 +1410,10 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        val isBleEfinder = activeCameraSelection == "efinder" &&
-                androidCapabilities.supportsBluetoothLe &&
-                settingsManager.externalFinderTransport == SettingsManager.EFINDER_TRANSPORT_BLE
-        if (!isBleEfinder &&
+        val isBtEfinder = activeCameraSelection == "efinder" &&
+                androidCapabilities.resolveEfinderTransport(settingsManager.externalFinderTransport) !=
+                SettingsManager.EFINDER_TRANSPORT_WIFI
+        if (!isBtEfinder &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
             !prefs.getBoolean("has_prompted_local_network", false) &&
             PermissionChecker.checkSelfPermission(

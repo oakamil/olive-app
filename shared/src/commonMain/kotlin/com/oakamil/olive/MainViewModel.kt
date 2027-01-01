@@ -98,7 +98,7 @@ open class MainViewModel(
     val catalogDb: CatalogDatabase,
     private val hipsLocalBackend: HiPSLocalBackend? = null,
     val userDb: UserDatabase = NoOpUserDatabase,
-    val bleTransport: BleTransport = NoOpBleTransport
+    val btTransport: BtTransport = NoOpBtTransport
 ) : ViewModel() {
 
     // --- HiPS Sky Background & HQ Object Image State ---
@@ -279,7 +279,7 @@ open class MainViewModel(
 
     var usbSerialAdapter by mutableStateOf<Pair<String, String>?>(null)
 
-    var selectedBleEfinderDevice by mutableStateOf<BleDiscoveredDevice?>(null)
+    var selectedBtEfinderDevice by mutableStateOf<BtDevice?>(null)
 
     var usbSerialPermissionRequester: ((String, (Boolean) -> Unit) -> Unit)? = null
     var onEngineLifecycleChanged: ((Boolean) -> Unit)? = null
@@ -2509,13 +2509,14 @@ open class MainViewModel(
         lon: Double = INVALID_COORD,
         onFailed: (() -> Unit)? = null
     ) {
-        val isBle = capabilities.supportsBluetoothLe &&
-                settingsManager.externalFinderTransport == SettingsManager.EFINDER_TRANSPORT_BLE
-        val bleDevice = if (isBle) selectedBleEfinderDevice else null
-        val validHost = if (!isBle) validateMountHost(settingsManager.externalFinderHost) else null
+        val transport =
+            capabilities.resolveEfinderTransport(settingsManager.externalFinderTransport)
+        val isBt = transport != SettingsManager.EFINDER_TRANSPORT_WIFI
+        val btDevice = if (isBt) selectedBtEfinderDevice else null
+        val validHost = if (!isBt) validateMountHost(settingsManager.externalFinderHost) else null
         val validPort =
-            if (!isBle) settingsManager.externalFinderPort.takeIf { it in MOUNT_PORT_RANGE } else null
-        if ((isBle && bleDevice == null) || (!isBle && (validHost == null || validPort == null))) {
+            if (!isBt) settingsManager.externalFinderPort.takeIf { it in MOUNT_PORT_RANGE } else null
+        if ((isBt && btDevice == null) || (!isBt && (validHost == null || validPort == null))) {
             onFailed?.invoke()
             return
         }
@@ -2523,11 +2524,11 @@ open class MainViewModel(
             lat = lat,
             lon = lon,
             initialZoom = 1.0f,
-            errorLabel = if (isBle) "BLE external e-finder engine" else "external e-finder engine",
+            errorLabel = if (isBt) "Bluetooth external e-finder engine" else "external e-finder engine",
             onFailed = onFailed,
             startNative = {
-                if (bleDevice != null) {
-                    engine.startExternalFinderBleEngine(bleDevice.name, lat, lon)
+                if (btDevice != null) {
+                    engine.startExternalFinderBleEngine(btDevice.name, lat, lon)
                 } else {
                     engine.startExternalFinderEngine(validHost!!, validPort!!, lat, lon)
                 }
@@ -2537,7 +2538,13 @@ open class MainViewModel(
                 isAutoEngineSession = false
                 engineMode = EngineMode.EFINDER
                 skyMapCameraLocked = true
-                if (bleDevice != null) bleTransport.connectClient(bleDevice.id)
+                if (btDevice != null) {
+                    if (transport == SettingsManager.EFINDER_TRANSPORT_SPP) {
+                        btTransport.connectSppClient(btDevice.id)
+                    } else {
+                        btTransport.connectClient(btDevice.id)
+                    }
+                }
                 startPolling(EngineMode.EFINDER)
             }
         )

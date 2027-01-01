@@ -16,6 +16,7 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothSocket
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
@@ -48,16 +49,19 @@ import kotlinx.coroutines.withContext
 import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 private val NUS_SERVICE_UUID: UUID = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
 private val NUS_RX_UUID: UUID = UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
 private val NUS_TX_UUID: UUID = UUID.fromString("6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
 private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
+private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
 private const val BLE_CHUNK_SIZE = 20
+private const val SPP_CHUNK_SIZE = 256
 private const val SERVER_ADVERTISE_MS = 60_000L
 private const val CLIENT_SCAN_MS = 10_000L
-private const val TAG = "AndroidBleTransport"
+private const val TAG = "AndroidBtTransport"
 
 private inline fun ignoreBleErrors(block: () -> Unit) {
     try {
@@ -67,16 +71,14 @@ private inline fun ignoreBleErrors(block: () -> Unit) {
 }
 
 /**
- * Android BLE Nordic UART (NUS) transport supporting both the single-client LX200 peripheral
- * server (60 s timed advertising window) and the External E-Finder central scanner/client.
- *
- * Outgoing writes and notifications are always chunked to `<= 20` bytes (no `requestMtu`),
- * while incoming payloads are accepted at any size delivered by Android's GATT stack.
+ * Android Bluetooth transport supporting the single-client BLE Nordic UART (NUS) LX200 server
+ * (60 s timed advertising window), BLE NUS External E-Finder scanner/client (<= 20 B chunked),
+ * and paired Classic RFCOMM SPP External E-Finder client.
  */
 @SuppressLint("MissingPermission")
-class AndroidBleTransport(
+class AndroidBtTransport(
     private val context: Context
-) : BleTransport {
+) : BtTransport {
 
     var permissionRequester: ((Array<String>, (Boolean) -> Unit) -> Unit)? = null
 
@@ -87,13 +89,15 @@ class AndroidBleTransport(
 
     override var serverState by mutableStateOf(BleServerState.IDLE)
         private set
-    override var scanResults by mutableStateOf<List<BleDiscoveredDevice>>(emptyList())
+    override var scanResults by mutableStateOf<List<BtDevice>>(emptyList())
+        private set
+    override var pairedDevices by mutableStateOf<List<BtDevice>>(emptyList())
         private set
     override var isScanning by mutableStateOf(false)
         private set
-    override var scanNotice by mutableStateOf<BleNoticeKind?>(null)
+    override var scanNotice by mutableStateOf<BtNoticeKind?>(null)
         private set
-    override var serverAlert by mutableStateOf<BleNoticeKind?>(null)
+    override var serverAlert by mutableStateOf<BtNoticeKind?>(null)
         private set
 
     override fun dismissServerAlert() {
@@ -134,6 +138,13 @@ class AndroidBleTransport(
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+
+    private fun sppConnectPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            emptyArray()
         }
 
     // --- BLE LX200 Peripheral Server ---
@@ -194,12 +205,14 @@ class AndroidBleTransport(
         ) {
             val server = synchronized(serverLock) { gattServer } ?: return
             val valid = descriptor.uuid == CCCD_UUID && offset == 0
-            val status = if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
-            val value = if (!valid) null else if (synchronized(serverLock) { activeClient?.address == device.address }) {
-                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            } else {
-                BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
-            }
+            val status =
+                if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
+            val value =
+                if (!valid) null else if (synchronized(serverLock) { activeClient?.address == device.address }) {
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                } else {
+                    BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+                }
             ignoreBleErrors { server.sendResponse(device, requestId, status, 0, value) }
         }
 
@@ -216,12 +229,19 @@ class AndroidBleTransport(
             if (preparedWrite || offset > 0 || descriptor.uuid != CCCD_UUID) {
                 if (responseNeeded) {
                     ignoreBleErrors {
-                        server.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                        server.sendResponse(
+                            device,
+                            requestId,
+                            BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED,
+                            0,
+                            null
+                        )
                     }
                 }
                 return
             }
-            val enabling = value != null && value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            val enabling =
+                value != null && value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
             if (enabling) {
                 var reject = false
                 val gen = synchronized(serverLock) {
@@ -240,13 +260,29 @@ class AndroidBleTransport(
                 }
                 if (reject) {
                     if (responseNeeded) {
-                        ignoreBleErrors { server.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null) }
+                        ignoreBleErrors {
+                            server.sendResponse(
+                                device,
+                                requestId,
+                                BluetoothGatt.GATT_FAILURE,
+                                0,
+                                null
+                            )
+                        }
                     }
                     ignoreBleErrors { server.cancelConnection(device) }
                     return
                 }
                 if (responseNeeded) {
-                    ignoreBleErrors { server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null) }
+                    ignoreBleErrors {
+                        server.sendResponse(
+                            device,
+                            requestId,
+                            BluetoothGatt.GATT_SUCCESS,
+                            0,
+                            null
+                        )
+                    }
                 }
                 scope.launch {
                     if (synchronized(serverLock) { serverGen != gen }) return@launch
@@ -257,7 +293,15 @@ class AndroidBleTransport(
             } else {
                 val isActive = synchronized(serverLock) { activeClient?.address == device.address }
                 if (responseNeeded) {
-                    ignoreBleErrors { server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null) }
+                    ignoreBleErrors {
+                        server.sendResponse(
+                            device,
+                            requestId,
+                            BluetoothGatt.GATT_SUCCESS,
+                            0,
+                            null
+                        )
+                    }
                 }
                 if (isActive) stopServer()
             }
@@ -276,7 +320,13 @@ class AndroidBleTransport(
             if (preparedWrite || offset > 0 || characteristic.uuid != NUS_RX_UUID) {
                 if (responseNeeded) {
                     ignoreBleErrors {
-                        server.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                        server.sendResponse(
+                            device,
+                            requestId,
+                            BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED,
+                            0,
+                            null
+                        )
                     }
                 }
                 return
@@ -284,12 +334,28 @@ class AndroidBleTransport(
             val accepted = synchronized(serverLock) { activeClient?.address == device.address }
             if (!accepted) {
                 if (responseNeeded) {
-                    ignoreBleErrors { server.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null) }
+                    ignoreBleErrors {
+                        server.sendResponse(
+                            device,
+                            requestId,
+                            BluetoothGatt.GATT_FAILURE,
+                            0,
+                            null
+                        )
+                    }
                 }
                 return
             }
             if (responseNeeded) {
-                ignoreBleErrors { server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null) }
+                ignoreBleErrors {
+                    server.sendResponse(
+                        device,
+                        requestId,
+                        BluetoothGatt.GATT_SUCCESS,
+                        0,
+                        null
+                    )
+                }
             }
             val payload = value ?: return
             if (payload.isEmpty()) return
@@ -302,7 +368,12 @@ class AndroidBleTransport(
             if (reply.isNotEmpty()) {
                 synchronized(serverLock) {
                     for (i in reply.indices step BLE_CHUNK_SIZE) {
-                        serverTxQueue.addLast(reply.copyOfRange(i, (i + BLE_CHUNK_SIZE).coerceAtMost(reply.size)))
+                        serverTxQueue.addLast(
+                            reply.copyOfRange(
+                                i,
+                                (i + BLE_CHUNK_SIZE).coerceAtMost(reply.size)
+                            )
+                        )
                     }
                 }
                 drainServerTx()
@@ -384,7 +455,7 @@ class AndroidBleTransport(
             serverState = BleServerState.ADVERTISING
             advTimeoutJob?.cancel()
             advTimeoutJob = launch {
-                delay(SERVER_ADVERTISE_MS)
+                delay(SERVER_ADVERTISE_MS.milliseconds)
                 if (synchronized(serverLock) { serverGen == gen && activeClient == null }) {
                     stopServer()
                 }
@@ -403,7 +474,7 @@ class AndroidBleTransport(
         if (serverState != BleServerState.IDLE) return
         runWithPermissions(
             perms = serverPermissions(),
-            onDenied = { serverAlert = BleNoticeKind.PERMISSION_DENIED },
+            onDenied = { serverAlert = BtNoticeKind.PERMISSION_DENIED },
             onGranted = { startServerWindow() }
         )
     }
@@ -411,21 +482,23 @@ class AndroidBleTransport(
     private fun startServerWindow() {
         val bt = adapter
         if (bt == null || !bt.isEnabled) {
-            serverAlert = BleNoticeKind.BLUETOOTH_OFF
+            serverAlert = BtNoticeKind.BLUETOOTH_OFF
             return
         }
         val adv = bt.bluetoothLeAdvertiser
         if (adv == null) {
-            serverAlert = BleNoticeKind.UNSUPPORTED
+            serverAlert = BtNoticeKind.UNSUPPORTED
             return
         }
         if (synchronized(serverLock) { gattServer != null }) return
-        val server = runCatching { btManager?.openGattServer(context, gattServerCallback) }.getOrNull()
+        val server =
+            runCatching { btManager?.openGattServer(context, gattServerCallback) }.getOrNull()
         if (server == null) {
-            serverAlert = BleNoticeKind.UNSUPPORTED
+            serverAlert = BtNoticeKind.UNSUPPORTED
             return
         }
-        val service = BluetoothGattService(NUS_SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        val service =
+            BluetoothGattService(NUS_SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
         val rx = BluetoothGattCharacteristic(
             NUS_RX_UUID,
             BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
@@ -454,7 +527,7 @@ class AndroidBleTransport(
         val added = runCatching { server.addService(service) }.getOrDefault(false)
         if (!added) {
             stopServer()
-            serverAlert = BleNoticeKind.UNSUPPORTED
+            serverAlert = BtNoticeKind.UNSUPPORTED
         }
     }
 
@@ -492,19 +565,20 @@ class AndroidBleTransport(
 
     private var scanner: BluetoothLeScanner? = null
     private var scanTimeoutJob: Job? = null
-    private val discoveredMap = LinkedHashMap<String, BleDiscoveredDevice>()
+    private val discoveredMap = LinkedHashMap<String, BtDevice>()
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val addr = result.device.address ?: return
             val advName = result.scanRecord?.deviceName?.trim()?.takeIf { it.isNotEmpty() }
-            val devName = runCatching { result.device.name?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
+            val devName =
+                runCatching { result.device.name?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
             val display = advName ?: devName ?: "Olive (${addr.takeLast(5)})"
             scope.launch {
                 if (!isScanning) return@launch
                 val prev = discoveredMap[addr]
                 if (prev == null || prev.name != display) {
-                    discoveredMap[addr] = BleDiscoveredDevice(id = addr, name = display)
+                    discoveredMap[addr] = BtDevice(id = addr, name = display)
                     scanResults = discoveredMap.values.toList()
                 }
             }
@@ -523,7 +597,7 @@ class AndroidBleTransport(
         scanResults = emptyList()
         runWithPermissions(
             perms = scanPermissions(),
-            onDenied = { scanNotice = BleNoticeKind.PERMISSION_DENIED },
+            onDenied = { scanNotice = BtNoticeKind.PERMISSION_DENIED },
             onGranted = { beginScanInternal() }
         )
     }
@@ -531,36 +605,37 @@ class AndroidBleTransport(
     private fun beginScanInternal() {
         val bt = adapter
         if (bt == null || !bt.isEnabled) {
-            scanNotice = BleNoticeKind.BLUETOOTH_OFF
+            scanNotice = BtNoticeKind.BLUETOOTH_OFF
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             if (lm == null || !LocationManagerCompat.isLocationEnabled(lm)) {
-                scanNotice = BleNoticeKind.LOCATION_OFF
+                scanNotice = BtNoticeKind.LOCATION_OFF
                 return
             }
         }
         val leScanner = bt.bluetoothLeScanner
         if (leScanner == null) {
-            scanNotice = BleNoticeKind.UNSUPPORTED
+            scanNotice = BtNoticeKind.UNSUPPORTED
             return
         }
         scanner = leScanner
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(NUS_SERVICE_UUID)).build()
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        val settings =
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         val started = runCatching {
             leScanner.startScan(listOf(filter), settings, scanCallback)
             true
         }.getOrDefault(false)
         if (!started) {
             scanner = null
-            scanNotice = BleNoticeKind.UNSUPPORTED
+            scanNotice = BtNoticeKind.UNSUPPORTED
             return
         }
         isScanning = true
         scanTimeoutJob = scope.launch {
-            delay(CLIENT_SCAN_MS)
+            delay(CLIENT_SCAN_MS.milliseconds)
             stopScan()
         }
     }
@@ -575,34 +650,94 @@ class AndroidBleTransport(
         }
     }
 
-    @Volatile
+    override fun refreshPairedDevices() {
+        stopScan()
+        scanNotice = null
+        pairedDevices = emptyList()
+        runWithPermissions(
+            perms = sppConnectPermissions(),
+            onDenied = { scanNotice = BtNoticeKind.PERMISSION_DENIED },
+            onGranted = { loadPairedDevicesInternal() }
+        )
+    }
+
+    private fun loadPairedDevicesInternal() {
+        val bt = adapter
+        if (bt == null || !bt.isEnabled) {
+            scanNotice = BtNoticeKind.BLUETOOTH_OFF
+            return
+        }
+        val bonded = runCatching { bt.bondedDevices }.getOrNull().orEmpty()
+        pairedDevices = bonded
+            .filter { dev ->
+                runCatching { dev.type != BluetoothDevice.DEVICE_TYPE_LE }.getOrDefault(true)
+            }
+            .map { dev ->
+                val name =
+                    runCatching { dev.name?.takeIf { it.isNotBlank() } }.getOrNull() ?: dev.address
+                val hasSpp = runCatching { dev.uuids?.any { it.uuid == SPP_UUID } == true }
+                    .getOrDefault(false)
+                hasSpp to BtDevice(id = dev.address, name = name)
+            }
+            .sortedWith(compareByDescending<Pair<Boolean, BtDevice>> { it.first }
+                .thenBy { it.second.name.lowercase() })
+            .map { it.second }
+    }
+
+    private val clientLock = Any()
+    private var activeSppSocket: BluetoothSocket? = null
     private var clientJob: Job? = null
     private val clientSessionGen = AtomicInteger(0)
 
     private fun stopClientInternal(notifyNative: Boolean): Int {
-        val nextGen = clientSessionGen.incrementAndGet()
+        val nextGen: Int
+        val sock: BluetoothSocket?
+        val job: Job?
+        synchronized(clientLock) {
+            nextGen = clientSessionGen.incrementAndGet()
+            sock = activeSppSocket
+            activeSppSocket = null
+            job = clientJob
+            clientJob = null
+        }
+        sock?.let { ignoreBleErrors { it.close() } }
         if (notifyNative) OliveEngine.notifyBleEfinderDisconnected()
-        clientJob?.cancel()
-        clientJob = null
+        job?.cancel()
         return nextGen
     }
 
-    override fun connectClient(deviceId: String) {
+    private fun startClientSession(
+        deviceId: String,
+        run: suspend CoroutineScope.(Int, BluetoothAdapter, BluetoothDevice) -> Unit
+    ) {
         stopScan()
         val myGen = stopClientInternal(notifyNative = false)
         val bt = adapter
-        if (bt == null || !bt.isEnabled) {
+        val hasConnectPerm = sppConnectPermissions().all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        val device = if (bt != null && bt.isEnabled && hasConnectPerm) {
+            runCatching { bt.getRemoteDevice(deviceId) }.getOrNull()
+        } else null
+        if (bt == null || device == null) {
             OliveEngine.notifyBleEfinderDisconnected()
             return
         }
-        val device = runCatching { bt.getRemoteDevice(deviceId) }.getOrNull()
-        if (device == null) {
-            OliveEngine.notifyBleEfinderDisconnected()
-            return
-        }
-
-        clientJob = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO) {
             if (clientSessionGen.get() != myGen) return@launch
+            run(myGen, bt, device)
+        }
+        val stale = synchronized(clientLock) {
+            if (clientSessionGen.get() == myGen) {
+                clientJob = job
+                false
+            } else true
+        }
+        if (stale) job.cancel()
+    }
+
+    override fun connectClient(deviceId: String) =
+        startClientSession(deviceId) { myGen, _, device ->
             val ready = CompletableDeferred<BluetoothGattCharacteristic?>()
             var pendingWrite: CompletableDeferred<Boolean>? = null
             var writeClosed = false
@@ -620,7 +755,11 @@ class AndroidBleTransport(
             }
 
             val callback = object : BluetoothGattCallback() {
-                override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                override fun onConnectionStateChange(
+                    gatt: BluetoothGatt,
+                    status: Int,
+                    newState: Int
+                ) {
                     if (status != BluetoothGatt.GATT_SUCCESS || newState != BluetoothProfile.STATE_CONNECTED) {
                         failPending()
                         return
@@ -644,7 +783,10 @@ class AndroidBleTransport(
                     gatt.setCharacteristicNotification(tx, true)
                     val wroteCccd = runCatching {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                            gatt.writeDescriptor(
+                                cccd,
+                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            ) ==
                                     BluetoothStatusCodes.SUCCESS
                         } else {
                             @Suppress("DEPRECATION")
@@ -684,7 +826,9 @@ class AndroidBleTransport(
                     characteristic: BluetoothGattCharacteristic,
                     value: ByteArray
                 ) {
-                    if (characteristic.uuid == NUS_TX_UUID && value.isNotEmpty()) {
+                    if (characteristic.uuid == NUS_TX_UUID && value.isNotEmpty() &&
+                        clientSessionGen.get() == myGen
+                    ) {
                         OliveEngine.pushBleEfinderRx(value)
                     }
                 }
@@ -696,7 +840,8 @@ class AndroidBleTransport(
                     characteristic: BluetoothGattCharacteristic
                 ) {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
-                        characteristic.uuid == NUS_TX_UUID
+                        characteristic.uuid == NUS_TX_UUID &&
+                        clientSessionGen.get() == myGen
                     ) {
                         val bytes = characteristic.value
                         if (bytes != null && bytes.isNotEmpty()) {
@@ -711,8 +856,9 @@ class AndroidBleTransport(
                 val gatt = withContext(Dispatchers.Main) {
                     device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
                         .also { gattRef = it }
-                } ?: return@launch
-                val rxChar = ready.await() ?: return@launch
+                } ?: return@startClientSession
+                val rxChar = ready.await() ?: return@startClientSession
+                if (clientSessionGen.get() != myGen) return@startClientSession
                 OliveEngine.notifyBleEfinderConnected()
 
                 val writeType =
@@ -722,8 +868,9 @@ class AndroidBleTransport(
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     }
 
-                while (true) {
+                while (clientSessionGen.get() == myGen) {
                     val chunk = OliveEngine.popBleEfinderTx(BLE_CHUNK_SIZE) ?: break
+                    if (clientSessionGen.get() != myGen) break
                     val done = CompletableDeferred<Boolean>()
                     val aborted = synchronized(writeLock) {
                         if (writeClosed) true else {
@@ -755,7 +902,64 @@ class AndroidBleTransport(
                 if (clientSessionGen.get() == myGen) OliveEngine.notifyBleEfinderDisconnected()
             }
         }
-    }
+
+    override fun connectSppClient(deviceId: String) =
+        startClientSession(deviceId) { myGen, bt, device ->
+            var socket: BluetoothSocket? = null
+            var rxJob: Job? = null
+            try {
+                ignoreBleErrors { bt.cancelDiscovery() }
+                val s = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                val cancelled = synchronized(clientLock) {
+                    if (clientSessionGen.get() != myGen) true else {
+                        activeSppSocket = s
+                        false
+                    }
+                }
+                if (cancelled) {
+                    ignoreBleErrors { s.close() }
+                    return@startClientSession
+                }
+                socket = s
+                s.connect()
+                if (clientSessionGen.get() != myGen) return@startClientSession
+                OliveEngine.notifyBleEfinderConnected()
+
+                rxJob = launch(Dispatchers.IO) {
+                    val buf = ByteArray(SPP_CHUNK_SIZE)
+                    val input = s.inputStream
+                    while (clientSessionGen.get() == myGen) {
+                        val n = runCatching { input.read(buf) }.getOrDefault(-1)
+                        if (n <= 0) break
+                        if (clientSessionGen.get() == myGen) {
+                            OliveEngine.pushBleEfinderRx(buf.copyOf(n))
+                        }
+                    }
+                    if (clientSessionGen.get() == myGen) {
+                        OliveEngine.notifyBleEfinderDisconnected()
+                    }
+                }
+
+                val output = s.outputStream
+                while (clientSessionGen.get() == myGen) {
+                    val chunk = OliveEngine.popBleEfinderTx(SPP_CHUNK_SIZE) ?: break
+                    if (clientSessionGen.get() != myGen) break
+                    output.write(chunk)
+                    output.flush()
+                }
+            } catch (e: Exception) {
+                if (clientSessionGen.get() == myGen) Log.w(TAG, "SPP connect/IO failed", e)
+            } finally {
+                socket?.let { s ->
+                    ignoreBleErrors { s.close() }
+                    synchronized(clientLock) {
+                        if (activeSppSocket === s) activeSppSocket = null
+                    }
+                }
+                rxJob?.cancel()
+                if (clientSessionGen.get() == myGen) OliveEngine.notifyBleEfinderDisconnected()
+            }
+        }
 
     override fun stopClient() {
         stopClientInternal(notifyNative = true)

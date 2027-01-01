@@ -172,13 +172,13 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
             )
         )
     }
-    val bleTransport = remember { IosBleTransport() }
-    val engine = remember { IosEngineBridge().also { it.bleTransport = bleTransport } }
+    val btTransport = remember { IosBleTransport() }
+    val engine = remember { IosEngineBridge().also { it.btTransport = btTransport } }
     val catalogDb = remember { IosCatalogDatabase(storage) }
     val hipsBackend = remember { IosHiPSLocalBackend() }
     val userDb = remember { IosUserDatabase() }
     val viewModel = remember {
-        MainViewModel(storage, capabilities, engine, catalogDb, hipsBackend, userDb, bleTransport)
+        MainViewModel(storage, capabilities, engine, catalogDb, hipsBackend, userDb, btTransport)
     }
     val settingsManager = viewModel.settingsManager
     val windowController = remember { AppleWindowController() }

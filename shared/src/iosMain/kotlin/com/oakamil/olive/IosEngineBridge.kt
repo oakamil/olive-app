@@ -220,7 +220,7 @@ class IosEngineBridge : EngineBridge {
         }
     }
 
-    var bleTransport: BleTransport? = null
+    var btTransport: BtTransport? = null
 
     override fun startExternalFinderEngine(
         host: String,
@@ -247,7 +247,7 @@ class IosEngineBridge : EngineBridge {
             olive_ios_stop_engine()
             olive_ios_stop_hardware_capture()
         } finally {
-            bleTransport?.stopAll()
+            btTransport?.stopAll()
         }
     }
 

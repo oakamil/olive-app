@@ -68,6 +68,7 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val NUS_SERVICE_UUID_STR = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 private const val NUS_RX_UUID_STR = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -94,10 +95,10 @@ private fun NSData.toByteArraySafe(): ByteArray {
     return ptr.readBytes(len)
 }
 
-private fun noticeForState(state: CBManagerState): BleNoticeKind? = when (state) {
-    CBManagerStatePoweredOff -> BleNoticeKind.BLUETOOTH_OFF
-    CBManagerStateUnauthorized -> BleNoticeKind.PERMISSION_DENIED
-    CBManagerStateUnsupported -> BleNoticeKind.UNSUPPORTED
+private fun noticeForState(state: CBManagerState): BtNoticeKind? = when (state) {
+    CBManagerStatePoweredOff -> BtNoticeKind.BLUETOOTH_OFF
+    CBManagerStateUnauthorized -> BtNoticeKind.PERMISSION_DENIED
+    CBManagerStateUnsupported -> BtNoticeKind.UNSUPPORTED
     else -> null
 }
 
@@ -109,7 +110,7 @@ private fun noticeForState(state: CBManagerState): BleNoticeKind? = when (state)
  * permission prompt. All delegate callbacks run on a dedicated serial GCD queue.
  */
 @OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
-class IosBleTransport : BleTransport {
+class IosBleTransport : BtTransport {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val bleQueue = dispatch_queue_create("com.oakamil.olive.ble", null)
@@ -119,13 +120,13 @@ class IosBleTransport : BleTransport {
 
     override var serverState by mutableStateOf(BleServerState.IDLE)
         private set
-    override var scanResults by mutableStateOf<List<BleDiscoveredDevice>>(emptyList())
+    override var scanResults by mutableStateOf<List<BtDevice>>(emptyList())
         private set
     override var isScanning by mutableStateOf(false)
         private set
-    override var scanNotice by mutableStateOf<BleNoticeKind?>(null)
+    override var scanNotice by mutableStateOf<BtNoticeKind?>(null)
         private set
-    override var serverAlert by mutableStateOf<BleNoticeKind?>(null)
+    override var serverAlert by mutableStateOf<BtNoticeKind?>(null)
         private set
 
     override fun dismissServerAlert() {
@@ -184,7 +185,7 @@ class IosBleTransport : BleTransport {
                 serverState = BleServerState.ADVERTISING
                 advTimeoutJob?.cancel()
                 advTimeoutJob = launch {
-                    delay(SERVER_ADVERTISE_MS)
+                    delay(SERVER_ADVERTISE_MS.milliseconds)
                     dispatch_async(bleQueue) {
                         if (serverGen == gen && activeCentral == null) stopServerOnQueue()
                     }
@@ -418,6 +419,7 @@ class IosBleTransport : BleTransport {
                 }
             }
 
+            @Suppress("LocalVariableName")
             override fun centralManager(
                 central: CBCentralManager,
                 didDiscoverPeripheral: CBPeripheral,
@@ -434,7 +436,7 @@ class IosBleTransport : BleTransport {
                 if (discoveredNames[id] != display) {
                     discoveredNames[id] = display
                     val snapshot =
-                        discoveredNames.entries.map { BleDiscoveredDevice(it.key, it.value) }
+                        discoveredNames.entries.map { BtDevice(it.key, it.value) }
                     scope.launch { scanResults = snapshot }
                 }
             }
@@ -571,7 +573,7 @@ class IosBleTransport : BleTransport {
             isScanning = true
             scanTimeoutJob?.cancel()
             scanTimeoutJob = launch {
-                delay(CLIENT_SCAN_MS)
+                delay(CLIENT_SCAN_MS.milliseconds)
                 stopScan()
             }
         }

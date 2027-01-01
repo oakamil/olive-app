@@ -303,19 +303,22 @@ SettingsManager(
         )
 
     var externalFinderTransport: String
-        get() = if (storage.getString(
-                "external_finder_transport",
-                EFINDER_TRANSPORT_WIFI
-            ) == EFINDER_TRANSPORT_BLE
-        ) {
-            EFINDER_TRANSPORT_BLE
-        } else {
-            EFINDER_TRANSPORT_WIFI
-        }
+        get() = sanitizeEfinderTransport(
+            storage.getString("external_finder_transport", EFINDER_TRANSPORT_WIFI)
+        )
         set(value) = storage.putString(
             "external_finder_transport",
-            if (value == EFINDER_TRANSPORT_BLE) EFINDER_TRANSPORT_BLE else EFINDER_TRANSPORT_WIFI
+            sanitizeEfinderTransport(value)
         )
+
+    private fun sanitizeEfinderTransport(value: String?): String = when (value) {
+        EFINDER_TRANSPORT_BLE, EFINDER_TRANSPORT_SPP -> value
+        else -> EFINDER_TRANSPORT_WIFI
+    }
+
+    var externalFinderSppDeviceId: String
+        get() = storage.getString("external_finder_spp_device_id", "") ?: ""
+        set(value) = storage.putString("external_finder_spp_device_id", value.trim())
 
     /* Native layer callbacks (JNI / FFI); ignores phone IMU calibration keys when an external USB camera is selected */
     @Keep
@@ -343,6 +346,7 @@ SettingsManager(
         const val DEFAULT_EFINDER_PORT = 4030
         const val EFINDER_TRANSPORT_WIFI = "wifi"
         const val EFINDER_TRANSPORT_BLE = "ble"
+        const val EFINDER_TRANSPORT_SPP = "spp"
         const val FOV_MODE_OFF = "off"
         const val FOV_MODE_SOLVING = "solving"
         const val FOV_MODE_ALWAYS = "always"

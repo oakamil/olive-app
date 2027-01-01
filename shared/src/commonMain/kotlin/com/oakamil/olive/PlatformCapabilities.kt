@@ -14,6 +14,7 @@ interface PlatformCapabilities {
     val supportsLocation: Boolean
     val supportsPip: Boolean
     val supportsBluetoothLe: Boolean get() = false
+    val supportsBluetoothSpp: Boolean get() = false
     val supportsVolumeSlewSpeed: Boolean get() = false
     val defaultFocus: Float
     val focusRange: ClosedFloatingPointRange<Float>
@@ -27,6 +28,7 @@ open class AndroidPlatformCapabilities(
     override val hasInternalCamera: Boolean = true,
     override val supportsLocation: Boolean = true,
     override val supportsBluetoothLe: Boolean = true,
+    override val supportsBluetoothSpp: Boolean = true,
     override val appVersion: String = "",
     override val isTestingBuild: Boolean = appVersion.trim().endsWith('d')
 ) : PlatformCapabilities {
@@ -88,6 +90,17 @@ fun PlatformCapabilities.resolveCameraSelection(
         hasInternalCamera -> "internal"
         else -> "demo"
     }
+}
+
+/** Resolves a requested External E-Finder transport against platform Bluetooth capabilities. */
+fun PlatformCapabilities.resolveEfinderTransport(requested: String): String = when (requested) {
+    SettingsManager.EFINDER_TRANSPORT_BLE ->
+        if (supportsBluetoothLe) requested else SettingsManager.EFINDER_TRANSPORT_WIFI
+
+    SettingsManager.EFINDER_TRANSPORT_SPP ->
+        if (supportsBluetoothSpp) requested else SettingsManager.EFINDER_TRANSPORT_WIFI
+
+    else -> SettingsManager.EFINDER_TRANSPORT_WIFI
 }
 
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {

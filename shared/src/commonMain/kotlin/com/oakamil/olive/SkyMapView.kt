@@ -551,12 +551,12 @@ fun SkyMapView(
             showFullStats = false
             showTelescopeControlInfo = false
             bleConfirmState = null
-            viewModel.bleTransport.dismissServerAlert()
+            viewModel.btTransport.dismissServerAlert()
         }
     }
 
-    LaunchedEffect(viewModel.bleTransport.serverState) {
-        if (bleConfirmState != null && bleConfirmState != viewModel.bleTransport.serverState) {
+    LaunchedEffect(viewModel.btTransport.serverState) {
+        if (bleConfirmState != null && bleConfirmState != viewModel.btTransport.serverState) {
             bleConfirmState = null
         }
     }
@@ -2796,7 +2796,7 @@ fun SkyMapView(
                 viewModel.isEngineRunning &&
                 viewModel.engineMode != MainViewModel.EngineMode.EFINDER
             ) {
-                val bleState = viewModel.bleTransport.serverState
+                val bleState = viewModel.btTransport.serverState
                 val canToggleBle = !isStarting && !isStopping
                 val isBleActive = bleState != BleServerState.IDLE
                 val pulseAlpha = if (bleState == BleServerState.ADVERTISING) {
@@ -2824,7 +2824,7 @@ fun SkyMapView(
                     onClick = {
                         when (bleState) {
                             BleServerState.IDLE -> bleConfirmState = BleServerState.IDLE
-                            BleServerState.ADVERTISING -> viewModel.bleTransport.stopServer()
+                            BleServerState.ADVERTISING -> viewModel.btTransport.stopServer()
                             BleServerState.CONNECTED -> bleConfirmState = BleServerState.CONNECTED
                         }
                     },
@@ -3352,7 +3352,7 @@ fun SkyMapView(
                 StatsDisplay(
                     stats = viewModel.engineStats,
                     detectedIpAddress = detectedIpAddress,
-                    bleServerState = viewModel.bleTransport.serverState,
+                    bleServerState = viewModel.btTransport.serverState,
                     onInfoClick = {
                         showFullStats = false
                         showTelescopeControlInfo = true
@@ -3363,7 +3363,7 @@ fun SkyMapView(
 
         // BLE Server Share / Disconnect Confirmation Dialog
         val confirmBle = bleConfirmState
-        if (confirmBle != null && viewModel.isEngineRunning && confirmBle == viewModel.bleTransport.serverState) {
+        if (confirmBle != null && viewModel.isEngineRunning && confirmBle == viewModel.btTransport.serverState) {
             val isDisconnect = confirmBle == BleServerState.CONNECTED
             OliveAlertDialog(
                 title = stringResource(if (isDisconnect) Res.string.title_ble_disconnect else Res.string.title_ble_share),
@@ -3372,9 +3372,9 @@ fun SkyMapView(
                 onConfirm = {
                     bleConfirmState = null
                     if (isDisconnect) {
-                        viewModel.bleTransport.stopServer()
+                        viewModel.btTransport.stopServer()
                     } else {
-                        viewModel.bleTransport.startServer()
+                        viewModel.btTransport.startServer()
                     }
                 },
                 dismissButtonText = stringResource(Res.string.btn_cancel),
@@ -3382,15 +3382,15 @@ fun SkyMapView(
             )
         }
 
-        val bleServerAlert = viewModel.bleTransport.serverAlert
+        val bleServerAlert = viewModel.btTransport.serverAlert
         if (bleServerAlert != null) {
             OliveAlertDialog(
                 title = stringResource(Res.string.title_ble_share),
-                text = bleNoticeMessage(bleServerAlert),
+                text = btNoticeMessage(bleServerAlert),
                 confirmButtonText = stringResource(Res.string.btn_dismiss),
-                onConfirm = { viewModel.bleTransport.dismissServerAlert() },
+                onConfirm = { viewModel.btTransport.dismissServerAlert() },
                 dismissButtonText = null,
-                onDismiss = { viewModel.bleTransport.dismissServerAlert() }
+                onDismiss = { viewModel.btTransport.dismissServerAlert() }
             )
         }
 

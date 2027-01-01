@@ -151,7 +151,7 @@ object OliveEngine : EngineBridge {
     )
 
     @Volatile
-    var bleTransport: BleTransport? = null
+    var btTransport: BtTransport? = null
 
     external override fun startExternalFinderEngine(
         host: String,
@@ -192,7 +192,7 @@ object OliveEngine : EngineBridge {
             nativeStopEngine()
         } finally {
             UsbSerialMountBridge.closeAll()
-            bleTransport?.stopAll()
+            btTransport?.stopAll()
         }
     }
 
