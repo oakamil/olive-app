@@ -297,6 +297,12 @@
     <string name="format_grs_visible_now">%1$s (visible now)</string>
     <string name="format_grs_next_live">%1$s (in %2$s)</string>
     <string name="format_grs_next_sim">%1$s (+%2$s)</string>
+    <string name="format_moons_header">Moons (%1$d)</string>
+    <string name="moon_status_transit">transit</string>
+    <string name="moon_status_shadow">shadow</string>
+    <string name="moon_status_transit_and_shadow">transit &amp; shadow</string>
+    <string name="moon_status_eclipsed">eclipsed</string>
+    <string name="moon_status_occulted">behind</string>
     <string name="planet_orientation_zenith_up">Zenith ↑</string>
     <string name="planet_orientation_north_up">North ↑</string>
     <string name="format_dimensions">%1$s × %2$s</string>

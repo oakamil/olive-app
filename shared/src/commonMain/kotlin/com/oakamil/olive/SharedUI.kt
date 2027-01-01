@@ -654,6 +654,7 @@ fun ObjectInfoPopup(
     var notesExpanded by remember(objectIdentity) {
         mutableStateOf(catalogObject?.objectType == "Not Found")
     }
+    var moonsExpanded by remember(objectIdentity) { mutableStateOf(false) }
     var listsExpanded by remember(objectIdentity) { mutableStateOf(false) }
     var observationsExpanded by remember(objectIdentity, initialObservationsExpanded) {
         mutableStateOf(initialObservationsExpanded)
@@ -1030,6 +1031,71 @@ fun ObjectInfoPopup(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                }
+            }
+            if (planetAppearance != null && planetAppearance.moons.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { moonsExpanded = !moonsExpanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(
+                            Res.string.format_moons_header,
+                            planetAppearance.moons.size
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (moonsExpanded) {
+                            Icons.Default.KeyboardArrowUp
+                        } else {
+                            Icons.Default.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                if (moonsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        planetAppearance.moons.forEach { moon ->
+                            val status = when {
+                                moon.isEclipsed -> stringResource(Res.string.moon_status_eclipsed)
+                                moon.isOcculted -> stringResource(Res.string.moon_status_occulted)
+                                moon.isTransiting && moon.shadowOnGlobe != null ->
+                                    stringResource(Res.string.moon_status_transit_and_shadow)
+
+                                moon.isTransiting -> stringResource(Res.string.moon_status_transit)
+                                moon.shadowOnGlobe != null -> stringResource(Res.string.moon_status_shadow)
+                                else -> null
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (status != null) "${moon.name} ($status)" else moon.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        Res.string.format_mag,
+                                        String.format("%.1f", moon.magnitude),
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = extColors.secondaryText,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             val containingManualLists = manualLists.filter { it.id in memberListIds }

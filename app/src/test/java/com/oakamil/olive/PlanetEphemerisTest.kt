@@ -71,7 +71,11 @@ class PlanetEphemerisTest {
             raDeg = 359.74402, decDeg = -1.56338, distanceAu = 30.0579193
         )
         assertEquals(2.27, neptune.angularDiameterArcsec, 0.05)
-        assertEquals(graphicToCentricDeg(-20.7964, PlanetBody.NEPTUNE), neptune.subEarthLatDeg, 0.15)
+        assertEquals(
+            graphicToCentricDeg(-20.7964, PlanetBody.NEPTUNE),
+            neptune.subEarthLatDeg,
+            0.15
+        )
 
         val pluto = PlanetEphemeris.compute(
             PlanetBody.PLUTO, epoch2026Jan1Ms,
@@ -162,5 +166,164 @@ class PlanetEphemerisTest {
         val stepOverZenith = AstrometryUtils.stepTowardRaDec(0.0, 19.98, 0.0, 90.0)
         val angleDeg = stepDirectionScreenAngleDeg(frame, 0.0, 19.98, stepOverZenith)
         assertEquals(0.0, angularDiffDeg(angleDeg.toDouble(), 0.0), 0.1)
+    }
+
+    @Test
+    fun all19MoonsMatchJplHorizonsMultiEpoch() {
+        fun assertMoons(
+            appearance: PlanetAppearance,
+            expected: Map<String, Triple<Double, Double, Double>>,
+            tolRp: Double = 0.15
+        ) {
+            val byName = appearance.moons.associateBy { it.name }
+            assertEquals(expected.keys, byName.keys)
+            for ([name, ref] in expected) {
+                val m = byName.getValue(name)
+                assertEquals("$name xRp", ref.first, m.xRp.toDouble(), tolRp)
+                assertEquals("$name yRp", ref.second, m.yRp.toDouble(), tolRp)
+                assertEquals("$name depthRp", ref.third, m.depthRp.toDouble(), tolRp)
+            }
+        }
+
+        // Mars opposition 2025-01-16 00:00 UTC
+        val mars2025Ms = 1_736_985_600_000L
+        assertMoons(
+            PlanetEphemeris.compute(PlanetBody.MARS, mars2025Ms, 118.76772, 25.17325, 0.6435869),
+            mapOf(
+                "Phobos" to Triple(1.81, -0.32, -2.00),
+                "Deimos" to Triple(4.28, 0.72, 5.37)
+            )
+        )
+
+        // 2026-01-01 00:00 UTC: Jupiter (5), Saturn (7), Uranus (4), Neptune (1)
+        assertMoons(
+            PlanetEphemeris.compute(
+                PlanetBody.JUPITER,
+                epoch2026Jan1Ms,
+                112.72933,
+                22.03458,
+                4.2426657
+            ),
+            mapOf(
+                "Ganymede" to Triple(11.29, 0.25, 9.80),
+                "Io" to Triple(3.45, 0.12, 4.79),
+                "Europa" to Triple(-2.66, 0.17, 9.06),
+                "Callisto" to Triple(9.79, -0.47, -24.40),
+                "Amalthea" to Triple(-2.45, 0.00, -0.63)
+            ),
+            tolRp = 0.10
+        )
+        assertMoons(
+            PlanetEphemeris.compute(
+                PlanetBody.SATURN,
+                epoch2026Jan1Ms,
+                357.04711,
+                -3.74068,
+                9.7152321
+            ),
+            mapOf(
+                "Titan" to Triple(6.26, 0.40, -18.67),
+                "Rhea" to Triple(7.39, -0.09, 4.68),
+                "Tethys" to Triple(-4.39, -0.07, 2.15),
+                "Dione" to Triple(4.41, -0.07, 4.46),
+                "Iapetus" to Triple(-48.98, -16.62, 29.32),
+                "Enceladus" to Triple(-0.42, -0.07, 3.93),
+                "Mimas" to Triple(-2.57, 0.04, 1.64)
+            )
+        )
+        assertMoons(
+            PlanetEphemeris.compute(
+                PlanetBody.URANUS,
+                epoch2026Jan1Ms,
+                55.35629,
+                19.42464,
+                18.7552917
+            ),
+            mapOf(
+                "Titania" to Triple(12.10, -11.18, -4.37),
+                "Oberon" to Triple(-15.94, -15.15, -6.01),
+                "Ariel" to Triple(-2.42, -6.58, -2.58),
+                "Umbriel" to Triple(-10.35, 0.53, 0.21)
+            )
+        )
+        assertMoons(
+            PlanetEphemeris.compute(
+                PlanetBody.NEPTUNE,
+                epoch2026Jan1Ms,
+                359.74402,
+                -1.56338,
+                30.0579193
+            ),
+            mapOf("Triton" to Triple(1.12, -7.49, 12.15)),
+            tolRp = 0.05
+        )
+
+        // 2030-01-01 00:00 UTC: verify 4-year secular precession, Mimas libration, Iapetus, Uranus spin & Triton retrograde
+        val epoch2030Jan1Ms = 1_893_456_000_000L
+        val sat2030 = PlanetEphemeris.compute(
+            PlanetBody.SATURN, epoch2030Jan1Ms, 46.18128, 14.94380, 8.4882759
+        ).moons.associateBy { it.name }
+        assertEquals(-8.41, sat2030.getValue("Titan").xRp.toDouble(), 0.10)
+        assertEquals(-6.91, sat2030.getValue("Titan").yRp.toDouble(), 0.10)
+        assertEquals(-0.39, sat2030.getValue("Mimas").xRp.toDouble(), 0.10)
+        assertEquals(32.86, sat2030.getValue("Iapetus").xRp.toDouble(), 0.15)
+
+        val nep2030 = PlanetEphemeris.compute(
+            PlanetBody.NEPTUNE, epoch2030Jan1Ms, 7.89789, 1.77592, 29.8778838
+        ).moons.single()
+        assertEquals(8.84, nep2030.xRp.toDouble(), 0.05)
+        assertEquals(7.86, nep2030.yRp.toDouble(), 0.05)
+    }
+
+    @Test
+    fun jupiterAndSaturnShadowTransitsAndEclipseDetected() {
+        // Real Io transit & shadow transit on Jupiter: 2026-01-02 14:00 UTC
+        val ioTransitMs = 1_767_362_400_000L
+        val jup = PlanetEphemeris.compute(
+            PlanetBody.JUPITER, ioTransitMs, 112.50821, 22.07020, 4.2389011
+        )
+        val io = jup.moons.first { it.name == "Io" }
+        assertTrue("Io should be transiting Jupiter", io.isTransiting)
+        val ioSh = io.shadowOnGlobe
+        assertNotNull("Io shadow should be projected onto Jupiter's globe", ioSh)
+        val bJup = (1.0 - PlanetBody.JUPITER.flattening).toFloat()
+        assertTrue(ioSh!!.first * ioSh.first + (ioSh.second / bJup) * (ioSh.second / bJup) <= 1.01f)
+
+        // Real Io eclipse behind Jupiter: 2026-01-01 17:00 UTC
+        val ioEclipseMs = 1_767_286_800_000L
+        val ioEcl = PlanetEphemeris.compute(
+            PlanetBody.JUPITER, ioEclipseMs, 112.63070, 22.05052, 4.2408848
+        ).moons.first { it.name == "Io" }
+        assertTrue(
+            "Io should be behind Jupiter and eclipsed",
+            ioEcl.depthRp < 0f && ioEcl.isEclipsed
+        )
+
+        // Real Titan shadow transit on Saturn at opposition: 2025-09-20 07:00 UTC
+        val titanShadowMs = 1_758_351_600_000L
+        val sat = PlanetEphemeris.compute(
+            PlanetBody.SATURN, titanShadowMs, 359.36292, -3.01119, 8.5469386
+        )
+        val titan = sat.moons.first { it.name == "Titan" }
+        assertTrue("Titan should be in front of Saturn", titan.depthRp > 0f)
+        val titSh = titan.shadowOnGlobe
+        assertNotNull("Titan shadow should be projected onto Saturn's globe", titSh)
+        val bSat = (1.0 - PlanetBody.SATURN.flattening).toFloat()
+        assertTrue(titSh!!.first * titSh.first + (titSh.second / bSat) * (titSh.second / bSat) <= 1.01f)
+
+        // Verify apparent moon magnitudes track distance & phase (Phobos 11.9 at 2025 opp vs 14.5 at 2026 conj)
+        val phobosOpp = PlanetEphemeris.compute(
+            PlanetBody.MARS, 1_736_985_600_000L, 118.76772, 25.17325, 0.6435869
+        ).moons.first { it.name == "Phobos" }.magnitude
+        val phobosFar = PlanetEphemeris.compute(
+            PlanetBody.MARS, epoch2026Jan1Ms, 280.0, -23.7, 2.4107431
+        ).moons.first { it.name == "Phobos" }.magnitude
+        assertEquals(11.9, phobosOpp, 0.2)
+        assertEquals(14.5, phobosFar, 0.2)
+
+        val titanMag = PlanetEphemeris.compute(
+            PlanetBody.SATURN, epoch2026Jan1Ms, 357.04711, -3.74068, 9.7152321
+        ).moons.first { it.name == "Titan" }.magnitude
+        assertEquals(8.55, titanMag, 0.15)
     }
 }

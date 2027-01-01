@@ -6,16 +6,35 @@ package com.oakamil.olive
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,14 +50,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.VertexMode
 import androidx.compose.ui.graphics.Vertices
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -775,9 +800,33 @@ fun stepDirectionScreenAngleDeg(
     return (atan2(right, up) * (180.0 / PI)).toFloat()
 }
 
+private data class PreviewZoomConfig(
+    val minZoom: Float,
+    val maxZoom: Float,
+    val presetZoomOut: Float,
+    val baseRadiusPx: Float,
+    val maxPanRp: Float,
+    val fovAt1xArcsec: Double
+)
+
+@Composable
+private fun formatPreviewScale(arcsec: Double): String = when {
+    arcsec < 1.0 -> stringResource(Res.string.format_arcsec, String.format("%.2f", arcsec))
+    arcsec < 10.0 -> stringResource(Res.string.format_arcsec, String.format("%.1f", arcsec))
+    arcsec < 120.0 -> stringResource(Res.string.format_arcsec, String.format("%.0f", arcsec))
+    arcsec < 600.0 -> stringResource(Res.string.format_arcmin, String.format("%.1f", arcsec / 60.0))
+    arcsec < 3600.0 -> stringResource(
+        Res.string.format_arcmin,
+        String.format("%.0f", arcsec / 60.0)
+    )
+
+    else -> stringResource(Res.string.format_degree, String.format("%.1f", arcsec / 3600.0))
+}
+
 /**
  * Shared `184.dp` rounded dark preview card with Horizon-Up (or North-Up) sky frame,
- * `"Zenith ↑"` / `"North ↑"` orientation pill, and 2-axis Celestial `N`/`E` reticle.
+ * optional pinch-to-zoom / 1-finger pan + `TopEnd` zoom-out/reset button, `"Zenith ↑"` / `"North ↑"`
+ * orientation (+ live FOV scale) pill, and 2-axis Celestial `N`/`E` reticle.
  */
 @Composable
 private fun SolarSystemPreviewBox(
@@ -786,7 +835,9 @@ private fun SolarSystemPreviewBox(
     viewModel: MainViewModel,
     timeMs: Long,
     modifier: Modifier = Modifier,
-    content: DrawScope.(previewFrame: SkyHorizontalFrame, isNightVision: Boolean, skyBackground: Color) -> Unit
+    resetKey: Any? = null,
+    zoomConfigProvider: ((previewFrame: SkyHorizontalFrame, wPx: Float, hPx: Float) -> PreviewZoomConfig)? = null,
+    content: DrawScope.(previewFrame: SkyHorizontalFrame, zoom: Float, panOffsetRp: Offset, isNightVision: Boolean, skyBackground: Color) -> Unit
 ) {
     val rawLat = viewModel.currentLat
     val rawLon = viewModel.currentLon
@@ -825,8 +876,11 @@ private fun SolarSystemPreviewBox(
         textMeasurer.measure(eastLabel, reticleTextStyle)
     }
     val shape = RoundedCornerShape(12.dp)
+    val density = LocalDensity.current
+    var zoom by remember(resetKey) { mutableFloatStateOf(1f) }
+    var panOffsetRp by remember(resetKey) { mutableStateOf(Offset.Zero) }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(184.dp)
@@ -834,52 +888,173 @@ private fun SolarSystemPreviewBox(
             .background(extColors.skyBackground)
             .border(1.dp, extColors.subtleBorder, shape)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            content(previewFrame, isNightVision, extColors.skyBackground)
+        val wPx = with(density) { maxWidth.toPx() }
+        val hPx = with(density) { maxHeight.toPx() }
+        val zoomConfig = remember(previewFrame, wPx, hPx, zoomConfigProvider) {
+            if (wPx > 0f && hPx > 0f) zoomConfigProvider?.invoke(previewFrame, wPx, hPx) else null
+        }
+        LaunchedEffect(zoomConfig?.minZoom, zoomConfig?.maxZoom) {
+            zoomConfig?.let { zoom = zoom.coerceIn(it.minZoom, it.maxZoom) }
+        }
+        val clampedZoom = if (zoomConfig != null) {
+            zoom.coerceIn(zoomConfig.minZoom, zoomConfig.maxZoom)
+        } else {
+            1f
+        }
+        val latestZoomConfig by rememberUpdatedState(zoomConfig)
 
-            // Compact 2-axis Celestial N / E orientation reticle in BottomEnd.
-            val armPx = 12.dp.toPx()
-            val labelPadPx = 6.dp.toPx()
-            val reticleCenter = Offset(size.width - 26.dp.toPx(), size.height - 26.dp.toPx())
-            val strokePx = 1.25.dp.toPx()
-
-            fun drawAxis(angleDeg: Float, measured: androidx.compose.ui.text.TextLayoutResult) {
-                val rad = angleDeg * (PI / 180.0)
-                val dx = sin(rad).toFloat()
-                val dy = -cos(rad).toFloat()
-                drawLine(
-                    color = reticleColor,
-                    start = reticleCenter,
-                    end = Offset(reticleCenter.x + dx * armPx, reticleCenter.y + dy * armPx),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round
-                )
-                drawText(
-                    measured,
-                    topLeft = Offset(
-                        reticleCenter.x + dx * (armPx + labelPadPx) - measured.size.width * 0.5f,
-                        reticleCenter.y + dy * (armPx + labelPadPx) - measured.size.height * 0.5f
-                    )
-                )
+        val pinchModifier = if (zoomConfigProvider != null) {
+            Modifier.pointerInput(resetKey) {
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var pastSlop = false
+                    var zoomAcc = 1f
+                    var panAcc = Offset.Zero
+                    do {
+                        val event = awaitPointerEvent()
+                        val canceled = event.changes.any { it.isConsumed }
+                        if (!canceled) {
+                            val cfg = latestZoomConfig
+                            if (cfg != null) {
+                                val pressedCount = event.changes.count { it.pressed }
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (!pastSlop) {
+                                    zoomAcc *= zoomChange
+                                    panAcc += panChange
+                                    val centroidSize =
+                                        event.calculateCentroidSize(useCurrent = false)
+                                    val zoomMotion = abs(1f - zoomAcc) * centroidSize
+                                    if (pressedCount >= 2 || zoomMotion > slop || panAcc.getDistance() > slop) {
+                                        pastSlop = true
+                                    }
+                                }
+                                if (pastSlop) {
+                                    var nextZoom = zoom.coerceIn(cfg.minZoom, cfg.maxZoom)
+                                    if (zoomChange.isFinite() && zoomChange > 0f && zoomChange != 1f) {
+                                        nextZoom = (nextZoom * zoomChange).coerceIn(
+                                            cfg.minZoom,
+                                            cfg.maxZoom
+                                        )
+                                        zoom = nextZoom
+                                    }
+                                    if (panChange != Offset.Zero) {
+                                        val effR = (cfg.baseRadiusPx * nextZoom).coerceAtLeast(1f)
+                                        val maxP = cfg.maxPanRp
+                                        panOffsetRp = Offset(
+                                            (panOffsetRp.x + panChange.x / effR).coerceIn(
+                                                -maxP,
+                                                maxP
+                                            ),
+                                            (panOffsetRp.y + panChange.y / effR).coerceIn(
+                                                -maxP,
+                                                maxP
+                                            )
+                                        )
+                                    }
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
             }
-
-            drawAxis(celestialNorthAngleDeg, northMeasured)
-            drawAxis(celestialNorthAngleDeg - 90f, eastMeasured)
+        } else {
+            Modifier
         }
 
-        Text(
-            text = stringResource(
+        Box(modifier = Modifier.fillMaxSize().then(pinchModifier)) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                content(
+                    previewFrame,
+                    clampedZoom,
+                    panOffsetRp,
+                    isNightVision,
+                    extColors.skyBackground
+                )
+
+                // Compact 2-axis Celestial N / E orientation reticle in BottomEnd.
+                val armPx = 12.dp.toPx()
+                val labelPadPx = 6.dp.toPx()
+                val reticleCenter = Offset(size.width - 26.dp.toPx(), size.height - 26.dp.toPx())
+                val strokePx = 1.25.dp.toPx()
+
+                fun drawAxis(angleDeg: Float, measured: TextLayoutResult) {
+                    val rad = angleDeg * (PI / 180.0)
+                    val dx = sin(rad).toFloat()
+                    val dy = -cos(rad).toFloat()
+                    drawLine(
+                        color = reticleColor,
+                        start = reticleCenter,
+                        end = Offset(reticleCenter.x + dx * armPx, reticleCenter.y + dy * armPx),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                    drawText(
+                        measured,
+                        topLeft = Offset(
+                            reticleCenter.x + dx * (armPx + labelPadPx) - measured.size.width * 0.5f,
+                            reticleCenter.y + dy * (armPx + labelPadPx) - measured.size.height * 0.5f
+                        )
+                    )
+                }
+
+                drawAxis(celestialNorthAngleDeg, northMeasured)
+                drawAxis(celestialNorthAngleDeg - 90f, eastMeasured)
+            }
+
+            val orientationLabel = stringResource(
                 if (useTopocentric) Res.string.planet_orientation_zenith_up
                 else Res.string.planet_orientation_north_up
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(8.dp)
-                .background(extColors.mapOverlaySurface, RoundedCornerShape(6.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+            )
+            val badgeText = if (zoomConfig != null) {
+                "$orientationLabel · ${formatPreviewScale(zoomConfig.fovAt1xArcsec / clampedZoom)}"
+            } else {
+                orientationLabel
+            }
+            Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .background(extColors.mapOverlaySurface, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+
+            if (zoomConfig != null) {
+                val isTransformed =
+                    abs(clampedZoom - 1f) > 0.02f || panOffsetRp.getDistance() > 0.05f
+                val showPresetZoomOut = !isTransformed && zoomConfig.presetZoomOut < 0.98f
+                if (isTransformed || showPresetZoomOut) {
+                    IconButton(
+                        onClick = {
+                            zoom = if (isTransformed) 1f else zoomConfig.presetZoomOut
+                            panOffsetRp = Offset.Zero
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(32.dp)
+                            .background(extColors.mapOverlaySurface, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = if (isTransformed) Icons.Default.Refresh else Icons.Default.ZoomOut,
+                            contentDescription = stringResource(
+                                if (isTransformed) Res.string.cd_reset_view else Res.string.cd_zoom_out
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -905,7 +1080,7 @@ fun MoonPreviewCard(
         viewModel = viewModel,
         timeMs = timeMs,
         modifier = modifier
-    ) { previewFrame, isNightVision, skyBackground ->
+    ) { previewFrame, _, _, isNightVision, skyBackground ->
         val radiusPx = size.height * 0.34f
         val lunarNorthAngleDeg =
             stepDirectionScreenAngleDeg(
@@ -930,10 +1105,14 @@ fun MoonPreviewCard(
     }
 }
 
+private val MoonDayDotColor = Color(0xFFFFF8E7)
+private val ShadowDayColor = Color(0xFF060608)
+
 /**
  * Compact 3D planetary preview card for `ObjectInfoPopup`, rendering true axial tilt,
  * Horizon-Up (or North-Up) sky orientation, visible face (including Jupiter's GRS), phase
- * shading, oblateness, Saturn's rings + shadows, and a 2-axis Celestial `N`/`E` reticle.
+ * shading, oblateness, Saturn's rings + shadows, pinch-to-zoom / pan, and curated regular moons
+ * with occultations, eclipses, and Jupiter/Saturn shadow transits.
  */
 @Composable
 fun PlanetPreviewCard(
@@ -964,41 +1143,167 @@ fun PlanetPreviewCard(
     val sphereMesh = remember(planetBitmap) { PlanetSphereMesh(planetBitmap) }
     val ringMesh = remember(ringBitmap) { ringBitmap?.let { SaturnRingMesh(it) } }
 
+    val isNightVision = viewModel.currentTheme != "blue"
+    val moonLabelColor = if (isNightVision) PureRed else MoonDayDotColor
+    val textMeasurer = rememberTextMeasurer()
+    val moonLabelStyle = remember(moonLabelColor) {
+        TextStyle(
+            color = moonLabelColor,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            shadow = Shadow(PureBlack.copy(alpha = 0.85f), blurRadius = 4f)
+        )
+    }
+    val moonLabelLayouts = remember(textMeasurer, moonLabelStyle, body) {
+        PlanetEphemeris.moonNamesFor(body).associateWith { name ->
+            textMeasurer.measure(name, moonLabelStyle)
+        }
+    }
+
+    val b = (1.0 - body.flattening).toFloat()
+    val phiE = appearance.subEarthLatDeg * (PI / 180.0)
+    val cosE = cos(phiE).toFloat()
+    val sinE = sin(phiE).toFloat()
+    val bProj = sqrt(b * b * cosE * cosE + sinE * sinE)
+
+    fun rotatedSpan(hx: Float, hy: Float, absCos: Float, absSin: Float): Pair<Float, Float> =
+        (hx * absCos + hy * absSin) to (hx * absSin + hy * absCos)
+
+    fun baseRadiusPx(wPx: Float, hPx: Float, absCos: Float, absSin: Float): Float {
+        val maxGlobeRadius = hPx * 0.325f
+        return if (body == PlanetBody.SATURN) {
+            val [spanX, spanY] = rotatedSpan(
+                SATURN_RING_OUTER, max(bProj, SATURN_RING_OUTER * abs(sinE)), absCos, absSin
+            )
+            min(maxGlobeRadius, min((wPx * 0.44f) / spanX, (hPx * 0.43f) / spanY))
+        } else {
+            maxGlobeRadius
+        }
+    }
+
+    fun fitOrbitZoom(
+        orbitRp: Float,
+        baseR: Float,
+        wPx: Float,
+        hPx: Float,
+        absCos: Float,
+        absSin: Float
+    ): Float {
+        if (orbitRp <= 0f || baseR <= 1f) return 1f
+        // Account for inclined orbits (Triton, Iapetus, Uranus polar views) in bounding envelope.
+        val polarFactor = when (body) {
+            PlanetBody.NEPTUNE -> 1f
+            PlanetBody.SATURN -> if (orbitRp > 30f) 0.45f else max(abs(sinE), 0.22f)
+            else -> max(abs(sinE), 0.22f)
+        }
+        val [spanX, spanY] = rotatedSpan(orbitRp, orbitRp * polarFactor, absCos, absSin)
+        val targetR = min((wPx * 0.44f) / spanX, (hPx * 0.43f) / spanY)
+        return (targetR / baseR).coerceIn(0.01f, 1f)
+    }
+
+    val density = LocalDensity.current
+    val eclipsedStroke = remember(density) { Stroke(with(density) { 0.9.dp.toPx() }) }
+    val placedRects = remember { ArrayList<Rect>(24) }
+    val zoomConfigProvider = remember(
+        body, raDeg, decDeg, appearance.northPoleStepRaDec, appearance.angularDiameterArcsec,
+        bProj, sinE
+    ) {
+        { previewFrame: SkyHorizontalFrame, wPx: Float, hPx: Float ->
+            val poleDeg = stepDirectionScreenAngleDeg(
+                previewFrame, raDeg, decDeg, appearance.northPoleStepRaDec
+            )
+            val rotRad = poleDeg * (PI / 180.0)
+            val absCos = abs(cos(rotRad)).toFloat()
+            val absSin = abs(sin(rotRad)).toFloat()
+            val baseR = baseRadiusPx(wPx, hPx, absCos, absSin).coerceAtLeast(1f)
+            PreviewZoomConfig(
+                minZoom = fitOrbitZoom(body.maxMoonOrbitRp, baseR, wPx, hPx, absCos, absSin),
+                maxZoom = if (body == PlanetBody.SATURN) 2.2f else 1.8f,
+                presetZoomOut = fitOrbitZoom(
+                    body.primaryMoonOrbitRp,
+                    baseR,
+                    wPx,
+                    hPx,
+                    absCos,
+                    absSin
+                ),
+                baseRadiusPx = baseR,
+                maxPanRp = max(body.maxMoonOrbitRp, 1.2f),
+                fovAt1xArcsec = appearance.angularDiameterArcsec * (hPx / (2.0 * baseR))
+            )
+        }
+    }
+
     SolarSystemPreviewBox(
         raDeg = raDeg,
         decDeg = decDeg,
         viewModel = viewModel,
         timeMs = timeMs,
-        modifier = modifier
-    ) { previewFrame, isNightVision, _ ->
+        modifier = modifier,
+        resetKey = body,
+        zoomConfigProvider = zoomConfigProvider
+    ) { previewFrame, zoom, panOffsetRp, nightVision, _ ->
         val northPoleAngleDeg =
             stepDirectionScreenAngleDeg(previewFrame, raDeg, decDeg, appearance.northPoleStepRaDec)
+        val rotRad = northPoleAngleDeg * (PI / 180.0)
+        val cosRot = cos(rotRad).toFloat()
+        val sinRot = sin(rotRad).toFloat()
+        val absCos = abs(cosRot)
+        val absSin = abs(sinRot)
+        val effectiveRadiusPx = baseRadiusPx(size.width, size.height, absCos, absSin) * zoom
+        val center = Offset(
+            size.width * 0.5f + panOffsetRp.x * effectiveRadiusPx,
+            size.height * 0.5f + panOffsetRp.y * effectiveRadiusPx
+        )
+        val moons = appearance.moons
+        val moonBaseColor = if (nightVision) PureRed else MoonDayDotColor
+        val minEclipsedR = 2.0.dp.toPx()
 
-        val b = (1.0 - body.flattening).toFloat()
-        val phiE = appearance.subEarthLatDeg * (PI / 180.0)
-        val cosE = cos(phiE).toFloat()
-        val sinE = sin(phiE).toFloat()
-        val bProj = sqrt(b * b * cosE * cosE + sinE * sinE)
-
-        val maxGlobeRadius = size.height * 0.325f
-        val radiusPx = if (body == PlanetBody.SATURN) {
-            val rotRad = northPoleAngleDeg * (PI / 180.0)
-            val cosR = abs(cos(rotRad)).toFloat()
-            val sinR = abs(sin(rotRad)).toFloat()
-            val hx = SATURN_RING_OUTER
-            val hy = max(bProj, SATURN_RING_OUTER * abs(sinE))
-            val spanX = hx * cosR + hy * sinR
-            val spanY = hx * sinR + hy * cosR
-            val availW = size.width * 0.88f
-            val availH = size.height * 0.86f
-            min(maxGlobeRadius, min((availW * 0.5f) / spanX, (availH * 0.5f) / spanY))
-        } else {
-            maxGlobeRadius
+        fun drawMoonDot(moon: PlanetaryMoonPosition, sx: Float, sy: Float, dotR: Float) {
+            if (sx < -8f || sx > size.width + 8f || sy < -8f || sy > size.height + 8f) return
+            val pt = Offset(sx, sy)
+            if (moon.isEclipsed) {
+                drawCircle(
+                    color = moonBaseColor.copy(alpha = 0.55f),
+                    radius = max(dotR, minEclipsedR),
+                    center = pt,
+                    style = eclipsedStroke
+                )
+            } else {
+                val dotAlpha = if (moon.magnitude <= 8.5) {
+                    1f
+                } else {
+                    (1f - 0.35f * ((moon.magnitude - 8.5) / 6.3).toFloat().coerceIn(0f, 1f))
+                }
+                drawCircle(
+                    color = moonBaseColor.copy(alpha = dotAlpha),
+                    radius = dotR,
+                    center = pt
+                )
+            }
         }
 
-        if (radiusPx > 1f) {
+        // 1. Behind-planet moons (skipping those occulted behind the oblate silhouette).
+        for (moon in moons) {
+            if (moon.depthRp >= 0f || moon.isOcculted) continue
+            val sx = center.x + (moon.xRp * cosRot - moon.yRp * sinRot) * effectiveRadiusPx
+            val sy = center.y + (moon.xRp * sinRot + moon.yRp * cosRot) * effectiveRadiusPx
+            val magT = ((moon.magnitude - 4.6) / (14.8 - 4.6)).toFloat().coerceIn(0f, 1f)
+            drawMoonDot(moon, sx, sy, (2.3f - 1.0f * magT).dp.toPx())
+        }
+
+        // 2. Planet globe, Saturn rings, and Jupiter/Saturn moon shadow transits.
+        val minMeshRadiusPx = 2.5.dp.toPx()
+        if (effectiveRadiusPx < minMeshRadiusPx) {
+            val fallbackR = max(effectiveRadiusPx, 1.8.dp.toPx())
+            drawCircle(
+                color = if (nightVision) PureRed else Color(0xFFE8D8B0),
+                radius = fallbackR,
+                center = center
+            )
+        } else {
             val planetVertices = sphereMesh.getOrUpdateVertices(appearance)
-            val colorFilter = if (isNightVision) PlanetNightVisionFilter else null
+            val colorFilter = if (nightVision) PlanetNightVisionFilter else null
             sphereMesh.paint.colorFilter = colorFilter
 
             val ringMeshes = ringMesh?.let { mesh ->
@@ -1006,8 +1311,7 @@ fun PlanetPreviewCard(
                 mesh.getOrUpdateMeshes(appearance)
             }
 
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            val meshScale = radiusPx * 1.003f
+            val meshScale = effectiveRadiusPx * 1.003f
 
             fun DrawScope.drawScaledVertices(vertices: Vertices, scale: Float, paint: Paint) {
                 withTransform({ scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero) }) {
@@ -1022,30 +1326,130 @@ fun PlanetPreviewCard(
                 rotate(degrees = northPoleAngleDeg, pivot = Offset.Zero)
             }) {
                 if (ringMesh != null && ringMeshes != null) {
-                    drawScaledVertices(ringMeshes.first, radiusPx, ringMesh.paint)
+                    drawScaledVertices(ringMeshes.first, effectiveRadiusPx, ringMesh.paint)
                 }
 
                 val clip = sphereMesh.clipPath
                 clip.reset()
                 clip.addOval(
                     Rect(
-                        left = -radiusPx,
-                        top = -radiusPx * bProj,
-                        right = radiusPx,
-                        bottom = radiusPx * bProj
+                        left = -effectiveRadiusPx,
+                        top = -effectiveRadiusPx * bProj,
+                        right = effectiveRadiusPx,
+                        bottom = effectiveRadiusPx * bProj
                     )
                 )
                 clipPath(clip) {
                     drawScaledVertices(planetVertices, meshScale, sphereMesh.paint)
                     val globeShadow = ringMeshes?.third
                     if (ringMesh != null && globeShadow != null) {
-                        drawScaledVertices(globeShadow, radiusPx, ringMesh.paint)
+                        drawScaledVertices(globeShadow, effectiveRadiusPx, ringMesh.paint)
+                    }
+                    // Razor-sharp moon shadow-transit umbra dots clipped to the planet globe.
+                    val shadowColor = if (nightVision) {
+                        PureBlack.copy(alpha = 0.92f)
+                    } else {
+                        ShadowDayColor.copy(alpha = 0.88f)
+                    }
+                    val minShadowR = 1.3.dp.toPx()
+                    val maxShadowR = 2.8.dp.toPx()
+                    for (moon in moons) {
+                        val sh = moon.shadowOnGlobe ?: continue
+                        val shR =
+                            (moon.radiusRp * effectiveRadiusPx).coerceIn(minShadowR, maxShadowR)
+                        drawCircle(
+                            color = shadowColor,
+                            radius = shR,
+                            center = Offset(
+                                sh.first * effectiveRadiusPx,
+                                sh.second * effectiveRadiusPx
+                            )
+                        )
                     }
                 }
 
                 if (ringMesh != null && ringMeshes != null) {
-                    drawScaledVertices(ringMeshes.second, radiusPx, ringMesh.paint)
+                    drawScaledVertices(ringMeshes.second, effectiveRadiusPx, ringMesh.paint)
                 }
+            }
+        }
+
+        // 3. In-front moons + 4. Upright full-name labels (brightest-first with 4-slot collision avoidance).
+        if (moons.isNotEmpty()) {
+            val canvasW = size.width
+            val canvasH = size.height
+            val edgePad = 4.dp.toPx()
+            val labelGap = 3.5.dp.toPx()
+            val fontScale = density.fontScale.coerceAtLeast(1f)
+            placedRects.clear()
+            // Exclude BottomStart orientation/scale pill, BottomEnd N/E reticle, and TopEnd button.
+            placedRects.add(
+                Rect(
+                    0f,
+                    canvasH - (30.dp.toPx() * fontScale),
+                    140.dp.toPx() * fontScale,
+                    canvasH
+                )
+            )
+            placedRects.add(Rect(canvasW - 54.dp.toPx(), canvasH - 54.dp.toPx(), canvasW, canvasH))
+            placedRects.add(Rect(canvasW - 44.dp.toPx(), 0f, canvasW, 44.dp.toPx()))
+
+            val [avoidHx, avoidHy] = rotatedSpan(1.05f, 1.05f * bProj, absCos, absSin)
+            val globeAvoidRect = Rect(
+                center.x - avoidHx * effectiveRadiusPx, center.y - avoidHy * effectiveRadiusPx,
+                center.x + avoidHx * effectiveRadiusPx, center.y + avoidHy * effectiveRadiusPx
+            )
+
+            for (moon in moons) {
+                if (moon.isOcculted) continue
+
+                val sx = center.x + (moon.xRp * cosRot - moon.yRp * sinRot) * effectiveRadiusPx
+                val sy = center.y + (moon.xRp * sinRot + moon.yRp * cosRot) * effectiveRadiusPx
+                val magT = ((moon.magnitude - 4.6) / (14.8 - 4.6)).toFloat().coerceIn(0f, 1f)
+                val dotR = (2.3f - 1.0f * magT).dp.toPx()
+                if (moon.depthRp >= 0f) drawMoonDot(moon, sx, sy, dotR)
+
+                if (sx < edgePad || sx > canvasW - edgePad || sy < edgePad || sy > canvasH - edgePad) continue
+                val layout = moonLabelLayouts[moon.name] ?: continue
+                val lw = layout.size.width.toFloat()
+                val lh = layout.size.height.toFloat()
+                val visualR = if (moon.isEclipsed) max(dotR, minEclipsedR) else dotR
+
+                val maxLeft = (canvasW - edgePad - lw).coerceAtLeast(edgePad)
+                var chosen: Rect? = null
+                var fallbackOverGlobe: Rect? = null
+                // Try 4 upright slots (below, above, right, left), preferring slots clear of the planet globe.
+                for (slot in 0..3) {
+                    val candLeft = when (slot) {
+                        0, 1 -> (sx - lw * 0.5f).coerceIn(edgePad, maxLeft)
+                        2 -> sx + visualR + labelGap
+                        else -> sx - visualR - labelGap - lw
+                    }
+                    val candTop = when (slot) {
+                        0 -> sy + visualR + labelGap
+                        1 -> sy - visualR - labelGap - lh
+                        else -> sy - lh * 0.5f
+                    }
+                    if (candLeft < edgePad || candLeft + lw > canvasW - edgePad ||
+                        candTop < edgePad || candTop + lh > canvasH - edgePad
+                    ) continue
+                    val rect = Rect(candLeft, candTop, candLeft + lw, candTop + lh)
+                    if (placedRects.any { it.overlaps(rect) }) continue
+                    if (!rect.overlaps(globeAvoidRect)) {
+                        chosen = rect
+                        break
+                    } else if (fallbackOverGlobe == null) {
+                        fallbackOverGlobe = rect
+                    }
+                }
+                val placed = chosen ?: fallbackOverGlobe ?: continue
+                placedRects.add(placed)
+                val labelAlpha = when {
+                    moon.isEclipsed -> 0.45f
+                    moon.magnitude <= 11.5 -> 0.85f
+                    else -> 0.70f
+                }
+                drawText(layout, topLeft = Offset(placed.left, placed.top), alpha = labelAlpha)
             }
         }
     }
