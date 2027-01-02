@@ -201,9 +201,6 @@ fun MainScreen(
         onDispose {
             viewModel.isLowPowerMode = false
             windowController.setPreferredRefreshRate(0f)
-            if (!viewModel.isEngineRunning) {
-                windowController.restoreScreenBrightness()
-            }
         }
     }
 

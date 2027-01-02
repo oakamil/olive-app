@@ -181,7 +181,11 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
         MainViewModel(storage, capabilities, engine, catalogDb, hipsBackend, userDb, btTransport)
     }
     val settingsManager = viewModel.settingsManager
-    val windowController = remember { AppleWindowController() }
+    val windowController = remember {
+        AppleWindowController().apply {
+            settingsManager.screenBrightnessOverride?.let(::setScreenBrightness)
+        }
+    }
     DisposableEffect(windowController, viewModel) {
         onDispose {
             windowController.dispose()

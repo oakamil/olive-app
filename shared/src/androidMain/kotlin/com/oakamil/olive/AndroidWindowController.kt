@@ -43,26 +43,27 @@ class AndroidWindowController(private val activity: Activity) : PlatformWindowCo
         if (currentOverride in 0f..1f) {
             return currentOverride
         }
-        return try {
-            Settings.System.getFloat(
-                activity.contentResolver,
-                "screen_brightness_float"
-            )
+        val sysFloat = try {
+            Settings.System.getFloat(activity.contentResolver, "screen_brightness_float")
         } catch (_: Exception) {
-            try {
-                Settings.System.getInt(
-                    activity.contentResolver,
-                    Settings.System.SCREEN_BRIGHTNESS
-                ) / 255f
-            } catch (_: Exception) {
-                0.5f
-            }
+            -1f
+        }
+        if (sysFloat in 0f..1f) return sysFloat
+        return try {
+            (Settings.System.getInt(
+                activity.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS
+            ) / 255f)
+                .coerceIn(0f, 1f)
+        } catch (_: Exception) {
+            0.5f
         }
     }
 
     override fun setScreenBrightness(brightness: Float) {
+        if (!brightness.isFinite()) return
         activity.window?.attributes = activity.window?.attributes?.apply {
-            this.screenBrightness = brightness
+            this.screenBrightness = brightness.coerceIn(0.01f, 1f)
         }
     }
 

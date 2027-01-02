@@ -223,6 +223,19 @@ SettingsManager(
         get() = storage.getString("text_size", OliveTextSize.NORMAL.key) ?: OliveTextSize.NORMAL.key
         set(value) = storage.putString("text_size", value)
 
+    var screenBrightnessOverride: Float?
+        get() = storage.getFloat("screen_brightness_override", -1f)
+            .takeIf { it.isFinite() && it >= 0f }
+            ?.coerceIn(0.01f, 1f)
+        set(value) {
+            val sanitized = value?.takeIf { it.isFinite() }?.coerceIn(0.01f, 1f)
+            if (sanitized != null) {
+                storage.putFloat("screen_brightness_override", sanitized)
+            } else {
+                storage.remove("screen_brightness_override")
+            }
+        }
+
     var showLiveCamera: Boolean
         get() = storage.getBoolean("show_live_camera", true)
         set(value) = storage.putBoolean("show_live_camera", value)

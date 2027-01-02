@@ -567,6 +567,7 @@ class MainActivity : ComponentActivity() {
         }
         checkForCameras(initialUsb)
         checkForSerialMounts(initialUsb)
+        settingsManager.screenBrightnessOverride?.let { windowController.setScreenBrightness(it) }
 
         setContent {
             CompositionLocalProvider(
@@ -581,8 +582,6 @@ class MainActivity : ComponentActivity() {
                             detectedIpAddress = getDeviceIpAddress()
                             delay(10000.milliseconds)
                         }
-                    } else {
-                        windowController.restoreScreenBrightness()
                     }
                 }
 

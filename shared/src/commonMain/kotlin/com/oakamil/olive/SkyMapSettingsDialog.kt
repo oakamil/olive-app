@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -33,7 +34,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +48,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 /**
  * Settings modal for display/theme preferences (Night Vision, HiPS sky background and HQ image
@@ -614,34 +615,65 @@ fun SkyMapSettingsDialog(
             )
 
             // Screen Brightness
-            val initialBrightness = remember { windowController.getScreenBrightness() }
-            var screenBrightness by remember { mutableFloatStateOf(initialBrightness) }
-            var brightnessChanged by remember { mutableStateOf(false) }
-
-            LaunchedEffect(screenBrightness, brightnessChanged) {
-                if (brightnessChanged) {
-                    windowController.setScreenBrightness(screenBrightness)
-                }
+            var brightnessOverride by remember { mutableStateOf(settingsManager.screenBrightnessOverride) }
+            var screenBrightness by remember {
+                mutableFloatStateOf(
+                    (brightnessOverride ?: windowController.getScreenBrightness()).coerceIn(
+                        0.01f,
+                        1f
+                    )
+                )
             }
+            val brightnessPercent = (screenBrightness * 100f).roundToInt()
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    stringResource(
-                        Res.string.format_percent,
+                    text = stringResource(
+                        if (brightnessOverride != null) Res.string.format_percent
+                        else Res.string.format_percent_system,
                         stringResource(Res.string.label_screen_brightness),
-                        (screenBrightness * 100).toInt()
+                        brightnessPercent
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+                if (brightnessOverride != null) {
+                    IconButton(
+                        onClick = {
+                            settingsManager.screenBrightnessOverride = null
+                            brightnessOverride = null
+                            windowController.restoreScreenBrightness()
+                            screenBrightness =
+                                windowController.getScreenBrightness().coerceIn(0.01f, 1f)
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SettingsBackupRestore,
+                            contentDescription = stringResource(Res.string.btn_reset),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
             Slider(
                 value = screenBrightness,
                 onValueChange = {
-                    brightnessChanged = true
                     screenBrightness = it
+                    brightnessOverride = it
+                    windowController.setScreenBrightness(it)
                 },
-                valueRange = 0f..1f,
+                onValueChangeFinished = {
+                    settingsManager.screenBrightnessOverride = screenBrightness
+                },
+                valueRange = 0.01f..1f,
                 modifier = Modifier.fillMaxWidth()
             )
 

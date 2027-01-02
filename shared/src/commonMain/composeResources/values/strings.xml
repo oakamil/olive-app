@@ -322,6 +322,7 @@
     <string name="format_high_sens">%1$s (HS)</string>
     <string name="label_screen_brightness">Screen Brightness</string>
     <string name="format_percent">%1$s: %2$d%%</string>
+    <string name="format_percent_system">%1$s: System (%2$d%%)</string>
     <string name="format_exposure_seconds">%1$s: %2$.1f s</string>
     <string name="format_label_value_string">%1$s: %2$s</string>
     <string name="format_time_sec">%1$d sec</string>

@@ -96,12 +96,7 @@ class AppleWindowController : PlatformWindowController {
         observerTokens.clear()
         UIDevice.currentDevice.endGeneratingDeviceOrientationNotifications()
         UIApplication.sharedApplication.idleTimerDisabled = false
-        if (customAppBrightness != null && !restoredOnResign) {
-            originalSystemBrightness?.let {
-                UIScreen.mainScreen.setBrightness(it)
-                restoredOnResign = true
-            }
-        }
+        restoreScreenBrightness()
     }
 
     @OptIn(ExperimentalForeignApi::class)
@@ -147,24 +142,27 @@ class AppleWindowController : PlatformWindowController {
     }
 
     override fun getScreenBrightness(): Float {
-        return (currentSystemBrightness() ?: customAppBrightness ?: 0.5).toFloat()
+        return (customAppBrightness ?: currentSystemBrightness() ?: 0.5).toFloat()
     }
 
     override fun setScreenBrightness(brightness: Float) {
-        if (brightness.isNaN()) return
+        if (!brightness.isFinite()) return
         if (customAppBrightness == null) {
             originalSystemBrightness = currentSystemBrightness()
         }
-        val target = brightness.toDouble().coerceIn(0.0, 1.0)
+        val target = brightness.toDouble().coerceIn(0.01, 1.0)
         customAppBrightness = target
         restoredOnResign = false
         UIScreen.mainScreen.setBrightness(target)
     }
 
     override fun restoreScreenBrightness() {
-        // Leave brightness at the newly adjusted setting while inside the app,
-        // avoiding sudden jarring brightness jumps or blackouts when stopping the engine.
-        // Original system brightness will be restored when Olive is backgrounded or closed.
+        if (customAppBrightness != null && !restoredOnResign) {
+            originalSystemBrightness?.let { UIScreen.mainScreen.setBrightness(it) }
+        }
+        customAppBrightness = null
+        originalSystemBrightness = null
+        restoredOnResign = false
     }
 
     override fun setPreferredRefreshRate(rate: Float) {
