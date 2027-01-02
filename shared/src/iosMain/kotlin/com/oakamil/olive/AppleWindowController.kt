@@ -156,13 +156,15 @@ class AppleWindowController : PlatformWindowController {
         UIScreen.mainScreen.setBrightness(target)
     }
 
-    override fun restoreScreenBrightness() {
+    override fun restoreScreenBrightness(): Float {
+        val restored = originalSystemBrightness
         if (customAppBrightness != null && !restoredOnResign) {
-            originalSystemBrightness?.let { UIScreen.mainScreen.setBrightness(it) }
+            restored?.let { UIScreen.mainScreen.setBrightness(it) }
         }
         customAppBrightness = null
         originalSystemBrightness = null
         restoredOnResign = false
+        return (restored ?: currentSystemBrightness() ?: 0.5).toFloat()
     }
 
     override fun setPreferredRefreshRate(rate: Float) {

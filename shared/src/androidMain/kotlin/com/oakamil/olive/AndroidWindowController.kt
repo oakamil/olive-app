@@ -67,10 +67,11 @@ class AndroidWindowController(private val activity: Activity) : PlatformWindowCo
         }
     }
 
-    override fun restoreScreenBrightness() {
+    override fun restoreScreenBrightness(): Float {
         activity.window?.attributes = activity.window?.attributes?.apply {
             this.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         }
+        return getScreenBrightness()
     }
 
     override fun setPreferredRefreshRate(rate: Float) {

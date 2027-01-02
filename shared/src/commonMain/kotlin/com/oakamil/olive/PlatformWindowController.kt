@@ -9,7 +9,7 @@ interface PlatformWindowController {
     val isLandscape: Boolean
     fun getScreenBrightness(): Float
     fun setScreenBrightness(brightness: Float)
-    fun restoreScreenBrightness()
+    fun restoreScreenBrightness(): Float
     fun setPreferredRefreshRate(rate: Float)
     fun getDisplayRotationDegrees(): Int
     fun getCameraSensorOrientation(cameraId: String): Int

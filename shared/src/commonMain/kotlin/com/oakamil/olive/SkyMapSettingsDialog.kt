@@ -648,9 +648,8 @@ fun SkyMapSettingsDialog(
                         onClick = {
                             settingsManager.screenBrightnessOverride = null
                             brightnessOverride = null
-                            windowController.restoreScreenBrightness()
                             screenBrightness =
-                                windowController.getScreenBrightness().coerceIn(0.01f, 1f)
+                                windowController.restoreScreenBrightness().coerceIn(0.01f, 1f)
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
