@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 37
         versionCode = 62
-        versionName = "1.3.5"
+        versionName = "1.4.0"
     }
 
     testBuildType = "release"

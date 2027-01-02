@@ -311,7 +311,7 @@ fun SkyCatalogDialog(
                         .thenBy { it.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
 
                     "catalog ID" -> compareBy<CatalogObject> { getCatalogPriority(it) }
-                        .thenBy { if (it.objectType == "Planet" || it.objectType == "Moon") it.id else 0 }
+                        .thenBy { if (it.catalogLabel == "Planet") it.id else 0 }
                         .thenBy { it.catalogEntry.toIntOrNull() ?: Int.MAX_VALUE }
                         .thenBy { it.catalogEntry }
 

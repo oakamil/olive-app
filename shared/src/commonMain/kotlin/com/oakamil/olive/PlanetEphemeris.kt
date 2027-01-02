@@ -78,6 +78,8 @@ data class PlanetaryMoonPosition(
     val name: String,
     /** Current apparent visual magnitude (accounts for solar/Earth distance, phase, and Iapetus asymmetry). */
     val magnitude: Double,
+    val raDeg: Double,
+    val decDeg: Double,
     val xRp: Float,
     val yRp: Float,
     val depthRp: Float,
@@ -267,6 +269,7 @@ object PlanetEphemeris {
                 sunDistAu = vsLen,
                 earthDistAu = distanceAu,
                 phaseDeg = phaseAngleRad * RAD_TO_DEG,
+                rx = rx, ry = ry, rz = rz,
                 qx = qx, qy = cosA0,
                 rpx = rpx, rpy = rpy, rpz = cosD0,
                 zpx = zpx, zpy = zpy, zpz = sinD0,
@@ -637,6 +640,7 @@ object PlanetEphemeris {
         sunDistAu: Double,
         earthDistAu: Double,
         phaseDeg: Double,
+        rx: Double, ry: Double, rz: Double,
         qx: Double, qy: Double,
         rpx: Double, rpy: Double, rpz: Double,
         zpx: Double, zpy: Double, zpz: Double,
@@ -648,6 +652,7 @@ object PlanetEphemeris {
     ): List<PlanetaryMoonPosition> {
         val specs = MOONS_BY_BODY[body] ?: return emptyList()
         val rpKm = body.equatorialRadiusKm
+        val distRp = (earthDistAu * AU_KM) / rpKm
         val invB = 1.0 / (1.0 - body.flattening)
         val invBSq = invB * invB
         val distPhaseMag =
@@ -721,7 +726,10 @@ object PlanetEphemeris {
             val rRef = (sO * cw + cO * sw * ci) * xOrb + (-sO * sw + cO * cw * ci) * yOrb
             val zRef = (sw * si) * xOrb + (cw * si) * yOrb
 
-            // Transform to parent planet's (Q, R, Z_p) equatorial basis when using a tilted/spin reference pole.
+            // Transform to J2000/ICRS (mx, my, mz) and parent planet's (Q, R, Z_p) equatorial basis.
+            val mx: Double
+            val my: Double
+            val mz: Double
             val qp: Double
             val rp: Double
             val zp: Double
@@ -733,15 +741,24 @@ object PlanetEphemeris {
                 val saR = sin(raR)
                 val cdR = cos(decR)
                 val sdR = sin(decR)
-                val mx = qRef * (-saR) + rRef * (-sdR * caR) + zRef * (cdR * caR)
-                val my = qRef * caR + rRef * (-sdR * saR) + zRef * (cdR * saR)
-                val mz = rRef * cdR + zRef * sdR
+                mx = qRef * (-saR) + rRef * (-sdR * caR) + zRef * (cdR * caR)
+                my = qRef * caR + rRef * (-sdR * saR) + zRef * (cdR * saR)
+                mz = rRef * cdR + zRef * sdR
                 qp = mx * qx + my * qy
                 rp = mx * rpx + my * rpy + mz * rpz
                 zp = mx * zpx + my * zpy + mz * zpz
             } else {
                 qp = qRef; rp = rRef; zp = zRef
+                mx = qp * qx + rp * rpx + zp * zpx
+                my = qp * qy + rp * rpy + zp * zpy
+                mz = rp * rpz + zp * zpz
             }
+            val vx = distRp * rx + mx
+            val vy = distRp * ry + my
+            val vz = distRp * rz + mz
+            val vLen = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-12)
+            val moonRaDeg = normalizeDeg360(atan2(vy, vx) * RAD_TO_DEG)
+            val moonDecDeg = asin((vz / vLen).coerceIn(-1.0, 1.0)) * RAD_TO_DEG
 
             // Camera-aligned planet-local coordinates matching PlanetSphereMesh (+x right, +y north, +z Earthward).
             val zb = qp * cosPsiE + rp * sinPsiE
@@ -788,6 +805,8 @@ object PlanetEphemeris {
             PlanetaryMoonPosition(
                 name = spec.name,
                 magnitude = apparentMag,
+                raDeg = moonRaDeg,
+                decDeg = moonDecDeg,
                 xRp = xRp,
                 yRp = yRp,
                 depthRp = depthRp,

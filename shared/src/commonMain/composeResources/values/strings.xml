@@ -189,6 +189,9 @@
     <string name="type_nebula">Nebula</string>
     <string name="type_cluster">Cluster</string>
     <string name="type_planet">Planet</string>
+    <string name="type_sun">Sun</string>
+    <string name="type_moon">Moon</string>
+    <string name="type_dwarf_planet">Dwarf Planet</string>
     <string name="type_asterism">Asterism</string>
     <string name="type_cluster_nebula">Cluster + Nebula</string>
     <string name="type_dark_nebula">Dark Nebula</string>
@@ -297,7 +300,7 @@
     <string name="format_grs_visible_now">%1$s (visible now)</string>
     <string name="format_grs_next_live">%1$s (in %2$s)</string>
     <string name="format_grs_next_sim">%1$s (+%2$s)</string>
-    <string name="format_moons_header">Moons (%1$d)</string>
+    <string name="format_moons_header">Brightest Moons (%1$d)</string>
     <string name="moon_status_transit">transit</string>
     <string name="moon_status_shadow">shadow</string>
     <string name="moon_status_transit_and_shadow">transit &amp; shadow</string>

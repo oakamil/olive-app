@@ -3143,14 +3143,18 @@ open class MainViewModel(
         if (json.isBlank() || json == "[]") return emptyList()
 
         return parseCatalogObjectsFromJson(json).map { obj ->
-            if (obj.isMoonObject()) {
-                val appearance = AstrometryUtils.getMoonAppearance(timeMs, obj.ra, obj.dec)
-                obj.copy(
-                    magnitude = obj.magnitude ?: appearance.magnitude,
-                    moonAppearance = appearance
-                )
-            } else {
-                obj
+            when {
+                obj.isMoonObject() -> {
+                    val appearance = AstrometryUtils.getMoonAppearance(timeMs, obj.ra, obj.dec)
+                    obj.copy(
+                        objectType = "Moon",
+                        magnitude = obj.magnitude ?: appearance.magnitude,
+                        moonAppearance = appearance
+                    )
+                }
+
+                obj.catalogEntry == "Pluto" -> obj.copy(objectType = "Dwarf Planet")
+                else -> obj
             }
         }
     }
@@ -3292,7 +3296,8 @@ open class MainViewModel(
         const val SCREEN_UPDATE_RATE_HZ = 10
         const val SCREEN_UPDATE_INTERVAL_MS = 1000L / SCREEN_UPDATE_RATE_HZ
 
-        private val DYNAMIC_CSV_TYPES = setOf("Sun", "Planet", "Moon", "Asteroid", "Comet")
+        private val DYNAMIC_CSV_TYPES =
+            setOf("Sun", "Planet", "Moon", "Dwarf Planet", "Asteroid", "Comet")
         private val PERIODIC_COMET_PREFIX_REGEX = Regex("^(\\d+[pd])/", RegexOption.IGNORE_CASE)
 
         fun isValidCoordinate(lat: Double?, lon: Double?): Boolean =
@@ -3505,7 +3510,7 @@ open class MainViewModel(
                         }
                         val preservedDynamicLabel = when (row.objectType) {
                             "Sun" -> "Solar System"
-                            "Planet", "Moon" -> "Planet"
+                            "Planet", "Moon", "Dwarf Planet" -> "Planet"
                             "Asteroid", "Comet" -> row.objectType
                             else -> null
                         }

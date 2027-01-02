@@ -43,7 +43,7 @@ fun getIconAndColorForType(
     extendedColors: OliveExtendedColors
 ): Pair<ImageVector, Color> {
     return when (objectType) {
-        "Sun", "Planet", "Moon" -> {
+        "Sun", "Planet", "Moon", "Dwarf Planet" -> {
             val icon = if (objectType == "Sun") Icons.Filled.WbSunny else CustomIcons.Planet
             icon to extendedColors.catSolarSystem
         }
@@ -217,7 +217,7 @@ fun getCatalogPriority(obj: CatalogObject): Int {
         "Lyn" -> 26
         else -> {
             when (obj.objectType) {
-                "Planet", "Moon" -> 2
+                "Planet", "Moon", "Dwarf Planet" -> 2
                 "Asteroid" -> 9
                 "Comet" -> 10
                 "Star", "Multiple Star" -> {
@@ -238,6 +238,9 @@ fun getLocalizedObjectType(type: String): String = when (type) {
     "Nebula" -> stringResource(Res.string.type_nebula)
     "Cluster" -> stringResource(Res.string.type_cluster)
     "Planet" -> stringResource(Res.string.type_planet)
+    "Sun" -> stringResource(Res.string.type_sun)
+    "Moon" -> stringResource(Res.string.type_moon)
+    "Dwarf Planet" -> stringResource(Res.string.type_dwarf_planet)
     "Asterism" -> stringResource(Res.string.type_asterism)
     "Cluster + Nebula" -> stringResource(Res.string.type_cluster_nebula)
     "Dark Nebula" -> stringResource(Res.string.type_dark_nebula)

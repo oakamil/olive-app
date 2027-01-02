@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -414,6 +415,7 @@ fun SkyMapView(
     val catalogPainters = rememberCatalogPainters()
     val moonBitmap = imageResource(Res.drawable.moon_full)
     val moonMesh = remember(moonBitmap) { MoonMeshState(moonBitmap) }
+    val planetMeshes = rememberPlanetMeshCache()
 
     // Solar system ephemeris: load asynchronously off the main thread and refresh on time/location/comet updates
     var solPlanets by remember { mutableStateOf<List<CatalogObject>>(emptyList()) }
@@ -777,6 +779,18 @@ fun SkyMapView(
     val moonAppearance = remember(solPlanets) {
         solPlanets.firstOrNull { it.isMoonObject() }?.moonAppearance
     }
+    val planetAppearances = remember(solPlanets, activeSolEpochMs) {
+        buildMap {
+            for (planet in solPlanets) {
+                val body = PlanetBody.fromCatalogObject(planet) ?: continue
+                val distAu = planet.distanceAu ?: continue
+                put(
+                    planet.id,
+                    PlanetEphemeris.compute(body, activeSolEpochMs, planet.ra, planet.dec, distAu)
+                )
+            }
+        }
+    }
 
     // Pre-filter, sort, and partition candidates outside the Canvas draw loop to avoid allocations at 60fps
     val [visibleNonStarCandidates, visibleStarCandidates] = remember(
@@ -913,6 +927,11 @@ fun SkyMapView(
 
     val placedCatalogItems = remember { mutableListOf<PlacedCatalogItem>() }
     val placedCatalogIsAbove = remember { mutableListOf<Boolean>() }
+    val placedPlanetNorthAngles = remember { HashMap<Int, Float>() }
+    val placedPlanetaryMoons = remember { mutableListOf<PlacedMoonItem>() }
+    val moonLabelStyle = remember(textScale) {
+        TextStyle(fontSize = (10.5f * textScale).sp, fontWeight = FontWeight.Medium)
+    }
     val drawnStars = remember { mutableListOf<CatalogObject>() }
     val drawnStarIsAbove = remember { mutableListOf<Boolean>() }
     val placedLabelRects = remember { mutableListOf<Rect>() }
@@ -1201,6 +1220,27 @@ fun SkyMapView(
                             iconBiasPx = (SkyMapTuning.BASE_DSO_ICON_SIZE_DP * tapDsoScale * 0.75f).toPx()
                         )
                         val tapped = hit?.first
+                        val moonLabelHitPad = 6.dp.toPx()
+                        val moonBiasPx = 6.dp.toPx()
+                        var bestMoon: PlacedMoonItem? = null
+                        var bestMoonDist = minOf(20.dp.toPx(), hit?.second ?: Float.MAX_VALUE)
+                        for (m in placedPlanetaryMoons) {
+                            val onLabel =
+                                m.labelRect?.inflate(moonLabelHitPad)?.contains(tapOffset) == true
+                            val d = if (onLabel) {
+                                0f
+                            } else {
+                                (hypot(
+                                    m.screenX - tapOffset.x,
+                                    m.screenY - tapOffset.y
+                                ) - moonBiasPx)
+                                    .coerceAtLeast(0.1f)
+                            }
+                            if (d < bestMoonDist) {
+                                bestMoonDist = d
+                                bestMoon = m
+                            }
+                        }
                         val armPx = 10.dp.toPx()
                         val labelLeadPx = 11.dp.toPx()
                         var pickedPoleIsNorth: Boolean? = null
@@ -1223,6 +1263,9 @@ fun SkyMapView(
                         if (pickedPoleIsNorth != null) {
                             selectedPoleIsNorth = pickedPoleIsNorth
                             selectedObject = null
+                        } else if (bestMoon != null) {
+                            selectedObject = bestMoon.parentPlanet
+                            selectedPoleIsNorth = null
                         } else if (tapped != null) {
                             selectedObject = tapped
                             selectedPoleIsNorth = null
@@ -1637,6 +1680,8 @@ fun SkyMapView(
                 visibleNonStarCandidates,
                 visibleStarCandidates,
                 moonAppearance,
+                planetAppearances,
+                effectiveMagLimit,
                 currentTypeFilters,
                 targetRa,
                 targetDec,
@@ -1655,6 +1700,8 @@ fun SkyMapView(
                 lastCatalogLayoutKey[0] = layoutKey
                 placedCatalogItems.clear()
                 placedCatalogIsAbove.clear()
+                placedPlanetNorthAngles.clear()
+                placedPlanetaryMoons.clear()
                 drawnStars.clear()
                 drawnStarIsAbove.clear()
                 placedStarXs.clear()
@@ -1708,6 +1755,17 @@ fun SkyMapView(
                 // Pass 1: Catalog Objects with labels (DSOs, Planets, Comets, Asteroids + Eligible Stars)
                 val minSolarDiscRadiusPx =
                     (SkyMapTuning.MIN_SOLAR_DISC_RADIUS_DP * textScale).toPx()
+                val minTruePlanetGlobeRadiusPx = 1.6.dp.toPx()
+
+                fun planetDiscRadiusPx(pt: Offset, app: PlanetAppearance): Float {
+                    val globeR = projection.projectAngularCircle(
+                        pt,
+                        app.angularDiameterArcsec / 3600.0
+                    )?.radiusPx ?: 0f
+                    if (globeR < minTruePlanetGlobeRadiusPx) return 0f
+                    return if (app.body == PlanetBody.SATURN) globeR * SATURN_RING_OUTER else globeR
+                }
+
                 for (i in visibleNonStarCandidates.indices) {
                     val obj = visibleNonStarCandidates[i]
                     val pt = projectCandidate(
@@ -1718,16 +1776,17 @@ fun SkyMapView(
                     )
                     if (pt.isUnspecified) continue
 
-                    val diameterDeg = when {
-                        obj.isSunObject() -> AstrometryUtils.SUN_MEAN_DIAMETER_DEG
-                        obj.isMoonObject() -> AstrometryUtils.MOON_MEAN_DIAMETER_DEG
-                        else -> 0.0
-                    }
-                    val discRadius = if (diameterDeg > 0.0) {
-                        (projection.projectAngularCircle(pt, diameterDeg)?.radiusPx ?: 0f)
-                            .coerceAtLeast(minSolarDiscRadiusPx)
-                    } else {
-                        0f
+                    val planetApp = planetAppearances[obj.id]
+                    val discRadius = when {
+                        obj.isSunObject() || obj.isMoonObject() -> {
+                            val deg = if (obj.isSunObject()) AstrometryUtils.SUN_MEAN_DIAMETER_DEG
+                            else AstrometryUtils.MOON_MEAN_DIAMETER_DEG
+                            (projection.projectAngularCircle(pt, deg)?.radiusPx ?: 0f)
+                                .coerceAtLeast(minSolarDiscRadiusPx)
+                        }
+
+                        planetApp != null -> planetDiscRadiusPx(pt, planetApp)
+                        else -> 0f
                     }
                     val cullMargin = discRadius + 20f
                     if (pt.x in -cullMargin..(size.width + cullMargin) &&
@@ -1799,24 +1858,124 @@ fun SkyMapView(
                 }
                 solarLayoutIndices[0] = sunIdx
                 solarLayoutIndices[1] = moonIdx
+
+                fun skyStepAngleDeg(
+                    baseRa: Double,
+                    baseDec: Double,
+                    step: Pair<Double, Double>?
+                ): Float {
+                    if (step == null) return 0f
+                    val basePt = projection.toScreenRaDecOffset(baseRa, baseDec, currentFrame)
+                    if (basePt.isUnspecified) return 0f
+                    val stepPt =
+                        projection.toScreenRaDecOffset(step.first, step.second, currentFrame)
+                    if (stepPt.isUnspecified) return 0f
+                    val dx = stepPt.x - basePt.x
+                    val dy = stepPt.y - basePt.y
+                    if (dx * dx + dy * dy < 1e-8f) return 0f
+                    return (atan2(dy.toDouble(), dx.toDouble()) * (180.0 / PI)).toFloat()
+                }
+
                 if (moonIdx >= 0 && moonAppearance != null) {
                     val moonObj = placedCatalogItems[moonIdx].obj
-                    val moonBaseScreen =
-                        projection.toScreenRaDecOffset(moonObj.ra, moonObj.dec, currentFrame)
+                    moonLayoutAngles[0] =
+                        skyStepAngleDeg(moonObj.ra, moonObj.dec, moonAppearance.northStepRaDec)
+                    moonLayoutAngles[1] =
+                        skyStepAngleDeg(moonObj.ra, moonObj.dec, moonAppearance.sunStepRaDec)
+                }
+                for (i in placedCatalogItems.indices) {
+                    val item = placedCatalogItems[i]
+                    if (item.discRadiusPx <= 0f) continue
+                    val planetApp = planetAppearances[item.obj.id] ?: continue
+                    placedPlanetNorthAngles[item.obj.id] =
+                        skyStepAngleDeg(
+                            item.obj.ra,
+                            item.obj.dec,
+                            planetApp.northPoleStepRaDec
+                        ) + 90f
+                }
 
-                    fun skyStepAngleDeg(step: Pair<Double, Double>?): Float {
-                        if (step == null || moonBaseScreen.isUnspecified) return 0f
-                        val stepPt =
-                            projection.toScreenRaDecOffset(step.first, step.second, currentFrame)
-                        if (stepPt.isUnspecified) return 0f
-                        val dx = stepPt.x - moonBaseScreen.x
-                        val dy = stepPt.y - moonBaseScreen.y
-                        if (dx * dx + dy * dy < 1e-8f) return 0f
-                        return Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                // Pass 1b: Planetary moons at deep zoom (<= 3° FOV), culled when inside parent planet disc/icon
+                if (fov <= 3.0 && (isAllTypes || "Planet" in currentTypeFilters)) {
+                    val planetCullMargin = maxOf(250f, (0.004 * projection.scale).toFloat() + 24f)
+                    val discClearancePadPx = 3.dp.toPx()
+                    val dotClearancePx = 5.dp.toPx()
+                    val dotClearanceSq = dotClearancePx * dotClearancePx
+                    val moonLabelGap = 4.dp.toPx()
+                    val moonLabelPad = 2.dp.toPx()
+                    for (planet in solPlanets) {
+                        val planetApp = planetAppearances[planet.id] ?: continue
+                        val moons = planetApp.moons
+                        if (moons.isEmpty()) continue
+                        val [pAz, pAlt] = currentFrame.raDecToAltAz(planet.ra, planet.dec)
+                        val pPt = projectCandidate(pAz, pAlt, planet.ra, planet.dec)
+                        if (pPt.isUnspecified ||
+                            pPt.x < -planetCullMargin || pPt.x > size.width + planetCullMargin ||
+                            pPt.y < -planetCullMargin || pPt.y > size.height + planetCullMargin
+                        ) continue
+                        val discR = planetDiscRadiusPx(pPt, planetApp)
+                        val minParentClearancePx =
+                            if (discR > 0f) discR + discClearancePadPx else iconSize * 0.72f
+                        for (moon in moons) {
+                            if (moon.isOcculted || moon.isEclipsed || moon.magnitude > effectiveMagLimit) continue
+                            val [mAz, mAlt] = currentFrame.raDecToAltAz(moon.raDeg, moon.decDeg)
+                            val mPt = projectCandidate(mAz, mAlt, moon.raDeg, moon.decDeg)
+                            if (mPt.isUnspecified ||
+                                mPt.x < -12f || mPt.x > size.width + 12f ||
+                                mPt.y < -12f || mPt.y > size.height + 12f
+                            ) continue
+                            if (hypot(mPt.x - pPt.x, mPt.y - pPt.y) < minParentClearancePx) continue
+                            val overlapsMoon = placedPlanetaryMoons.any { existing ->
+                                val dx = mPt.x - existing.screenX
+                                val dy = mPt.y - existing.screenY
+                                dx * dx + dy * dy < dotClearanceSq
+                            }
+                            if (overlapsMoon) continue
+
+                            val measured = textMeasurer.measure(moon.name, moonLabelStyle)
+                            val lw = measured.size.width.toFloat()
+                            val lh = measured.size.height.toFloat()
+                            var chosenLayout: TextLayoutResult? = null
+                            var chosenRect: Rect? = null
+                            for (slot in 0..3) {
+                                val candL = when (slot) {
+                                    0 -> mPt.x + moonLabelGap
+                                    1 -> mPt.x - moonLabelGap - lw
+                                    else -> mPt.x - lw * 0.5f
+                                }
+                                val candT = when (slot) {
+                                    2 -> mPt.y + moonLabelGap
+                                    3 -> mPt.y - moonLabelGap - lh
+                                    else -> mPt.y - lh * 0.5f
+                                }
+                                if (candL < 4f || candL + lw > size.width - 4f ||
+                                    candT < 4f || candT + lh > size.height - 4f
+                                ) continue
+                                val rect = Rect(candL, candT, candL + lw, candT + lh)
+                                val inflated = rect.inflate(moonLabelPad)
+                                if (placedLabelRects.none { it.overlaps(inflated) } &&
+                                    placedReticleRects.none { it.overlaps(inflated) }
+                                ) {
+                                    placedLabelRects.add(inflated)
+                                    chosenLayout = measured
+                                    chosenRect = rect
+                                    break
+                                }
+                            }
+                            val magT = ((moon.magnitude - 4.6) / 10.2).toFloat().coerceIn(0f, 1f)
+                            placedPlanetaryMoons.add(
+                                PlacedMoonItem(
+                                    parentPlanet = planet,
+                                    screenX = mPt.x,
+                                    screenY = mPt.y,
+                                    dotRadiusPx = (1.7f - 0.6f * magT).dp.toPx(),
+                                    isAbove = !hasValidLocation || mAlt >= 0.0,
+                                    textLayout = chosenLayout,
+                                    labelRect = chosenRect
+                                )
+                            )
+                        }
                     }
-
-                    moonLayoutAngles[0] = skyStepAngleDeg(moonAppearance.northStepRaDec)
-                    moonLayoutAngles[1] = skyStepAngleDeg(moonAppearance.sunStepRaDec)
                 }
 
                 // Pass 2: Starfield Dots decrowding
@@ -1989,6 +2148,26 @@ fun SkyMapView(
                     skyBackground = extColors.skyBackground
                 )
             }
+            for (i in placedCatalogItems.indices) {
+                val item = placedCatalogItems[i]
+                if (item.discRadiusPx <= 0f) continue
+                val planetApp = planetAppearances[item.obj.id] ?: continue
+                val eqRadiusPx = if (planetApp.body == PlanetBody.SATURN) {
+                    item.discRadiusPx / SATURN_RING_OUTER
+                } else {
+                    item.discRadiusPx
+                }
+                drawPlanetDisc(
+                    appearance = planetApp,
+                    sphereMesh = planetMeshes.sphere(planetApp.body),
+                    ringMesh = planetMeshes.ring(planetApp.body),
+                    center = Offset(item.screenX, item.screenY),
+                    equatorialRadiusPx = eqRadiusPx,
+                    northPoleAngleDeg = placedPlanetNorthAngles[item.obj.id] ?: 0f,
+                    isNightVision = isNightVision,
+                    isAboveHorizon = placedCatalogIsAbove[i]
+                )
+            }
 
             // Draw Pass 3: Placed Catalog Icons & Labels
             for (i in placedCatalogItems.indices) {
@@ -2007,9 +2186,11 @@ fun SkyMapView(
                             isAllTypes,
                             currentTypeFilters
                         ))
-                val isSolarDisc = item.obj.isSunObject() || item.obj.isMoonObject()
+                val isExtendedDisc =
+                    item.discRadiusPx > 0f || item.obj.isSunObject() || item.obj.isMoonObject()
                 recordTourAnchor(item.obj, item.screenX, item.screenY, item.discRadiusPx)
-                val painter = if (!isStarDot && !isSolarDisc) catalogPainters[iconVector] else null
+                val painter =
+                    if (!isStarDot && !isExtendedDisc) catalogPainters[iconVector] else null
 
                 if (painter != null) {
                     translate(
@@ -2033,6 +2214,26 @@ fun SkyMapView(
                         color = baseColor,
                         topLeft = Offset(labelRect.left, labelRect.top)
                     )
+                }
+            }
+
+            if (placedPlanetaryMoons.isNotEmpty()) {
+                for (m in placedPlanetaryMoons) {
+                    val moonColor =
+                        if (m.isAbove) extColors.catSolarSystem else extColors.skyBelowHorizon
+                    drawCircle(
+                        color = moonColor,
+                        radius = m.dotRadiusPx,
+                        center = Offset(m.screenX, m.screenY)
+                    )
+                    val mLabelRect = m.labelRect
+                    if (m.textLayout != null && mLabelRect != null) {
+                        drawText(
+                            m.textLayout,
+                            color = moonColor,
+                            topLeft = Offset(mLabelRect.left, mLabelRect.top)
+                        )
+                    }
                 }
             }
 
@@ -3411,6 +3612,16 @@ fun SkyMapView(
         }
     }
 }
+
+private class PlacedMoonItem(
+    val parentPlanet: CatalogObject,
+    val screenX: Float,
+    val screenY: Float,
+    val dotRadiusPx: Float,
+    val isAbove: Boolean,
+    val textLayout: TextLayoutResult?,
+    val labelRect: Rect?
+)
 
 private fun isSameOrCoLocatedCatalogObject(a: CatalogObject, b: CatalogObject): Boolean {
     if (a.catalogLabel == b.catalogLabel && a.catalogEntry == b.catalogEntry) return true

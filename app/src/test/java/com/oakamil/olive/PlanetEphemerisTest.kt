@@ -275,5 +275,20 @@ class PlanetEphemerisTest {
             PlanetBody.SATURN, epoch2026Jan1Ms, 357.04711, -3.74068, 9.7152321
         ).moons.first { it.name == "Titan" }.magnitude
         assertEquals(8.55, titanMag, 0.15)
+
+        // Verify signed J2000 sky (raDeg, decDeg) against JPL Horizons (2026-01-01 00:00 UTC)
+        val jupMoons = PlanetEphemeris.compute(
+            PlanetBody.JUPITER, epoch2026Jan1Ms, 112.72933, 22.03458, 4.2426657
+        ).moons.associateBy { it.name }
+        assertEquals(112.65162, jupMoons.getValue("Ganymede").raDeg, 0.0005)
+        assertEquals(22.04608, jupMoons.getValue("Ganymede").decDeg, 0.0005)
+        assertEquals(112.70557, jupMoons.getValue("Io").raDeg, 0.0005)
+        assertEquals(22.03783, jupMoons.getValue("Io").decDeg, 0.0005)
+
+        val iapetus = PlanetEphemeris.compute(
+            PlanetBody.SATURN, epoch2026Jan1Ms, 357.04711, -3.74068, 9.7152321
+        ).moons.first { it.name == "Iapetus" }
+        assertEquals(357.16658, iapetus.raDeg, 0.0005)
+        assertEquals(-3.71029, iapetus.decDeg, 0.0005)
     }
 }

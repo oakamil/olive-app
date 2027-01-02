@@ -88,6 +88,9 @@ private val SunDayLimb = Color(0xFFF59E0B)
 private val SunDayHalo = Color(0xFFFBBF24)
 
 private const val BELOW_HORIZON_DISC_ALPHA = 0.40f
+private val BelowHorizonLayerPaint by lazy(LazyThreadSafetyMode.NONE) {
+    Paint().apply { alpha = BELOW_HORIZON_DISC_ALPHA }
+}
 private const val MOON_EARTHSHINE_DAY = 0.11f
 private const val MOON_EARTHSHINE_NIGHT = 0.06f
 
@@ -119,7 +122,18 @@ private const val PLANET_AMBIENT_FLOOR = 0.035f
 
 // Calibrated to planet_saturn_ring.png: C-ring inner 1.24, B-ring 1.53..1.95, Cassini 1.95..2.03, A-ring 2.03..2.27, F-ring 2.32.
 private const val SATURN_RING_INNER = 1.185f
-private const val SATURN_RING_OUTER = 2.340f
+internal const val SATURN_RING_OUTER = 2.340f
+
+private fun PlanetBody.drawableRes() = when (this) {
+    PlanetBody.MERCURY -> Res.drawable.planet_mercury
+    PlanetBody.VENUS -> Res.drawable.planet_venus
+    PlanetBody.MARS -> Res.drawable.planet_mars
+    PlanetBody.JUPITER -> Res.drawable.planet_jupiter
+    PlanetBody.SATURN -> Res.drawable.planet_saturn
+    PlanetBody.URANUS -> Res.drawable.planet_uranus
+    PlanetBody.NEPTUNE -> Res.drawable.planet_neptune
+    PlanetBody.PLUTO -> Res.drawable.planet_pluto
+}
 
 private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
@@ -408,7 +422,7 @@ fun DrawScope.drawMoonDisc(
  * 3D oblate spheroid mesh (`32 × 64` equirectangular grid) with exact oblate horizon triangle
  * clipping and softened Minnaert-like phase shading.
  */
-private class PlanetSphereMesh(planetBitmap: ImageBitmap) {
+internal class PlanetSphereMesh(planetBitmap: ImageBitmap) {
     private val bmpW = planetBitmap.width.toFloat()
     private val bmpH = planetBitmap.height.toFloat()
     private val gridCount = (LAT_STEPS + 1) * (LON_STEPS + 1)
@@ -588,7 +602,7 @@ private class PlanetSphereMesh(planetBitmap: ImageBitmap) {
  * Equatorial annulus mesh for Saturn's rings (`8 × 72` back half with oblate umbra + `1 × 72`
  * front half) plus a smooth `8 × 72` projected ring-shadow mesh cast along solar rays onto Saturn.
  */
-private class SaturnRingMesh(ringBitmap: ImageBitmap) {
+internal class SaturnRingMesh(ringBitmap: ImageBitmap) {
     private val bmpW = ringBitmap.width.toFloat()
     private val bmpMidY = ringBitmap.height * 0.5f
 
@@ -1089,6 +1103,144 @@ fun MoonPreviewCard(
     }
 }
 
+internal class PlanetMeshCache(
+    private val planetBitmaps: Array<ImageBitmap>,
+    private val saturnRingBitmap: ImageBitmap
+) {
+    private val sphereMeshes = arrayOfNulls<PlanetSphereMesh>(planetBitmaps.size)
+    private var saturnRingMesh: SaturnRingMesh? = null
+
+    internal fun sphere(body: PlanetBody): PlanetSphereMesh =
+        sphereMeshes[body.ordinal] ?: PlanetSphereMesh(planetBitmaps[body.ordinal]).also {
+            sphereMeshes[body.ordinal] = it
+        }
+
+    internal fun ring(body: PlanetBody): SaturnRingMesh? =
+        if (body == PlanetBody.SATURN) {
+            saturnRingMesh ?: SaturnRingMesh(saturnRingBitmap).also { saturnRingMesh = it }
+        } else {
+            null
+        }
+}
+
+@Composable
+internal fun rememberPlanetMeshCache(): PlanetMeshCache {
+    val bitmaps = PlanetBody.entries.map { imageResource(it.drawableRes()) }
+    val saturnRing = imageResource(Res.drawable.planet_saturn_ring)
+    return remember(bitmaps, saturnRing) {
+        PlanetMeshCache(bitmaps.toTypedArray(), saturnRing)
+    }
+}
+
+internal fun DrawScope.drawPlanetDisc(
+    appearance: PlanetAppearance,
+    sphereMesh: PlanetSphereMesh,
+    ringMesh: SaturnRingMesh?,
+    center: Offset,
+    equatorialRadiusPx: Float,
+    northPoleAngleDeg: Float,
+    isNightVision: Boolean,
+    isAboveHorizon: Boolean = true
+) {
+    if (!equatorialRadiusPx.isFinite() || equatorialRadiusPx <= 0f) return
+    if (equatorialRadiusPx < 1.6.dp.toPx()) {
+        val discAlpha = if (isAboveHorizon) 1f else BELOW_HORIZON_DISC_ALPHA
+        drawCircle(
+            color = (if (isNightVision) PureRed else Color(0xFFE8D8B0)).copy(alpha = discAlpha),
+            radius = max(equatorialRadiusPx, 1.8.dp.toPx()),
+            center = center
+        )
+        return
+    }
+
+    val planetVertices = sphereMesh.getOrUpdateVertices(appearance)
+    val colorFilter = if (isNightVision) PlanetNightVisionFilter else null
+    sphereMesh.paint.colorFilter = colorFilter
+
+    val ringMeshes = ringMesh?.let { mesh ->
+        mesh.paint.colorFilter = colorFilter
+        mesh.getOrUpdateMeshes(appearance)
+    }
+
+    val bProj = appearance.projectedPolarRatio
+    val meshScale = equatorialRadiusPx * 1.003f
+    val layerPad = (if (appearance.body == PlanetBody.SATURN) {
+        equatorialRadiusPx * SATURN_RING_OUTER
+    } else {
+        equatorialRadiusPx
+    }) + 2f
+
+    fun DrawScope.drawScaledVertices(vertices: Vertices, scale: Float, paint: Paint) {
+        withTransform({ scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero) }) {
+            drawIntoCanvas { canvas ->
+                canvas.drawVertices(vertices, BlendMode.Modulate, paint)
+            }
+        }
+    }
+
+    withTransform({
+        translate(left = center.x, top = center.y)
+        rotate(degrees = northPoleAngleDeg, pivot = Offset.Zero)
+    }) {
+        if (!isAboveHorizon) {
+            drawContext.canvas.saveLayer(
+                Rect(-layerPad, -layerPad, layerPad, layerPad),
+                BelowHorizonLayerPaint
+            )
+        }
+        try {
+            if (ringMesh != null && ringMeshes != null) {
+                drawScaledVertices(ringMeshes.first, equatorialRadiusPx, ringMesh.paint)
+            }
+
+            val clip = sphereMesh.clipPath
+            clip.reset()
+            clip.addOval(
+                Rect(
+                    left = -equatorialRadiusPx,
+                    top = -equatorialRadiusPx * bProj,
+                    right = equatorialRadiusPx,
+                    bottom = equatorialRadiusPx * bProj
+                )
+            )
+            clipPath(clip) {
+                drawScaledVertices(planetVertices, meshScale, sphereMesh.paint)
+                val globeShadow = ringMeshes?.third
+                if (ringMesh != null && globeShadow != null) {
+                    drawScaledVertices(globeShadow, equatorialRadiusPx, ringMesh.paint)
+                }
+                val shadowColor = if (isNightVision) {
+                    PureBlack.copy(alpha = 0.92f)
+                } else {
+                    ShadowDayColor.copy(alpha = 0.88f)
+                }
+                val minShadowR = 1.3.dp.toPx()
+                val maxShadowR = 2.8.dp.toPx()
+                for (moon in appearance.moons) {
+                    val sh = moon.shadowOnGlobe ?: continue
+                    val shR = (moon.radiusRp * equatorialRadiusPx).coerceIn(minShadowR, maxShadowR)
+                    drawCircle(
+                        color = shadowColor,
+                        radius = shR,
+                        center = Offset(
+                            sh.first * equatorialRadiusPx,
+                            sh.second * equatorialRadiusPx
+                        )
+                    )
+                }
+            }
+
+            if (ringMesh != null && ringMeshes != null) {
+                drawScaledVertices(ringMeshes.second, equatorialRadiusPx, ringMesh.paint)
+            }
+        } finally {
+            if (!isAboveHorizon) {
+                drawContext.canvas.restore()
+            }
+        }
+    }
+}
+
 private val ReticleTextStyle = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
 private val MoonDayDotColor = Color(0xFFFFF8E7)
 private val ShadowDayColor = Color(0xFF060608)
@@ -1114,18 +1266,7 @@ fun PlanetPreviewCard(
     modifier: Modifier = Modifier
 ) {
     val body = appearance.body
-    val planetBitmap = imageResource(
-        when (body) {
-            PlanetBody.MERCURY -> Res.drawable.planet_mercury
-            PlanetBody.VENUS -> Res.drawable.planet_venus
-            PlanetBody.MARS -> Res.drawable.planet_mars
-            PlanetBody.JUPITER -> Res.drawable.planet_jupiter
-            PlanetBody.SATURN -> Res.drawable.planet_saturn
-            PlanetBody.URANUS -> Res.drawable.planet_uranus
-            PlanetBody.NEPTUNE -> Res.drawable.planet_neptune
-            PlanetBody.PLUTO -> Res.drawable.planet_pluto
-        }
-    )
+    val planetBitmap = imageResource(body.drawableRes())
     val ringBitmap = if (body == PlanetBody.SATURN) {
         imageResource(Res.drawable.planet_saturn_ring)
     } else {
@@ -1270,86 +1411,15 @@ fun PlanetPreviewCard(
         }
 
         // 2. Planet globe, Saturn rings, and Jupiter/Saturn moon shadow transits.
-        val minMeshRadiusPx = 2.5.dp.toPx()
-        if (effectiveRadiusPx < minMeshRadiusPx) {
-            val fallbackR = max(effectiveRadiusPx, 1.8.dp.toPx())
-            drawCircle(
-                color = if (nightVision) PureRed else Color(0xFFE8D8B0),
-                radius = fallbackR,
-                center = center
-            )
-        } else {
-            val planetVertices = sphereMesh.getOrUpdateVertices(appearance)
-            val colorFilter = if (nightVision) PlanetNightVisionFilter else null
-            sphereMesh.paint.colorFilter = colorFilter
-
-            val ringMeshes = ringMesh?.let { mesh ->
-                mesh.paint.colorFilter = colorFilter
-                mesh.getOrUpdateMeshes(appearance)
-            }
-
-            val meshScale = effectiveRadiusPx * 1.003f
-
-            fun DrawScope.drawScaledVertices(vertices: Vertices, scale: Float, paint: Paint) {
-                withTransform({ scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero) }) {
-                    drawIntoCanvas { canvas ->
-                        canvas.drawVertices(vertices, BlendMode.Modulate, paint)
-                    }
-                }
-            }
-
-            withTransform({
-                translate(left = center.x, top = center.y)
-                rotate(degrees = northPoleAngleDeg, pivot = Offset.Zero)
-            }) {
-                if (ringMesh != null && ringMeshes != null) {
-                    drawScaledVertices(ringMeshes.first, effectiveRadiusPx, ringMesh.paint)
-                }
-
-                val clip = sphereMesh.clipPath
-                clip.reset()
-                clip.addOval(
-                    Rect(
-                        left = -effectiveRadiusPx,
-                        top = -effectiveRadiusPx * bProj,
-                        right = effectiveRadiusPx,
-                        bottom = effectiveRadiusPx * bProj
-                    )
-                )
-                clipPath(clip) {
-                    drawScaledVertices(planetVertices, meshScale, sphereMesh.paint)
-                    val globeShadow = ringMeshes?.third
-                    if (ringMesh != null && globeShadow != null) {
-                        drawScaledVertices(globeShadow, effectiveRadiusPx, ringMesh.paint)
-                    }
-                    // Razor-sharp moon shadow-transit umbra dots clipped to the planet globe.
-                    val shadowColor = if (nightVision) {
-                        PureBlack.copy(alpha = 0.92f)
-                    } else {
-                        ShadowDayColor.copy(alpha = 0.88f)
-                    }
-                    val minShadowR = 1.3.dp.toPx()
-                    val maxShadowR = 2.8.dp.toPx()
-                    for (moon in moons) {
-                        val sh = moon.shadowOnGlobe ?: continue
-                        val shR =
-                            (moon.radiusRp * effectiveRadiusPx).coerceIn(minShadowR, maxShadowR)
-                        drawCircle(
-                            color = shadowColor,
-                            radius = shR,
-                            center = Offset(
-                                sh.first * effectiveRadiusPx,
-                                sh.second * effectiveRadiusPx
-                            )
-                        )
-                    }
-                }
-
-                if (ringMesh != null && ringMeshes != null) {
-                    drawScaledVertices(ringMeshes.second, effectiveRadiusPx, ringMesh.paint)
-                }
-            }
-        }
+        drawPlanetDisc(
+            appearance = appearance,
+            sphereMesh = sphereMesh,
+            ringMesh = ringMesh,
+            center = center,
+            equatorialRadiusPx = effectiveRadiusPx,
+            northPoleAngleDeg = northPoleAngleDeg,
+            isNightVision = nightVision
+        )
 
         // 3. In-front moons + 4. Upright full-name labels (brightest-first with 4-slot collision avoidance).
         if (moons.isNotEmpty()) {
